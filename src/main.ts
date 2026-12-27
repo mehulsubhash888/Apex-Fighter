@@ -613,7 +613,7 @@ async function boot(): Promise<void> {
         } else {
           pitchCmd = upVal;
           yawCmd = Math.max(-1, Math.min(1, sideDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
-          rollCmd = -sideDir * 0.42;
+          rollCmd = -sideDir; // Capped cleanly to ±38° inside flight.ts & auto-levels to 0° when released!
         }
       } else if (!isPlaying) {
         // Gentle majestic hero cruise over fleet / canyon on title screen!

@@ -81,6 +81,9 @@ const _liftDirWorld: MutableVec3 = { x: 0, y: 1, z: 0 };
 const _forwardWorld: MutableVec3 = { x: 0, y: 0, z: -1 };
 const _upWorld: MutableVec3 = { x: 0, y: 1, z: 0 };
 const _rightWorld: MutableVec3 = { x: 1, y: 0, z: 0 };
+const _worldUpBody: MutableVec3 = { x: 0, y: 1, z: 0 };
+
+const ARCADE_MAX_BANK_RAD = (38 * Math.PI) / 180; // Crisp 38° max bank cap — zero barrel rolling!
 
 export function createInitialFighter(id: string, ownerId: string): MutableEntityState {
   return {
@@ -161,26 +164,46 @@ export function stepFighter6Dof(
   quatRotateVec3Into(state.orientation, 0, 0, -1, _forwardWorld);
 
   let targetWx = pitchCmd * spec.pitchRateMaxRadPerSec * controlAuthority * cornerLimiter;
-  let targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.42 * controlAuthority;
-  let targetWz = -rollCmd * spec.rollRateMaxRadPerSec * (autoLevel ? 0.72 : 0.92) * controlAuthority;
+  let targetWy = 0;
+  let targetWz = 0;
 
-  // Gentle auto-level roll only in Arcade mode when pilot isn't actively banking.
-  if (autoLevel && Math.abs(rollCmd) < 0.02 && _upWorld.y > 0.20) {
-    const rollError = Math.atan2(_rightWorld.y, _upWorld.y);
-    targetWz += clamp(rollError * 1.55, -0.85, 0.85);
+  if (autoLevel) {
+    // Arcade (Sky Fighter 3D style):
+    // 1. Bank ONLY up to ±38° while steering left/right — NEVER barrel roll upside down!
+    // 2. Smoothly snap wings straight back to 0° level the moment steering is released!
+    // 3. Apply turn yaw around WORLD +Y so turning stays crisp & level instead of nosing down!
+    const currentBankRad = Math.atan2(-_rightWorld.y, Math.max(0.05, _upWorld.y));
+    const desiredBankRad = rollCmd * ARCADE_MAX_BANK_RAD;
+    const bankErr = desiredBankRad - currentBankRad;
+    targetWz = clamp(-bankErr * 7.2, -2.9, 2.9);
+
+    // Gently return nose toward level flight when pitch controls are released (if not stalling).
+    if (Math.abs(pitchCmd) < 0.02 && !state.stallActive && Math.abs(_forwardWorld.y) < 0.55) {
+      const pitchAngle = Math.asin(clamp(_forwardWorld.y, -1, 1));
+      targetWx += clamp(-pitchAngle * 0.85, -0.35, 0.35);
+    }
+
+    const turnRateRadPerSec = (yawCmd * 1.15 - rollCmd * 0.25) * controlAuthority;
+    quatRotateVec3InverseInto(state.orientation, 0, 1, 0, _worldUpBody);
+    targetWx += _worldUpBody.x * turnRateRadPerSec;
+    targetWy = _worldUpBody.y * turnRateRadPerSec;
+    targetWz += _worldUpBody.z * turnRateRadPerSec;
+  } else {
+    // Sim-inverted pure stick: direct body roll, pitch, and rudder yaw.
+    targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.42 * controlAuthority;
+    targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.92 * controlAuthority;
+    const bankYaw = clamp(-_rightWorld.y, -1, 1) * 0.58 * Math.max(0.1, _upWorld.y);
+    targetWy += bankYaw;
   }
-  // Coordinated bank-to-turn yaw (tilting right wing down naturally curves flight path right!).
-  const bankYaw = clamp(-_rightWorld.y, -1, 1) * (autoLevel ? 0.82 : 0.58) * Math.max(0.1, _upWorld.y);
-  targetWy += bankYaw;
 
-  // Post-stall nose-drop & wing-drop asymmetry when wing airflow separates!
+  // Post-stall nose-drop & slight wing-drop when airflow separates!
   if (state.stallActive) {
     const dropDir = _rightWorld.y >= 0 ? 1 : -1;
     targetWx -= 0.78;
-    targetWz += dropDir * 0.62;
+    targetWz += dropDir * (autoLevel ? 0.32 : 0.62);
   }
 
-  const blend = 1 - Math.exp(-(spec.angularDamping + 2.2) * dt);
+  const blend = 1 - Math.exp(-(spec.angularDamping + 2.8) * dt);
   state.angularVelocity.x += (targetWx - state.angularVelocity.x) * blend;
   state.angularVelocity.y += (targetWy - state.angularVelocity.y) * blend;
   state.angularVelocity.z += (targetWz - state.angularVelocity.z) * blend;
@@ -194,6 +217,19 @@ export function stepFighter6Dof(
     dt,
   );
   quatNormalizeInPlace(state.orientation);
+
+  // Hard bank-angle safety clamp in Arcade mode so even extreme combinations never roll past ±40°.
+  if (autoLevel) {
+    quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
+    quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);
+    const maxAllowed = ARCADE_MAX_BANK_RAD + 0.04;
+    const postBank = Math.atan2(-_rightWorld.y, Math.max(0.05, _upWorld.y));
+    if (Math.abs(postBank) > maxAllowed) {
+      const correction = postBank - Math.sign(postBank) * maxAllowed;
+      quatIntegrateBodyOmega(state.orientation, 0, 0, correction, 1.0);
+      quatNormalizeInPlace(state.orientation);
+    }
+  }
 
   quatRotateVec3Into(state.orientation, 0, 0, -1, _forwardWorld);
   quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);

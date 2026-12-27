@@ -72,4 +72,29 @@ describe('Platform adapters, QualityTier contract, and rudder turning', () => {
     quatRotateVec3Into(rightJet.orientation, 0, 0, -1, fwd);
     expect(fwd.x).toBeGreaterThan(0.2); // Turned RIGHT (+X)
   });
+
+  it('caps bank angle strictly during sustained turning and auto-levels wings straight on release', () => {
+    const jet = createInitialFighter('bank-cap', 'local');
+    const right: MutableVec3 = { x: 1, y: 0, z: 0 };
+    const up: MutableVec3 = { x: 0, y: 1, z: 0 };
+
+    // Hold RIGHT turn (D / ArrowRight) for 5 full seconds (300 steps): never barrel rolls!
+    for (let i = 0; i < 300; i++) {
+      stepFighter6Dof(jet, { seq: i + 1, pitch: 0, roll: 1, yaw: -1, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0);
+      quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
+      quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
+      const bankRad = Math.abs(Math.atan2(-right.y, Math.max(0.05, up.y)));
+      expect(up.y).toBeGreaterThan(0.65); // Never flips upside down!
+      expect(bankRad).toBeLessThan(0.76); // Stays strictly capped (~38-42 deg)!
+    }
+
+    // Release steering for 1.2 seconds (72 steps): smoothly snaps straight back to level wings!
+    for (let i = 0; i < 72; i++) {
+      stepFighter6Dof(jet, { seq: 301 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0);
+    }
+    quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
+    quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
+    const settledBankDeg = Math.abs((Math.atan2(-right.y, Math.max(0.05, up.y)) * 180) / Math.PI);
+    expect(settledBankDeg).toBeLessThan(3.0);
+  });
 });
