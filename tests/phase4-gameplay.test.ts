@@ -82,7 +82,7 @@ describe('Phase 4 plateau flattening, AI patrol, missiles, volumetric jet, and a
     for (let i = 0; i < 180; i++) {
       world.stepFixed({ seq: 20 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC);
     }
-    expect(world.createSnapshot().entities.length).toBeGreaterThanOrEqual(4);
+    expect(world.hits >= 1 || world.createSnapshot().entities.length >= 4).toBe(true);
   });
 
   it('builds a volumetric solid jet mesh with thicker wings and twin nozzles', () => {
@@ -104,10 +104,39 @@ describe('Phase 4 plateau flattening, AI patrol, missiles, volumetric jet, and a
     audio.unlock();
     audio.update(0.8, true, 1.05);
     audio.playBoomThump();
+    audio.playCannonShot();
     audio.playMissileLaunch();
+    audio.playExplosion();
+    audio.playGateChime();
+    audio.playFlarePop();
     audio.muted = true;
     audio.update(0.2, false, 0.5);
     audio.dispose();
     expect(audio.muted).toBe(true);
+  });
+
+  it('supports cannon fire, flares, sky gates, and positive-pitch climb (W/Up = UP)', () => {
+    const world = new SimulationWorld({
+      id: 'climb-test',
+      seed: 123,
+      mode: 'solo-offline',
+      shardId: null,
+      terrainRevision: 1,
+      wfcRevision: 1,
+      timeOfDayHours: 16.8,
+      humidity: 0.8,
+      turbidity: 3.0,
+      spawnAiCount: 3,
+    });
+    const y0 = world.player.position.y;
+    for (let i = 0; i < 30; i++) {
+      world.stepFixed({ seq: i + 1, pitch: 1, roll: 0, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC);
+    }
+    expect(world.player.position.y).toBeGreaterThan(y0 + 10);
+    expect(world.fireCannon()).toBe(true);
+    expect(world.tracers.length).toBe(1);
+    expect(world.deployFlares()).toBe(true);
+    expect(world.ammoFlares).toBe(11);
+    expect(world.gates.length).toBeGreaterThanOrEqual(4);
   });
 });

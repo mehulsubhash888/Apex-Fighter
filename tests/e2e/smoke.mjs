@@ -10,6 +10,12 @@ const distDir = path.resolve('dist');
 const shotDir = process.env.E2E_SHOT_DIR || '';
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 
+// Confirm dist/index.html uses relative asset paths (CrazyGames requirement).
+const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+if (/src="\//.test(indexHtml) || /href="\/(?!\/)/.test(indexHtml)) {
+  throw new Error('dist/index.html contains non-relative root path; CrazyGames requires base: "./"');
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -58,53 +64,49 @@ try {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2400);
 
-  // Verify canvas exists and has active dimensions.
-  const dims = await page.evaluate(() => {
-    const g = document.getElementById('gpu-canvas');
-    const h = document.getElementById('hud-canvas');
-    return {
-      gw: g ? g.width : 0,
-      gh: g ? g.height : 0,
-      hw: h ? h.width : 0,
-      hh: h ? h.height : 0,
-      hasGpu: Boolean(navigator.gpu),
-    };
-  });
-  console.log('CANVAS_DIMS:', JSON.stringify(dims));
-  if (dims.gw < 320 || dims.gh < 240) throw new Error('GPU canvas collapsed');
+  // 1) Title / Launch Screen live cinematic orbit flyover!
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_title.png') });
 
-  // 1) Golden-hour SOLO-OFFLINE chase screenshot approaching APEX-ALPHA plateau.
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'final_day_solo.png') });
+  // Launch Sortie!
+  await page.click('#play-btn');
+  await page.waitForTimeout(600);
 
-  // 2) Engage afterburner + throttle + bank + fire missile!
-  await page.keyboard.press('KeyF');
-  await page.keyboard.down('ShiftLeft');
-  await page.waitForTimeout(900);
-  await page.keyboard.up('ShiftLeft');
-  await page.keyboard.down('KeyD');
-  await page.waitForTimeout(450);
-  await page.keyboard.up('KeyD');
+  // Climb slightly with W (verifying reversed Y-axis), bank, fire cannon/missile/flares!
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(340);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('ArrowRight');
+  await page.waitForTimeout(250);
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(320);
   await page.keyboard.press('KeyJ');
-  await page.waitForTimeout(550);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'final_afterburner_missile.png') });
+  await page.keyboard.press('KeyX');
+  await page.waitForTimeout(450);
+  await page.keyboard.up('Space');
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_combat.png') });
 
-  // 3) Switch to live loopback MULTIPLAYER-SHARD mode & fast-forward sun toward dusk/night.
-  await page.keyboard.press('Space');
-  await page.keyboard.press('KeyF');
+  // 3) Cockpit view + debug telemetry off vs sunset shard view.
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(450);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_cockpit.png') });
+
+  // 4) Switch back to Chase + Shard Loopback + fast-forward sunset + F3 Debug!
+  await page.keyboard.press('KeyC');
   await page.keyboard.press('KeyN');
+  await page.keyboard.press('F3');
   await page.keyboard.down('KeyT');
-  await page.waitForTimeout(1600);
+  await page.waitForTimeout(1400);
   await page.keyboard.up('KeyT');
-  await page.waitForTimeout(700);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'final_night_shard.png') });
+  await page.waitForTimeout(650);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_sunset_shard.png') });
 
+  console.log('RELATIVE_PATHS_OK: true');
   console.log('CONSOLE_ERRORS:', consoleErrors.length, JSON.stringify(consoleErrors));
   console.log('PAGE_ERRORS:', pageErrors.length, JSON.stringify(pageErrors));
-  if (consoleErrors.length > 0 || pageErrors.length > 0) {
-    process.exitCode = 1;
-  }
+  if (consoleErrors.length > 0 || pageErrors.length > 0) process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
   server.close();

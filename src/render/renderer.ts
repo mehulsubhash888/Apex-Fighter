@@ -1,6 +1,7 @@
 import type { StateSnapshot, Vec3Tuple } from '../../shared/StateSnapshot';
 import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
+import { createSeededRng } from '../math/prng';
 import {
   quatMultiplyInto,
   quatRotateVec3Into,
@@ -8,17 +9,28 @@ import {
   type MutableQuat,
   type MutableVec3,
 } from '../math/quat';
+import type { GroundTarget, SkyGate, TracerBolt } from '../sim/worldEvents';
 import { buildGeometryClipmapMesh, packTerrainFieldTexture } from './clipmapMesh';
 import { bakeBrdfLut, bakeIblEnvironment, shouldRebakeIbl } from './ibl';
 import { projectDirectionToNdc, writeCameraRelativeViewProj } from './mat4';
+import type { ParticlePool } from './particlePool';
 import {
+  buildAlpineTreeMesh,
+  buildBillboardQuad,
   buildFighterJetMesh,
+  buildRingGateMesh,
   buildUnitBuildingBox,
   buildVfxConeMesh,
 } from './sceneGeometry';
 import entitiesAndVfxWgsl from './shaders/entitiesAndVfx.wgsl?raw';
 import skyAndPostWgsl from './shaders/skyAndPost.wgsl?raw';
 import terrainWgsl from './shaders/terrain.wgsl?raw';
+import {
+  bakeBuildingTexture,
+  bakeJetSkinTexture,
+  bakeRunwayTexture,
+  bakeTerrainDetailTexture,
+} from './textures';
 import { WingtipVortexPool } from './vfxBuffers';
 import {
   GPU_BUFFER_USAGE,
@@ -31,6 +43,7 @@ import {
 } from './webgpuTypes';
 
 export type QualityTier = 'low' | 'medium' | 'high';
+export type CameraViewMode = 'chase' | 'cockpit' | 'orbit';
 
 const QUALITY_CONFIG: Record<QualityTier, { readonly shaftSteps: number; readonly ringCount: number }> = {
   low: { shaftSteps: 0, ringCount: 3 },
@@ -38,72 +51,157 @@ const QUALITY_CONFIG: Record<QualityTier, { readonly shaftSteps: number; readonl
   high: { shaftSteps: 18, ringCount: 4 },
 };
 
-const SCENE_UNIFORM_BYTES = 192; // 48 floats
-const ENTITY_UNIFORM_BYTES = 64; // 16 floats: relPos+scale, quat, tint+shockInt, vfxMeta
-const MAX_RENDER_ENTITIES = 16;
+const SCENE_UNIFORM_BYTES = 192;
+const ENTITY_UNIFORM_BYTES = 64;
+const MAX_RENDER_ENTITIES = 18;
+const MAX_TREE_INSTANCES = 760;
+const MAX_CLOUD_INSTANCES = 40;
+const MAX_GATE_INSTANCES = 12;
 
-function buildBuildingInstanceBuffer(
+export interface ProjectedPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly visible: boolean;
+}
+
+function projectWorldPoint(
+  wp: Vec3Tuple,
+  camPos: Vec3Tuple,
+  viewProj: Float32Array,
+  width: number,
+  height: number,
+): ProjectedPoint {
+  const rx = wp[0] - camPos[0];
+  const ry = wp[1] - camPos[1];
+  const rz = wp[2] - camPos[2];
+  const cx = (viewProj[0] ?? 0) * rx + (viewProj[4] ?? 0) * ry + (viewProj[8] ?? 0) * rz + (viewProj[12] ?? 0);
+  const cy = (viewProj[1] ?? 0) * rx + (viewProj[5] ?? 0) * ry + (viewProj[9] ?? 0) * rz + (viewProj[13] ?? 0);
+  const cw = (viewProj[3] ?? 0) * rx + (viewProj[7] ?? 0) * ry + (viewProj[11] ?? 0) * rz + (viewProj[15] ?? 0);
+  if (cw <= 0.1) return { x: 0, y: 0, visible: false };
+  const nx = cx / cw;
+  const ny = cy / cw;
+  return {
+    x: (nx * 0.5 + 0.5) * width,
+    y: (0.5 - ny * 0.5) * height,
+    visible: nx >= -1.1 && nx <= 1.1 && ny >= -1.1 && ny <= 1.1,
+  };
+}
+
+function buildBuildingInstances(
   manifest: WfcSeedManifest,
   terrainHeightAt: (x: number, z: number) => number,
-): { readonly data: Float32Array; readonly count: number } {
-  const floatsPerInst = 12;
+): { readonly data: Float32Array; readonly count: number; readonly beacons: Vec3Tuple[] } {
   const rows: number[] = [];
+  const beacons: Vec3Tuple[] = [];
   for (const m of manifest.modules) {
     if (m.category === 'empty') continue;
     let w = 24; let h = 8; let d = 24;
-    let r = 0.55; let g = 0.56; let b = 0.58;
-    let interiorFlag = 0;
-    let emissiveRatio = 0;
+    let r = 0.58; let g = 0.60; let b = 0.62;
+    let interiorFlag = 0; let emissiveRatio = 0;
+    const groundY = terrainHeightAt(m.worldPositionMeters[0], m.worldPositionMeters[2]);
     switch (m.category) {
       case 'runway':
-        w = manifest.cellSizeMeters * 0.96; h = 0.9; d = manifest.cellSizeMeters * 0.98;
+        w = manifest.cellSizeMeters * 0.96; h = 1.0; d = manifest.cellSizeMeters * 0.98;
         r = 0.14; g = 0.15; b = 0.17;
+        beacons.push(
+          [m.worldPositionMeters[0] - w * 0.48, groundY + 2.2, m.worldPositionMeters[2]],
+          [m.worldPositionMeters[0] + w * 0.48, groundY + 2.2, m.worldPositionMeters[2]],
+        );
         break;
       case 'road':
-        w = manifest.cellSizeMeters * 0.42; h = 0.65; d = manifest.cellSizeMeters * 0.98;
-        r = 0.21; g = 0.22; b = 0.24;
+        w = manifest.cellSizeMeters * 0.44; h = 0.7; d = manifest.cellSizeMeters * 0.98;
+        r = 0.20; g = 0.21; b = 0.23;
         break;
       case 'hangar':
-        w = 30; h = 15; d = 34;
-        r = 0.44; g = 0.47; b = 0.50;
-        interiorFlag = 1;
-        emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.42;
+        w = 32; h = 16; d = 36;
+        r = 0.46; g = 0.50; b = 0.54;
+        interiorFlag = 1; emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.48;
         break;
       case 'tower':
-        w = 14; h = 38; d = 14;
-        r = 0.64; g = 0.65; b = 0.68;
-        interiorFlag = 1;
-        emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.85;
+        w = 15; h = 42; d = 15;
+        r = 0.68; g = 0.70; b = 0.74;
+        interiorFlag = 1; emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.90;
         break;
       case 'fuel':
-        w = 18; h = 9.5; d = 18;
-        r = 0.74; g = 0.70; b = 0.62;
+        w = 19; h = 11; d = 19;
+        r = 0.80; g = 0.75; b = 0.66;
         break;
       default:
-        w = 16; h = 7; d = 16;
+        w = 18; h = 9; d = 18;
         break;
     }
-    const groundY = terrainHeightAt(m.worldPositionMeters[0], m.worldPositionMeters[2]);
-    const rotRad = (m.rotationStep * Math.PI) / 2;
     rows.push(
-      m.worldPositionMeters[0], groundY - 0.4, m.worldPositionMeters[2], rotRad,
+      m.worldPositionMeters[0], groundY - 0.4, m.worldPositionMeters[2], (m.rotationStep * Math.PI) / 2,
       w, h, d, interiorFlag,
       r, g, b, emissiveRatio,
     );
   }
-  return { data: new Float32Array(rows), count: rows.length / floatsPerInst };
+  return { data: new Float32Array(rows), count: rows.length / 12, beacons };
+}
+
+function buildForestInstances(
+  seed: number,
+  airbaseX: number,
+  airbaseZ: number,
+  terrainHeightAt: (x: number, z: number) => number,
+): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x51a7b3);
+  const rows: number[] = [];
+  for (let attempt = 0; attempt < 2400 && rows.length / 8 < MAX_TREE_INSTANCES; attempt++) {
+    const wx = rng.range(-1800, 1800);
+    const wz = rng.range(-2200, 1400);
+    const dx = wx - airbaseX;
+    const dz = wz - airbaseZ;
+    // Keep airbase plateau clear.
+    if (Math.abs(dx) < 280 && Math.abs(dz) < 280) continue;
+    const h = terrainHeightAt(wx, wz);
+    if (h < 18 || h > 215) continue;
+    // Skip very steep cliffs by finite-difference slope check.
+    const hx = terrainHeightAt(wx + 8, wz) - h;
+    const hz = terrainHeightAt(wx, wz + 8) - h;
+    if (Math.sqrt(hx * hx + hz * hz) > 5.2) continue;
+    const scale = rng.range(14, 28);
+    const shade = rng.range(0.78, 1.18);
+    rows.push(wx, h - 1.2, wz, scale, shade * 0.9, shade * 1.05, shade * 0.85, rng.range(0, Math.PI * 2));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
+function buildCloudInstances(seed: number): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x77c0de);
+  const rows: number[] = [];
+  for (let i = 0; i < MAX_CLOUD_INSTANCES; i++) {
+    const x = rng.range(-3000, 3000);
+    const y = rng.range(780, 1280);
+    const z = rng.range(-3200, 1800);
+    const s = rng.range(95, 220);
+    rows.push(x, y, z, s, 1, 1, 1, rng.range(0, 1));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
+export interface RenderFrameExtra {
+  readonly gates: readonly SkyGate[];
+  readonly groundTargets: readonly GroundTarget[];
+  readonly tracers: readonly TracerBolt[];
+  readonly particles: ParticlePool;
+  readonly cameraMode: CameraViewMode;
+  readonly screenShake: number;
+  readonly viewProjOut?: {
+    project: (pos: Vec3Tuple) => ProjectedPoint;
+  };
 }
 
 export interface ApexWebGpuRenderer {
   readonly backend: 'webgpu';
   quality: QualityTier;
   lastIblBakeTod: number | null;
-  updateTerrain(heights: Float32Array, size: number, meta: TerrainChunkMeta): void;
-  updateAirbase(manifest: WfcSeedManifest, terrainHeightAt: (x: number, z: number) => number): void;
+  projectWorld(pos: Vec3Tuple, width: number, height: number): ProjectedPoint;
   render(
     snapshot: StateSnapshot,
     terrainMeta: TerrainChunkMeta,
     vortices: WingtipVortexPool,
+    extra: RenderFrameExtra,
     width: number,
     height: number,
   ): void;
@@ -126,7 +224,7 @@ export async function tryCreateApexWebGpuRenderer(
     if (!adapter) return null;
     const device = await adapter.requestDevice();
     device.addEventListener?.('uncapturederror', () => {
-      // Keep render loop resilient on transient driver validation warnings.
+      // Keep render loop resilient on driver validation notices.
     });
 
     const ctx = canvas.getContext('webgpu') as unknown as GpuCanvasContextLike | null;
@@ -141,61 +239,41 @@ export async function tryCreateApexWebGpuRenderer(
       return buf;
     };
 
+    const uploadRgba8Tex = (bytes: Uint8Array, size: number, label: string): GpuTextureLike => {
+      const tex = device.createTexture({
+        label,
+        size: { width: size, height: size },
+        format: 'rgba8unorm',
+        usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+      });
+      device.queue.writeTexture({ texture: tex }, bytes, { bytesPerRow: size * 4 }, { width: size, height: size });
+      return tex;
+    };
+
     const sceneUniformBuf = device.createBuffer({
       label: 'scene-uniforms',
       size: SCENE_UNIFORM_BYTES,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
     });
-
     const entityUniformBufs: GpuBufferLike[] = [];
     const plumeRightUniformBufs: GpuBufferLike[] = [];
     for (let i = 0; i < MAX_RENDER_ENTITIES; i++) {
-      entityUniformBufs.push(
-        device.createBuffer({
-          label: `ent-u-${i}`,
-          size: ENTITY_UNIFORM_BYTES,
-          usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-        }),
-      );
-      plumeRightUniformBufs.push(
-        device.createBuffer({
-          label: `ent-pr-${i}`,
-          size: ENTITY_UNIFORM_BYTES,
-          usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-        }),
-      );
+      entityUniformBufs.push(device.createBuffer({ label: `eu-${i}`, size: ENTITY_UNIFORM_BYTES, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST }));
+      plumeRightUniformBufs.push(device.createBuffer({ label: `epr-${i}`, size: ENTITY_UNIFORM_BYTES, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST }));
     }
 
-    const linSampler = device.createSampler({
-      magFilter: 'linear',
-      minFilter: 'linear',
-      addressModeU: 'repeat',
-      addressModeV: 'clamp-to-edge',
-    });
-    const clampSampler = device.createSampler({
-      magFilter: 'linear',
-      minFilter: 'linear',
-      addressModeU: 'clamp-to-edge',
-      addressModeV: 'clamp-to-edge',
-    });
+    const linSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+    const envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
+    const clampSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 
-    const brdfSize = 64;
-    const brdfData = bakeBrdfLut(brdfSize, 24);
-    const brdfTex = device.createTexture({
-      label: 'brdf-lut',
-      size: { width: brdfSize, height: brdfSize },
-      format: 'rgba8unorm',
-      usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
-    });
-    device.queue.writeTexture(
-      { texture: brdfTex },
-      brdfData,
-      { bytesPerRow: brdfSize * 4 },
-      { width: brdfSize, height: brdfSize },
-    );
+    // Procedural PBR textures (zero external files!).
+    const detailTex = uploadRgba8Tex(bakeTerrainDetailTexture(256), 256, 'terrain-detail');
+    const jetSkinTex = uploadRgba8Tex(bakeJetSkinTexture(256), 256, 'jet-skin');
+    const buildingTex = uploadRgba8Tex(bakeBuildingTexture(256), 256, 'building-tex');
+    const runwayTex = uploadRgba8Tex(bakeRunwayTexture(256), 256, 'runway-tex');
+    const brdfTex = uploadRgba8Tex(bakeBrdfLut(64, 24), 64, 'brdf-lut');
 
-    const envW = 128;
-    const envH = 64;
+    const envW = 128; const envH = 64;
     const envTex = device.createTexture({
       label: 'ibl-env',
       size: { width: envW, height: envH },
@@ -203,30 +281,20 @@ export async function tryCreateApexWebGpuRenderer(
       usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
     });
 
-    const uploadTerrainTex = (heights: Float32Array, size: number, meta: TerrainChunkMeta): GpuTextureLike => {
-      const extent = Math.max(meta.bounds.maxMeters[0] - meta.bounds.minMeters[0], 1);
-      const packed = packTerrainFieldTexture(heights, size, extent);
-      const tex = device.createTexture({
-        label: 'terrain-field',
-        size: { width: size, height: size },
-        format: 'rgba32float',
-        usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
-      });
-      device.queue.writeTexture(
-        { texture: tex },
-        packed,
-        { bytesPerRow: size * 16 },
-        { width: size, height: size },
-      );
-      return tex;
-    };
+    const extent0 = Math.max(initialMeta.bounds.maxMeters[0] - initialMeta.bounds.minMeters[0], 1);
+    const packedTerrain = packTerrainFieldTexture(initialHeights, initialSize, extent0);
+    const terrainTex = device.createTexture({
+      label: 'terrain-field',
+      size: { width: initialSize, height: initialSize },
+      format: 'rgba32float',
+      usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+    });
+    device.queue.writeTexture({ texture: terrainTex }, packedTerrain, { bytesPerRow: initialSize * 16 }, { width: initialSize, height: initialSize });
 
-    let terrainTex = uploadTerrainTex(initialHeights, initialSize, initialMeta);
-    let terrainTexSize = initialSize;
-
-    const clipMesh = buildGeometryClipmapMesh(4, 48, 28);
-    const clipVB = createBufferWith(clipMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'clipmap-vb');
-    const clipIB = createBufferWith(clipMesh.indices, GPU_BUFFER_USAGE.INDEX, 'clipmap-ib');
+    // Geometry buffers.
+    const clipMesh = buildGeometryClipmapMesh(4, 52, 28);
+    const clipVB = createBufferWith(clipMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'clip-vb');
+    const clipIB = createBufferWith(clipMesh.indices, GPU_BUFFER_USAGE.INDEX, 'clip-ib');
 
     const jetMesh = buildFighterJetMesh();
     const jetVB = createBufferWith(jetMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'jet-vb');
@@ -235,14 +303,36 @@ export async function tryCreateApexWebGpuRenderer(
     const bldgMesh = buildUnitBuildingBox();
     const bldgVB = createBufferWith(bldgMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'bldg-vb');
     const bldgIB = createBufferWith(bldgMesh.indices, GPU_BUFFER_USAGE.INDEX, 'bldg-ib');
+    const initBldg = buildBuildingInstances(initialManifest, terrainHeightAt);
+    const bldgInstBuf = createBufferWith(initBldg.data.byteLength > 0 ? initBldg.data : new Float32Array(12), GPU_BUFFER_USAGE.VERTEX, 'bldg-inst');
 
-    const initInst = buildBuildingInstanceBuffer(initialManifest, terrainHeightAt);
-    let bldgInstBuf = createBufferWith(
-      initInst.data.byteLength > 0 ? initInst.data : new Float32Array(12),
-      GPU_BUFFER_USAGE.VERTEX,
-      'bldg-inst',
+    const treeMesh = buildAlpineTreeMesh();
+    const treeVB = createBufferWith(treeMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'tree-vb');
+    const treeIB = createBufferWith(treeMesh.indices, GPU_BUFFER_USAGE.INDEX, 'tree-ib');
+    const forest = buildForestInstances(
+      initialMeta.seed,
+      initialManifest.worldOriginMeters[0],
+      initialManifest.worldOriginMeters[2],
+      terrainHeightAt,
     );
-    let bldgInstCount = initInst.count;
+    const treeInstBuf = createBufferWith(forest.data.byteLength > 0 ? forest.data : new Float32Array(8), GPU_BUFFER_USAGE.VERTEX, 'tree-inst');
+
+    const cloudMesh = buildBillboardQuad();
+    const cloudVB = createBufferWith(cloudMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'cloud-vb');
+    const cloudIB = createBufferWith(cloudMesh.indices, GPU_BUFFER_USAGE.INDEX, 'cloud-ib');
+    const clouds = buildCloudInstances(initialMeta.seed);
+    const cloudInstBuf = createBufferWith(clouds.data, GPU_BUFFER_USAGE.VERTEX, 'cloud-inst');
+
+    const gateMesh = buildRingGateMesh(24, 0.065);
+    const gateVB = createBufferWith(gateMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'gate-vb');
+    const gateIB = createBufferWith(gateMesh.indices, GPU_BUFFER_USAGE.INDEX, 'gate-ib');
+    const gateInstData = new Float32Array(MAX_GATE_INSTANCES * 8);
+    const gateInstBuf = device.createBuffer({ label: 'gate-inst', size: gateInstData.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
+
+    const quadMesh = buildBillboardQuad();
+    const quadVB = createBufferWith(quadMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'quad-vb');
+    const quadIB = createBufferWith(quadMesh.indices, GPU_BUFFER_USAGE.INDEX, 'quad-ib');
+    const partInstBuf = device.createBuffer({ label: 'part-inst', size: 640 * 8 * 4, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
 
     const plumeMesh = buildVfxConeMesh(20, 0, 1, 1.0, 0.08);
     const plumeVB = createBufferWith(plumeMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'plume-vb');
@@ -252,20 +342,16 @@ export async function tryCreateApexWebGpuRenderer(
     const vaporVB = createBufferWith(vaporMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'vapor-vb');
     const vaporIB = createBufferWith(vaporMesh.indices, GPU_BUFFER_USAGE.INDEX, 'vapor-ib');
 
-    const vortexVB = device.createBuffer({
-      label: 'vortex-vb',
-      size: 2 * 48 * 6 * 6 * 4,
-      usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
-    });
+    const vortexVB = device.createBuffer({ label: 'vortex-vb', size: 2 * 48 * 6 * 6 * 4, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
 
-    const skyPostModule = device.createShaderModule({ label: 'sky-post', code: skyAndPostWgsl });
-    const terrainModule = device.createShaderModule({ label: 'terrain', code: terrainWgsl });
-    const entModule = device.createShaderModule({ label: 'entities-vfx', code: entitiesAndVfxWgsl });
+    const skyPostMod = device.createShaderModule({ label: 'sky-post', code: skyAndPostWgsl });
+    const terrainMod = device.createShaderModule({ label: 'terrain', code: terrainWgsl });
+    const entMod = device.createShaderModule({ label: 'ent-vfx', code: entitiesAndVfxWgsl });
 
     const HDR_FORMAT = 'rgba16float';
     const DEPTH_FORMAT = 'depth24plus';
 
-    const meshBufferLayout = {
+    const meshLayout = {
       arrayStride: 9 * 4,
       attributes: [
         { shaderLocation: 0, offset: 0, format: 'float32x3' },
@@ -274,207 +360,178 @@ export async function tryCreateApexWebGpuRenderer(
         { shaderLocation: 3, offset: 32, format: 'float32' },
       ],
     };
-
-    const skyPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module: skyPostModule, entryPoint: 'vsFullscreen' },
-      fragment: { module: skyPostModule, entryPoint: 'fsSkyHdr', targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: 'triangle-list' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' },
-    });
-
-    const terrainPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module: terrainModule,
-        entryPoint: 'vsMain',
-        buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
-      },
-      fragment: { module: terrainModule, entryPoint: 'fsMain', targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: 'triangle-list', cullMode: 'back' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
-    });
-
-    const jetPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module: entModule, entryPoint: 'vsJet', buffers: [meshBufferLayout] },
-      fragment: { module: entModule, entryPoint: 'fsJet', targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
-    });
-
-    const bldgPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module: entModule,
-        entryPoint: 'vsBuilding',
-        buffers: [
-          meshBufferLayout,
-          {
-            arrayStride: 12 * 4,
-            stepMode: 'instance',
-            attributes: [
-              { shaderLocation: 4, offset: 0, format: 'float32x4' },
-              { shaderLocation: 5, offset: 16, format: 'float32x4' },
-              { shaderLocation: 6, offset: 32, format: 'float32x4' },
-            ],
-          },
-        ],
-      },
-      fragment: { module: entModule, entryPoint: 'fsBuilding', targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: 'triangle-list', cullMode: 'back' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
-    });
-
-    const additiveBlend = {
-      color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
-      alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    const instSimpleLayout = {
+      arrayStride: 8 * 4,
+      stepMode: 'instance',
+      attributes: [
+        { shaderLocation: 4, offset: 0, format: 'float32x4' },
+        { shaderLocation: 5, offset: 16, format: 'float32x4' },
+      ],
     };
     const alphaBlend = {
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
       alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
     };
+    const addBlend = {
+      color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    };
 
-    const shockPipeline = device.createRenderPipeline({
+    const skyPipe = device.createRenderPipeline({
       layout: 'auto',
-      vertex: { module: entModule, entryPoint: 'vsShockDiamonds', buffers: [meshBufferLayout] },
-      fragment: { module: entModule, entryPoint: 'fsShockDiamonds', targets: [{ format: HDR_FORMAT, blend: additiveBlend }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+      vertex: { module: skyPostMod, entryPoint: 'vsFullscreen' },
+      fragment: { module: skyPostMod, entryPoint: 'fsSkyHdr', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' },
     });
-
-    const vaporPipeline = device.createRenderPipeline({
+    const terrainPipe = device.createRenderPipeline({
       layout: 'auto',
-      vertex: { module: entModule, entryPoint: 'vsVaporCone', buffers: [meshBufferLayout] },
-      fragment: { module: entModule, entryPoint: 'fsVaporCone', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+      vertex: { module: terrainMod, entryPoint: 'vsMain', buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
+      fragment: { module: terrainMod, entryPoint: 'fsMain', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
     });
-
-    const vortexPipeline = device.createRenderPipeline({
+    const jetPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsJet', buffers: [meshLayout] },
+      fragment: { module: entMod, entryPoint: 'fsJet', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    const bldgPipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: {
-        module: entModule,
-        entryPoint: 'vsVortex',
-        buffers: [
-          {
-            arrayStride: 6 * 4,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32' },
-              { shaderLocation: 2, offset: 16, format: 'float32x2' },
-            ],
-          },
-        ],
+        module: entMod,
+        entryPoint: 'vsBuilding',
+        buffers: [meshLayout, { arrayStride: 12 * 4, stepMode: 'instance', attributes: [{ shaderLocation: 4, offset: 0, format: 'float32x4' }, { shaderLocation: 5, offset: 16, format: 'float32x4' }, { shaderLocation: 6, offset: 32, format: 'float32x4' }] }],
       },
-      fragment: { module: entModule, entryPoint: 'fsVortex', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      fragment: { module: entMod, entryPoint: 'fsBuilding', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    const treePipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsTree', buffers: [meshLayout, instSimpleLayout] },
+      fragment: { module: entMod, entryPoint: 'fsTree', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    const cloudPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsCloud', buffers: [meshLayout, instSimpleLayout] },
+      fragment: { module: entMod, entryPoint: 'fsCloud', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
     });
-
-    const postPipeline = device.createRenderPipeline({
+    const gatePipe = device.createRenderPipeline({
       layout: 'auto',
-      vertex: { module: skyPostModule, entryPoint: 'vsFullscreen' },
-      fragment: { module: skyPostModule, entryPoint: 'fsCompositePost', targets: [{ format: swapFormat }] },
+      vertex: { module: entMod, entryPoint: 'vsGate', buffers: [meshLayout, instSimpleLayout] },
+      fragment: { module: entMod, entryPoint: 'fsGate', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
+    const partPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsParticle', buffers: [meshLayout, instSimpleLayout] },
+      fragment: { module: entMod, entryPoint: 'fsParticle', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
+    const shockPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsShockDiamonds', buffers: [meshLayout] },
+      fragment: { module: entMod, entryPoint: 'fsShockDiamonds', targets: [{ format: HDR_FORMAT, blend: addBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
+    const vaporPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsVaporCone', buffers: [meshLayout] },
+      fragment: { module: entMod, entryPoint: 'fsVaporCone', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
+    const vortexPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsVortex', buffers: [{ arrayStride: 6 * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32' }, { shaderLocation: 2, offset: 16, format: 'float32x2' }] }] },
+      fragment: { module: entMod, entryPoint: 'fsVortex', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
+    const postPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: skyPostMod, entryPoint: 'vsFullscreen' },
+      fragment: { module: skyPostMod, entryPoint: 'fsCompositePost', targets: [{ format: swapFormat }] },
       primitive: { topology: 'triangle-list' },
     });
 
-    const skyBG = device.createBindGroup({
-      layout: skyPipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: sceneUniformBuf } }],
+    const uOnlyBG = (p: { getBindGroupLayout(i: number): unknown }) =>
+      device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sceneUniformBuf } }] });
+
+    const skyBG = uOnlyBG(skyPipe);
+    const terrainBG = device.createBindGroup({
+      layout: terrainPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sceneUniformBuf } },
+        { binding: 1, resource: terrainTex.createView() },
+        { binding: 2, resource: envTex.createView() },
+        { binding: 3, resource: envSampler },
+        { binding: 4, resource: detailTex.createView() },
+      ],
     });
-    const makeTerrainBG = () =>
-      device.createBindGroup({
-        layout: terrainPipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: sceneUniformBuf } },
-          { binding: 1, resource: terrainTex.createView() },
-          { binding: 2, resource: envTex.createView() },
-          { binding: 3, resource: linSampler },
-        ],
-      });
-    let terrainBG = makeTerrainBG();
-
-    const makeEntBG0 = (p: { getBindGroupLayout(i: number): unknown }) =>
-      device.createBindGroup({
-        layout: p.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: sceneUniformBuf } },
-          { binding: 1, resource: envTex.createView() },
-          { binding: 2, resource: brdfTex.createView() },
-          { binding: 3, resource: linSampler },
-        ],
-      });
-    const makeUOnlyBG0 = (p: { getBindGroupLayout(i: number): unknown }) =>
-      device.createBindGroup({
-        layout: p.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: sceneUniformBuf } }],
-      });
-
-    const jetBG0 = makeEntBG0(jetPipeline);
+    const jetBG0 = device.createBindGroup({
+      layout: jetPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sceneUniformBuf } },
+        { binding: 1, resource: envTex.createView() },
+        { binding: 2, resource: brdfTex.createView() },
+        { binding: 3, resource: linSampler },
+        { binding: 4, resource: jetSkinTex.createView() },
+      ],
+    });
     const bldgBG0 = device.createBindGroup({
-      layout: bldgPipeline.getBindGroupLayout(0),
+      layout: bldgPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: sceneUniformBuf } },
         { binding: 1, resource: envTex.createView() },
         { binding: 3, resource: linSampler },
+        { binding: 4, resource: buildingTex.createView() },
+        { binding: 5, resource: runwayTex.createView() },
       ],
     });
-    const shockBG0 = makeUOnlyBG0(shockPipeline);
-    const vaporBG0 = makeUOnlyBG0(vaporPipeline);
-    const vortexBG0 = makeUOnlyBG0(vortexPipeline);
+    const treeBG0 = device.createBindGroup({
+      layout: treePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sceneUniformBuf } },
+        { binding: 1, resource: envTex.createView() },
+        { binding: 3, resource: envSampler },
+      ],
+    });
+    const cloudBG0 = uOnlyBG(cloudPipe);
+    const gateBG0 = uOnlyBG(gatePipe);
+    const partBG0 = uOnlyBG(partPipe);
+    const shockBG0 = uOnlyBG(shockPipe);
+    const vaporBG0 = uOnlyBG(vaporPipe);
+    const vortexBG0 = uOnlyBG(vortexPipe);
 
-    const jetBG1List = entityUniformBufs.map((buf) =>
-      device.createBindGroup({
-        layout: jetPipeline.getBindGroupLayout(1),
-        entries: [{ binding: 0, resource: { buffer: buf } }],
-      }),
-    );
-    const shockBG1Left = entityUniformBufs.map((buf) =>
-      device.createBindGroup({
-        layout: shockPipeline.getBindGroupLayout(1),
-        entries: [{ binding: 0, resource: { buffer: buf } }],
-      }),
-    );
-    const shockBG1Right = plumeRightUniformBufs.map((buf) =>
-      device.createBindGroup({
-        layout: shockPipeline.getBindGroupLayout(1),
-        entries: [{ binding: 0, resource: { buffer: buf } }],
-      }),
-    );
-    const vaporBG1List = entityUniformBufs.map((buf) =>
-      device.createBindGroup({
-        layout: vaporPipeline.getBindGroupLayout(1),
-        entries: [{ binding: 0, resource: { buffer: buf } }],
-      }),
-    );
+    const jetBG1 = entityUniformBufs.map((buf) => device.createBindGroup({ layout: jetPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
+    const shockBG1L = entityUniformBufs.map((buf) => device.createBindGroup({ layout: shockPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
+    const shockBG1R = plumeRightUniformBufs.map((buf) => device.createBindGroup({ layout: shockPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
+    const vaporBG1 = entityUniformBufs.map((buf) => device.createBindGroup({ layout: vaporPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
 
-    let targetW = 0;
-    let targetH = 0;
+    let targetW = 0; let targetH = 0;
     let hdrTex: GpuTextureLike | null = null;
     let depthTex: GpuTextureLike | null = null;
     let postBG: unknown = null;
 
     const ensureTargets = (w: number, h: number) => {
       if (targetW === w && targetH === h && hdrTex && depthTex) return;
-      hdrTex?.destroy();
-      depthTex?.destroy();
-      targetW = w;
-      targetH = h;
-      hdrTex = device.createTexture({
-        label: 'hdr-scene',
-        size: { width: w, height: h },
-        format: HDR_FORMAT,
-        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
-      });
-      depthTex = device.createTexture({
-        label: 'depth-scene',
-        size: { width: w, height: h },
-        format: DEPTH_FORMAT,
-        usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
-      });
+      hdrTex?.destroy(); depthTex?.destroy();
+      targetW = w; targetH = h;
+      hdrTex = device.createTexture({ label: 'hdr', size: { width: w, height: h }, format: HDR_FORMAT, usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING });
+      depthTex = device.createTexture({ label: 'depth', size: { width: w, height: h }, format: DEPTH_FORMAT, usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING });
       postBG = device.createBindGroup({
-        layout: postPipeline.getBindGroupLayout(0),
+        layout: postPipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: sceneUniformBuf } },
           { binding: 1, resource: hdrTex.createView() },
@@ -488,13 +545,8 @@ export async function tryCreateApexWebGpuRenderer(
     const entData = new Float32Array(16);
     const camQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
     const camRenderQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
-    // Subtle downward chase camera pitch (~7.5 deg) so full delta wing jet + airbase frame cleanly.
-    const camPitchDown: MutableQuat = {
-      x: Math.sin(-0.13 * 0.5),
-      y: 0,
-      z: 0,
-      w: Math.cos(-0.13 * 0.5),
-    };
+    const camPitchDown: MutableQuat = { x: Math.sin(-0.11 * 0.5), y: 0, z: 0, w: Math.cos(-0.11 * 0.5) };
+    const lastCamPos: MutableVec3 = { x: 0, y: 260, z: 250 };
     const tmpRight: MutableVec3 = { x: 1, y: 0, z: 0 };
     const tmpBack: MutableVec3 = { x: 0, y: 0, z: 1 };
     const tmpUp: MutableVec3 = { x: 0, y: 1, z: 0 };
@@ -503,25 +555,10 @@ export async function tryCreateApexWebGpuRenderer(
       backend: 'webgpu',
       quality: 'high',
       lastIblBakeTod: null,
-      updateTerrain(heights, size, meta) {
-        const prev = terrainTex;
-        terrainTex = uploadTerrainTex(heights, size, meta);
-        terrainTexSize = size;
-        terrainBG = makeTerrainBG();
-        prev.destroy();
+      projectWorld(pos, width, height) {
+        return projectWorldPoint(pos, [lastCamPos.x, lastCamPos.y, lastCamPos.z], sceneData, width, height);
       },
-      updateAirbase(manifest, heightFn) {
-        const built = buildBuildingInstanceBuffer(manifest, heightFn);
-        const prev = bldgInstBuf;
-        bldgInstBuf = createBufferWith(
-          built.data.byteLength > 0 ? built.data : new Float32Array(12),
-          GPU_BUFFER_USAGE.VERTEX,
-          'bldg-inst',
-        );
-        bldgInstCount = built.count;
-        prev.destroy();
-      },
-      render(snapshot, terrainMeta, vortices, width, height) {
+      render(snapshot, terrainMeta, vortices, extra, width, height) {
         const player = snapshot.entities[0];
         if (!player) return;
 
@@ -530,43 +567,56 @@ export async function tryCreateApexWebGpuRenderer(
 
         if (shouldRebakeIbl(renderer.lastIblBakeTod, snapshot.atmosphere.timeOfDayHours, 0.08)) {
           const envBytes = bakeIblEnvironment(snapshot.atmosphere, envW, envH);
-          device.queue.writeTexture(
-            { texture: envTex },
-            envBytes,
-            { bytesPerRow: envW * 4 },
-            { width: envW, height: envH },
-          );
+          device.queue.writeTexture({ texture: envTex }, envBytes, { bytesPerRow: envW * 4 }, { width: envW, height: envH });
           renderer.lastIblBakeTod = snapshot.atmosphere.timeOfDayHours;
         }
 
-        quatSlerpInto(
-          [camQuat.x, camQuat.y, camQuat.z, camQuat.w],
-          player.orientationQuat,
-          0.16,
-          camQuat,
-        );
-        quatMultiplyInto(camQuat, camPitchDown, camRenderQuat);
-        const camQT: [number, number, number, number] = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
-        const renderQT: [number, number, number, number] = [
-          camRenderQuat.x,
-          camRenderQuat.y,
-          camRenderQuat.z,
-          camRenderQuat.w,
-        ];
-        quatRotateVec3Into(camQT, 0, 0, 1, tmpBack);
-        quatRotateVec3Into(camQT, 0, 1, 0, tmpUp);
-        quatRotateVec3Into(camQT, 1, 0, 0, tmpRight);
+        let camWorldPos: Vec3Tuple;
+        let renderQT: [number, number, number, number];
+        const shakeX = extra.screenShake > 0.01 ? Math.sin(snapshot.simTimeSec * 91.0) * extra.screenShake * 0.8 : 0;
+        const shakeY = extra.screenShake > 0.01 ? Math.cos(snapshot.simTimeSec * 113.0) * extra.screenShake * 0.65 : 0;
 
-        const chaseDist = 27.5;
-        const chaseLift = 8.4;
-        const camWorldPos: Vec3Tuple = [
-          player.positionMeters[0] + tmpBack.x * chaseDist + tmpUp.x * chaseLift,
-          player.positionMeters[1] + tmpBack.y * chaseDist + tmpUp.y * chaseLift,
-          player.positionMeters[2] + tmpBack.z * chaseDist + tmpUp.z * chaseLift,
-        ];
+        if (extra.cameraMode === 'orbit') {
+          // Hero framing: fighter flies cleanly above the bottom title overlay!
+          const ang = snapshot.simTimeSec * 0.22 + 0.65;
+          const dist = 32;
+          const lift = 3.5;
+          const ox = Math.sin(ang) * dist;
+          const oz = Math.cos(ang) * dist;
+          camWorldPos = [player.positionMeters[0] + ox, player.positionMeters[1] + lift, player.positionMeters[2] + oz];
+          const yaw = Math.atan2(ox, oz);
+          const pitch = -0.22;
+          const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
+          const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
+          renderQT = [cy * sp, sy * cp, -sy * sp, cy * cp];
+        } else if (extra.cameraMode === 'cockpit') {
+          quatSlerpInto([camQuat.x, camQuat.y, camQuat.z, camQuat.w], player.orientationQuat, 0.5, camQuat);
+          renderQT = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
+          quatRotateVec3Into(renderQT, 0, 1.55, -2.0, tmpUp);
+          camWorldPos = [
+            player.positionMeters[0] + tmpUp.x + shakeX * 0.2,
+            player.positionMeters[1] + tmpUp.y + shakeY * 0.2,
+            player.positionMeters[2] + tmpUp.z,
+          ];
+        } else {
+          quatSlerpInto([camQuat.x, camQuat.y, camQuat.z, camQuat.w], player.orientationQuat, 0.16, camQuat);
+          quatMultiplyInto(camQuat, camPitchDown, camRenderQuat);
+          const camQT: [number, number, number, number] = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
+          renderQT = [camRenderQuat.x, camRenderQuat.y, camRenderQuat.z, camRenderQuat.w];
+          quatRotateVec3Into(camQT, 0, 0, 1, tmpBack);
+          quatRotateVec3Into(camQT, 0, 1, 0, tmpUp);
+          quatRotateVec3Into(camQT, 1, 0, 0, tmpRight);
+          camWorldPos = [
+            player.positionMeters[0] + tmpBack.x * 26.5 + tmpUp.x * 7.8 + shakeX,
+            player.positionMeters[1] + tmpBack.y * 26.5 + tmpUp.y * 7.8 + shakeY,
+            player.positionMeters[2] + tmpBack.z * 26.5 + tmpUp.z * 7.8,
+          ];
+        }
 
+        lastCamPos.x = camWorldPos[0]; lastCamPos.y = camWorldPos[1]; lastCamPos.z = camWorldPos[2];
+        const dynamicFovDeg = 60 + Math.max(0, player.vfx.mach - 0.72) * 20 + (player.vfx.afterburner ? 3.5 : 0);
         const aspect = width / Math.max(1, height);
-        writeCameraRelativeViewProj(renderQT, (60 * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
+        writeCameraRelativeViewProj(renderQT, (dynamicFovDeg * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
         const sunNdc = projectDirectionToNdc(snapshot.atmosphere.sunDirection, sceneData);
         const qCfg = QUALITY_CONFIG[renderer.quality];
 
@@ -574,169 +624,146 @@ export async function tryCreateApexWebGpuRenderer(
         sceneData[20] = snapshot.atmosphere.sunDirection[0]; sceneData[21] = snapshot.atmosphere.sunDirection[1]; sceneData[22] = snapshot.atmosphere.sunDirection[2]; sceneData[23] = snapshot.atmosphere.timeOfDayHours;
         sceneData[24] = snapshot.atmosphere.turbidity; sceneData[25] = snapshot.atmosphere.humidity; sceneData[26] = aspect; sceneData[27] = qCfg.shaftSteps;
         sceneData[28] = renderQT[0]; sceneData[29] = renderQT[1]; sceneData[30] = renderQT[2]; sceneData[31] = renderQT[3];
-
         const tExtent = Math.max(terrainMeta.bounds.maxMeters[0] - terrainMeta.bounds.minMeters[0], 1);
-        sceneData[32] = terrainMeta.bounds.minMeters[0]; sceneData[33] = terrainMeta.bounds.minMeters[2]; sceneData[34] = tExtent; sceneData[35] = terrainTexSize;
-        sceneData[36] = sunNdc[0]; sceneData[37] = sunNdc[1]; sceneData[38] = sunNdc[2]; sceneData[39] = 1.05;
+        sceneData[32] = terrainMeta.bounds.minMeters[0]; sceneData[33] = terrainMeta.bounds.minMeters[2]; sceneData[34] = tExtent; sceneData[35] = initialSize;
+        sceneData[36] = sunNdc[0]; sceneData[37] = sunNdc[1]; sceneData[38] = sunNdc[2]; sceneData[39] = 1.06;
         sceneData[40] = player.vfx.shockDiamondIntensity; sceneData[41] = player.vfx.shockDiamondFrequency; sceneData[42] = player.vfx.vaporConeIntensity; sceneData[43] = player.vfx.wingtipVortexIntensity;
         sceneData[44] = qCfg.ringCount; sceneData[45] = clipMesh.gridN; sceneData[46] = 28; sceneData[47] = terrainMeta.waterLevelMeters ?? -999;
-
         device.queue.writeBuffer(sceneUniformBuf, 0, sceneData);
 
+        // Update sky gate instances.
+        let gateCount = 0;
+        for (const g of extra.gates) {
+          if (gateCount >= MAX_GATE_INSTANCES) break;
+          const off = gateCount * 8;
+          gateInstData[off + 0] = g.position[0];
+          gateInstData[off + 1] = g.position[1];
+          gateInstData[off + 2] = g.position[2];
+          gateInstData[off + 3] = g.radiusMeters;
+          if (g.cleared) {
+            gateInstData[off + 4] = 0.25; gateInstData[off + 5] = 0.95; gateInstData[off + 6] = 0.55;
+          } else {
+            gateInstData[off + 4] = 0.15; gateInstData[off + 5] = 0.88; gateInstData[off + 6] = 1.4;
+          }
+          gateInstData[off + 7] = g.yawRad;
+          gateCount += 1;
+        }
+        if (gateCount > 0) device.queue.writeBuffer(gateInstBuf, 0, gateInstData, 0, gateCount * 8);
+
+        // Update multi-entity uniforms (hide player mesh in cockpit view).
+        const startIdx = extra.cameraMode === 'cockpit' ? 1 : 0;
         const drawCount = Math.min(snapshot.entities.length, MAX_RENDER_ENTITIES);
-        for (let i = 0; i < drawCount; i++) {
+        for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
-          const uBuf = entityUniformBufs[i];
-          const prBuf = plumeRightUniformBufs[i];
+          const uBuf = entityUniformBufs[i]; const prBuf = plumeRightUniformBufs[i];
           if (!e || !uBuf || !prBuf) continue;
-
           const isMissile = e.kind === 'missile';
-          const scale = isMissile ? 0.28 : 1.0;
-          const tintR = e.kind === 'drone' ? 0.56 : isMissile ? 0.88 : 0.42;
-          const tintG = e.kind === 'drone' ? 0.28 : isMissile ? 0.86 : 0.46;
-          const tintB = e.kind === 'drone' ? 0.26 : isMissile ? 0.78 : 0.52;
-
+          const scale = isMissile ? 0.30 : 1.0;
           entData[0] = e.positionMeters[0] - camWorldPos[0];
           entData[1] = e.positionMeters[1] - camWorldPos[1];
           entData[2] = e.positionMeters[2] - camWorldPos[2];
           entData[3] = scale;
-          entData[4] = e.orientationQuat[0];
-          entData[5] = e.orientationQuat[1];
-          entData[6] = e.orientationQuat[2];
-          entData[7] = e.orientationQuat[3];
-          entData[8] = tintR;
-          entData[9] = tintG;
-          entData[10] = tintB;
+          entData[4] = e.orientationQuat[0]; entData[5] = e.orientationQuat[1]; entData[6] = e.orientationQuat[2]; entData[7] = e.orientationQuat[3];
+          entData[8] = e.kind === 'drone' ? 0.62 : isMissile ? 0.92 : 0.44;
+          entData[9] = e.kind === 'drone' ? 0.26 : isMissile ? 0.88 : 0.49;
+          entData[10] = e.kind === 'drone' ? 0.24 : isMissile ? 0.78 : 0.56;
           entData[11] = e.vfx.shockDiamondIntensity;
           entData[12] = e.vfx.shockDiamondFrequency;
           entData[13] = e.vfx.vaporConeIntensity;
           entData[14] = isMissile ? 1 : 0;
-          entData[15] = 0; // left nozzle
+          entData[15] = 0;
           device.queue.writeBuffer(uBuf, 0, entData);
-
-          entData[15] = 1; // right nozzle
+          entData[15] = 1;
           device.queue.writeBuffer(prBuf, 0, entData);
         }
 
-        const vortexVerts = vortices.buildCameraRelativeVertices(
-          camWorldPos,
-          [tmpRight.x, tmpRight.y, tmpRight.z],
-        );
-        if (vortexVerts > 0) {
-          device.queue.writeBuffer(vortexVB, 0, vortices.vertexBuffer, 0, vortexVerts * 6);
-        }
+        const vortexVerts = vortices.buildCameraRelativeVertices(camWorldPos, [tmpRight.x, tmpRight.y, tmpRight.z]);
+        if (vortexVerts > 0) device.queue.writeBuffer(vortexVB, 0, vortices.vertexBuffer, 0, vortexVerts * 6);
+
+        const partCount = extra.particles.buildInstances(camWorldPos, extra.tracers, initBldg.beacons, snapshot.simTimeSec);
+        if (partCount > 0) device.queue.writeBuffer(partInstBuf, 0, extra.particles.instanceData, 0, partCount * 8);
 
         const encoder = device.createCommandEncoder();
         const hdrPass = encoder.beginRenderPass({
-          colorAttachments: [
-            { view: hdrTex.createView(), clearValue: { r: 0.02, g: 0.04, b: 0.08, a: 1 }, loadOp: 'clear', storeOp: 'store' },
-          ],
-          depthStencilAttachment: {
-            view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store',
-          },
+          colorAttachments: [{ view: hdrTex.createView(), clearValue: { r: 0.02, g: 0.04, b: 0.08, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+          depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
         });
 
-        hdrPass.setPipeline(skyPipeline);
-        hdrPass.setBindGroup(0, skyBG);
-        hdrPass.draw(3);
+        hdrPass.setPipeline(skyPipe); hdrPass.setBindGroup(0, skyBG); hdrPass.draw(3);
+        hdrPass.setPipeline(terrainPipe); hdrPass.setBindGroup(0, terrainBG); hdrPass.setVertexBuffer(0, clipVB); hdrPass.setIndexBuffer(clipIB, 'uint32'); hdrPass.drawIndexed(clipMesh.indices.length);
 
-        hdrPass.setPipeline(terrainPipeline);
-        hdrPass.setBindGroup(0, terrainBG);
-        hdrPass.setVertexBuffer(0, clipVB);
-        hdrPass.setIndexBuffer(clipIB, 'uint32');
-        hdrPass.drawIndexed(clipMesh.indices.length);
-
-        if (bldgInstCount > 0) {
-          hdrPass.setPipeline(bldgPipeline);
-          hdrPass.setBindGroup(0, bldgBG0);
-          hdrPass.setVertexBuffer(0, bldgVB);
-          hdrPass.setVertexBuffer(1, bldgInstBuf);
-          hdrPass.setIndexBuffer(bldgIB, 'uint32');
-          hdrPass.drawIndexed(bldgMesh.indices.length, bldgInstCount);
+        if (initBldg.count > 0) {
+          hdrPass.setPipeline(bldgPipe); hdrPass.setBindGroup(0, bldgBG0);
+          hdrPass.setVertexBuffer(0, bldgVB); hdrPass.setVertexBuffer(1, bldgInstBuf); hdrPass.setIndexBuffer(bldgIB, 'uint32');
+          hdrPass.drawIndexed(bldgMesh.indices.length, initBldg.count);
+        }
+        if (forest.count > 0) {
+          hdrPass.setPipeline(treePipe); hdrPass.setBindGroup(0, treeBG0);
+          hdrPass.setVertexBuffer(0, treeVB); hdrPass.setVertexBuffer(1, treeInstBuf); hdrPass.setIndexBuffer(treeIB, 'uint32');
+          hdrPass.drawIndexed(treeMesh.indices.length, forest.count);
         }
 
-        // Render all aircraft / AI drones / missiles.
-        hdrPass.setPipeline(jetPipeline);
-        hdrPass.setBindGroup(0, jetBG0);
-        hdrPass.setVertexBuffer(0, jetVB);
-        hdrPass.setIndexBuffer(jetIB, 'uint32');
-        for (let i = 0; i < drawCount; i++) {
-          hdrPass.setBindGroup(1, jetBG1List[i]);
+        hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0); hdrPass.setVertexBuffer(0, jetVB); hdrPass.setIndexBuffer(jetIB, 'uint32');
+        for (let i = startIdx; i < drawCount; i++) {
+          hdrPass.setBindGroup(1, jetBG1[i]);
           hdrPass.drawIndexed(jetMesh.indices.length);
         }
 
-        // Twin Shock Diamonds plumes per entity.
-        hdrPass.setPipeline(shockPipeline);
-        hdrPass.setBindGroup(0, shockBG0);
-        hdrPass.setVertexBuffer(0, plumeVB);
-        hdrPass.setIndexBuffer(plumeIB, 'uint32');
-        for (let i = 0; i < drawCount; i++) {
-          const e = snapshot.entities[i];
-          if (!e || e.vfx.shockDiamondIntensity < 0.02) continue;
-          hdrPass.setBindGroup(1, shockBG1Left[i]);
-          hdrPass.drawIndexed(plumeMesh.indices.length);
-          if (e.kind !== 'missile') {
-            hdrPass.setBindGroup(1, shockBG1Right[i]);
-            hdrPass.drawIndexed(plumeMesh.indices.length);
-          }
+        if (gateCount > 0) {
+          hdrPass.setPipeline(gatePipe); hdrPass.setBindGroup(0, gateBG0);
+          hdrPass.setVertexBuffer(0, gateVB); hdrPass.setVertexBuffer(1, gateInstBuf); hdrPass.setIndexBuffer(gateIB, 'uint32');
+          hdrPass.drawIndexed(gateMesh.indices.length, gateCount);
         }
 
-        // Transonic Prandtl-Glauert Vapor Cones.
-        hdrPass.setPipeline(vaporPipeline);
-        hdrPass.setBindGroup(0, vaporBG0);
-        hdrPass.setVertexBuffer(0, vaporVB);
-        hdrPass.setIndexBuffer(vaporIB, 'uint32');
-        for (let i = 0; i < drawCount; i++) {
+        hdrPass.setPipeline(shockPipe); hdrPass.setBindGroup(0, shockBG0); hdrPass.setVertexBuffer(0, plumeVB); hdrPass.setIndexBuffer(plumeIB, 'uint32');
+        for (let i = startIdx; i < drawCount; i++) {
+          const e = snapshot.entities[i];
+          if (!e || e.vfx.shockDiamondIntensity < 0.02) continue;
+          hdrPass.setBindGroup(1, shockBG1L[i]); hdrPass.drawIndexed(plumeMesh.indices.length);
+          if (e.kind !== 'missile') { hdrPass.setBindGroup(1, shockBG1R[i]); hdrPass.drawIndexed(plumeMesh.indices.length); }
+        }
+
+        hdrPass.setPipeline(vaporPipe); hdrPass.setBindGroup(0, vaporBG0); hdrPass.setVertexBuffer(0, vaporVB); hdrPass.setIndexBuffer(vaporIB, 'uint32');
+        for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
           if (!e || e.vfx.vaporConeIntensity < 0.02) continue;
-          hdrPass.setBindGroup(1, vaporBG1List[i]);
-          hdrPass.drawIndexed(vaporMesh.indices.length);
+          hdrPass.setBindGroup(1, vaporBG1[i]); hdrPass.drawIndexed(vaporMesh.indices.length);
         }
 
         if (vortexVerts > 0) {
-          hdrPass.setPipeline(vortexPipeline);
-          hdrPass.setBindGroup(0, vortexBG0);
-          hdrPass.setVertexBuffer(0, vortexVB);
-          hdrPass.draw(vortexVerts);
+          hdrPass.setPipeline(vortexPipe); hdrPass.setBindGroup(0, vortexBG0); hdrPass.setVertexBuffer(0, vortexVB); hdrPass.draw(vortexVerts);
+        }
+        if (clouds.count > 0) {
+          hdrPass.setPipeline(cloudPipe); hdrPass.setBindGroup(0, cloudBG0);
+          hdrPass.setVertexBuffer(0, cloudVB); hdrPass.setVertexBuffer(1, cloudInstBuf); hdrPass.setIndexBuffer(cloudIB, 'uint32');
+          hdrPass.drawIndexed(cloudMesh.indices.length, clouds.count);
+        }
+        if (partCount > 0) {
+          hdrPass.setPipeline(partPipe); hdrPass.setBindGroup(0, partBG0);
+          hdrPass.setVertexBuffer(0, quadVB); hdrPass.setVertexBuffer(1, partInstBuf); hdrPass.setIndexBuffer(quadIB, 'uint32');
+          hdrPass.drawIndexed(quadMesh.indices.length, partCount);
         }
         hdrPass.end();
 
-        const postPass = encoder.beginRenderPass({
-          colorAttachments: [
-            { view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
-          ],
-        });
-        postPass.setPipeline(postPipeline);
-        postPass.setBindGroup(0, postBG);
-        postPass.draw(3);
-        postPass.end();
-
+        const postPass = encoder.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+        postPass.setPipeline(postPipe); postPass.setBindGroup(0, postBG); postPass.draw(3); postPass.end();
         device.queue.submit([encoder.finish()]);
       },
       dispose() {
-        hdrTex?.destroy();
-        depthTex?.destroy();
-        terrainTex.destroy();
-        envTex.destroy();
-        brdfTex.destroy();
-        clipVB.destroy();
-        clipIB.destroy();
-        jetVB.destroy();
-        jetIB.destroy();
-        bldgVB.destroy();
-        bldgIB.destroy();
-        bldgInstBuf.destroy();
-        plumeVB.destroy();
-        plumeIB.destroy();
-        vaporVB.destroy();
-        vaporIB.destroy();
-        vortexVB.destroy();
-        sceneUniformBuf.destroy();
+        hdrTex?.destroy(); depthTex?.destroy(); terrainTex.destroy(); envTex.destroy(); brdfTex.destroy();
+        detailTex.destroy(); jetSkinTex.destroy(); buildingTex.destroy(); runwayTex.destroy();
+        clipVB.destroy(); clipIB.destroy(); jetVB.destroy(); jetIB.destroy();
+        bldgVB.destroy(); bldgIB.destroy(); bldgInstBuf.destroy();
+        treeVB.destroy(); treeIB.destroy(); treeInstBuf.destroy();
+        cloudVB.destroy(); cloudIB.destroy(); cloudInstBuf.destroy();
+        gateVB.destroy(); gateIB.destroy(); gateInstBuf.destroy();
+        quadVB.destroy(); quadIB.destroy(); partInstBuf.destroy();
+        plumeVB.destroy(); plumeIB.destroy(); vaporVB.destroy(); vaporIB.destroy();
+        vortexVB.destroy(); sceneUniformBuf.destroy();
         for (const b of entityUniformBufs) b.destroy();
         for (const b of plumeRightUniformBufs) b.destroy();
       },
     };
-
     return renderer;
   } catch {
     return null;
