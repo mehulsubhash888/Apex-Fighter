@@ -239,7 +239,7 @@ export function renderHudOverlay(
   ctx.fillRect(bx + 10, by + 26, Math.max(0, 220 * (entity.health / 100)), 8);
   ctx.fillStyle = 'rgba(216,255,244,0.75)';
   ctx.font = '10px ui-monospace, SFMono-Regular, Consolas, monospace';
-  ctx.fillText(`C Cam  N Shard  T Sun  M Mute  F3 Info`, bx + 10, by + 44);
+  ctx.fillText(`Tab Mouse  C Cam  N Shard  F3 Info`, bx + 10, by + 44);
 
   // Optional Developer Telemetry Panel (toggled via F3).
   if (meta.showDebug) {

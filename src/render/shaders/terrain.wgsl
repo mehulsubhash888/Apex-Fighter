@@ -1,13 +1,13 @@
 struct SceneUniforms {
   viewProj : mat4x4<f32>,
-  camWorldPos : vec4<f32>,
-  sunDir : vec4<f32>,
-  atmoParams : vec4<f32>,
-  camQuat : vec4<f32>,
-  terrainParams : vec4<f32>,
-  sunScreen : vec4<f32>,
-  vfxParams : vec4<f32>,
-  clipParams : vec4<f32>,
+  shadowViewProj : mat4x4<f32>,
+  camWorldPos : vec4<f32>,   // xyz = world cam meters, w = simTimeSec
+  sunDir : vec4<f32>,        // xyz = normalized toward sun, w = timeOfDayHours
+  atmoParams : vec4<f32>,    // x = turbidity, y = humidity, z = aspect, w = shaftSteps
+  camQuat : vec4<f32>,       // camera world quaternion
+  terrainParams : vec4<f32>, // x = originX, y = originZ, z = extentMeters, w = texSize
+  sunScreen : vec4<f32>,     // x = ndcX, y = ndcY, z = inFront01, w = exposure
+  clipParams : vec4<f32>,    // x = ringCount, y = gridN, z = baseSpacing, w = waterLevel
 };
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
@@ -15,6 +15,7 @@ struct SceneUniforms {
 @group(0) @binding(2) var envTex : texture_2d<f32>;
 @group(0) @binding(3) var envSampler : sampler;
 @group(0) @binding(4) var detailTex : texture_2d<f32>;
+@group(0) @binding(5) var shadowMap : texture_depth_2d;
 
 struct VsIn {
   @location(0) cellAndLevel : vec4<f32>,
@@ -52,37 +53,67 @@ fn sampleTerrainBilinear(worldXZ : vec2<f32>) -> vec4<f32> {
   return mix(mix(t00, t10, fracPart.x), mix(t01, t11, fracPart.x), fracPart.y);
 }
 
-@vertex
-fn vsMain(in : VsIn) -> VsOut {
+fn sampleClipVertex(in : VsIn) -> vec4<f32> {
   let spacing = max(in.cellAndLevel.w, 0.5);
   let snapStep = 2.0 * spacing;
   let snappedCenter = round(u.camWorldPos.xz / snapStep) * snapStep;
   let worldXZ = snappedCenter + in.cellAndLevel.xy * spacing;
-
   let fineSample = sampleTerrainBilinear(worldXZ);
   let coarseGrid = round(worldXZ / snapStep) * snapStep;
   let coarseSample = sampleTerrainBilinear(coarseGrid);
-
   let halfExtent = max(u.clipParams.y * 0.5 * spacing, 1.0);
   let ringDist = max(abs(worldXZ.x - snappedCenter.x), abs(worldXZ.y - snappedCenter.y));
   let morph = smoothstep(halfExtent * 0.72, halfExtent * 0.96, ringDist);
+  let height = mix(fineSample.x, coarseSample.x, morph) - in.cellAndLevel.z * 0.16;
+  return vec4<f32>(worldXZ.x, height, worldXZ.y, morph);
+}
 
-  let height = mix(fineSample.x, coarseSample.x, morph) - in.cellAndLevel.z * 0.14;
-  let nx = mix(fineSample.y, coarseSample.y, morph);
-  let nz = mix(fineSample.z, coarseSample.z, morph);
+@vertex
+fn vsShadow(in : VsIn) -> @builtin(position) vec4<f32> {
+  let wp = sampleClipVertex(in);
+  return u.shadowViewProj * vec4<f32>(wp.xyz - u.camWorldPos.xyz, 1.0);
+}
+
+@vertex
+fn vsMain(in : VsIn) -> VsOut {
+  let wpM = sampleClipVertex(in);
+  let worldXZ = wpM.xz;
+  let fineSample = sampleTerrainBilinear(worldXZ);
+  let spacing = max(in.cellAndLevel.w, 0.5);
+  let coarseSample = sampleTerrainBilinear(round(worldXZ / (2.0 * spacing)) * (2.0 * spacing));
+  let nx = mix(fineSample.y, coarseSample.y, wpM.w);
+  let nz = mix(fineSample.z, coarseSample.z, wpM.w);
   let ny = sqrt(max(1.0 - nx * nx - nz * nz, 0.04));
-  let nrm = normalize(vec3<f32>(nx, ny, nz));
-
-  let worldPos = vec3<f32>(worldXZ.x, height, worldXZ.y);
-  let relPos = worldPos - u.camWorldPos.xyz;
+  let relPos = wpM.xyz - u.camWorldPos.xyz;
 
   var out : VsOut;
   out.clipPos = u.viewProj * vec4<f32>(relPos, 1.0);
-  out.worldPos = worldPos;
-  out.normal = nrm;
+  out.worldPos = wpM.xyz;
+  out.normal = normalize(vec3<f32>(nx, ny, nz));
   out.curvature = fineSample.w;
   out.dist = length(relPos);
   return out;
+}
+
+fn sampleShadowPcf(relPos : vec3<f32>, ndotl : f32) -> f32 {
+  let lc = u.shadowViewProj * vec4<f32>(relPos, 1.0);
+  if (lc.w <= 0.001) { return 1.0; }
+  let ndc = lc.xyz / lc.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || ndc.z < 0.0 || ndc.z > 1.0) {
+    return 1.0;
+  }
+  let dims = vec2<f32>(textureDimensions(shadowMap));
+  let bias = max(0.0028 * (1.0 - ndotl), 0.0007);
+  var lit = 0.0;
+  for (var dy = -1; dy <= 1; dy = dy + 1) {
+    for (var dx = -1; dx <= 1; dx = dx + 1) {
+      let px = vec2<i32>(clamp(uv * dims + vec2<f32>(f32(dx), f32(dy)), vec2<f32>(0.0), dims - vec2<f32>(1.0)));
+      let depth = textureLoad(shadowMap, px, 0);
+      lit += select(0.0, 1.0, ndc.z - bias <= depth);
+    }
+  }
+  return lit / 9.0;
 }
 
 fn sampleEnv(dir : vec3<f32>) -> vec3<f32> {
@@ -106,66 +137,48 @@ fn sampleDetailTriplanar(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> vec4<f
 fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let nrm = normalize(in.normal);
   let sunDir = normalize(u.sunDir.xyz);
-  let viewDir = normalize(u.camWorldPos.xyz - in.worldPos);
+  let relPos = in.worldPos - u.camWorldPos.xyz;
+  let viewDir = normalize(-relPos);
   let sunElev = clamp(sunDir.y, -1.0, 1.0);
-  let dayFactor = smoothstep(-0.15, 0.25, sunElev);
+  let dayFactor = smoothstep(-0.15, 0.22, sunElev);
+  let goldenFactor = smoothstep(-0.08, 0.14, sunElev) * (1.0 - smoothstep(0.28, 0.62, sunElev));
 
   let alt = in.worldPos.y;
   let slopeRad = acos(clamp(nrm.y, 0.0, 1.0));
-  // Combine near crisp detail + far macro breakup to eliminate visible tiling.
-  let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.014);
-  let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.0028);
-  let det = mix(dNear, dFar, smoothstep(500.0, 3200.0, in.dist));
+  let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.018);
+  let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.0032);
+  let det = mix(dNear, dFar, smoothstep(420.0, 2600.0, in.dist));
 
-  let wSand = (1.0 - smoothstep(14.0, 44.0, alt)) * (1.0 - smoothstep(0.28, 0.50, slopeRad));
-  let wGrass = smoothstep(8.0, 40.0, alt) * (1.0 - smoothstep(185.0, 265.0, alt)) * (1.0 - smoothstep(0.32, 0.62, slopeRad));
-  let wScree = smoothstep(0.30, 0.55, slopeRad) * (1.0 - smoothstep(0.75, 1.08, slopeRad)) * smoothstep(28.0, 105.0, alt);
-  let wRock = smoothstep(0.50, 0.85, slopeRad) + 0.12 * smoothstep(120.0, 300.0, alt) + max(in.curvature * 0.18, 0.0);
-  let wSnow = smoothstep(235.0, 300.0, alt + (det.r - 0.5) * 42.0) * (1.0 - smoothstep(0.52, 0.82, slopeRad));
-  let wSum = max(wSand + wGrass + wScree + wRock + wSnow, 1e-4);
+  // Rich alpine biomes: sunlit meadow floor -> dark scree -> towering jagged granite -> sunlit snow peaks.
+  let wGrass = (1.0 - smoothstep(210.0, 350.0, alt)) * (1.0 - smoothstep(0.32, 0.58, slopeRad));
+  let wScree = smoothstep(0.28, 0.52, slopeRad) * (1.0 - smoothstep(0.76, 1.10, slopeRad)) * smoothstep(105.0, 220.0, alt);
+  let wRock = smoothstep(0.46, 0.80, slopeRad) + 0.18 * smoothstep(260.0, 560.0, alt) + max(in.curvature * 0.20, 0.0);
+  let wSnow = smoothstep(560.0, 720.0, alt + (det.g - 0.5) * 90.0) * (1.0 - smoothstep(0.46, 0.78, slopeRad));
+  let wSum = max(wGrass + wScree + wRock + wSnow, 1e-4);
 
-  let cSand = mix(vec3<f32>(0.44, 0.36, 0.23), vec3<f32>(0.58, 0.48, 0.32), det.b);
-  let cGrass = mix(vec3<f32>(0.07, 0.16, 0.05), vec3<f32>(0.22, 0.30, 0.10), det.g);
-  let cScree = mix(vec3<f32>(0.17, 0.15, 0.13), vec3<f32>(0.33, 0.30, 0.26), det.b);
-  let cRock = mix(vec3<f32>(0.13, 0.12, 0.12), vec3<f32>(0.30, 0.27, 0.24), det.r);
-  let cSnow = mix(vec3<f32>(0.72, 0.78, 0.88), vec3<f32>(0.95, 0.97, 1.0), det.a);
+  let cGrass = mix(vec3<f32>(0.09, 0.17, 0.04), vec3<f32>(0.29, 0.34, 0.10), det.g);
+  let cScree = mix(vec3<f32>(0.16, 0.14, 0.12), vec3<f32>(0.31, 0.27, 0.22), det.b);
+  let cRock = mix(vec3<f32>(0.11, 0.10, 0.10), vec3<f32>(0.26, 0.22, 0.19), det.r);
+  let cSnow = mix(vec3<f32>(0.72, 0.78, 0.88), vec3<f32>(0.98, 0.96, 0.94), det.a);
 
-  var albedo = (cSand * wSand + cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum;
-  let bump = (det.r - 0.5) * 0.16 * (1.0 - smoothstep(1000.0, 3500.0, in.dist));
-  var effNrm = normalize(nrm + vec3<f32>(bump, 0.0, -bump * 0.8));
-
-  // Cool blue hemisphere sky fill so shadowed canyon slopes look alpine & crisp, never muddy black!
-  let cavityAo = clamp(1.0 + in.curvature * 0.14, 0.80, 1.08);
-  albedo *= cavityAo;
-
-  // Animated alpine lake / ocean water with Fresnel sky reflection & wave sparkle.
-  let isWater = step(alt, u.clipParams.w);
-  if (isWater > 0.5) {
-    let t = u.camWorldPos.w;
-    let w1 = sin(in.worldPos.x * 0.075 + t * 1.4) * cos(in.worldPos.z * 0.065 + t * 1.1);
-    let w2 = sin(in.worldPos.x * 0.14 - t * 1.8) * 0.5;
-    effNrm = normalize(vec3<f32>((w1 + w2) * 0.08, 1.0, (w1 - w2) * 0.08));
-    let foam = (1.0 - smoothstep(0.0, 4.0, abs(alt - u.clipParams.w))) * det.g;
-    let deepWater = mix(vec3<f32>(0.015, 0.065, 0.14), vec3<f32>(0.04, 0.18, 0.25), smoothstep(-32.0, 0.0, alt));
-    albedo = deepWater + vec3<f32>(0.45, 0.52, 0.58) * foam;
-  }
+  var albedo = (cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum;
+  let bump = (det.r - 0.5) * 0.22 * (1.0 - smoothstep(900.0, 3200.0, in.dist));
+  let effNrm = normalize(nrm + vec3<f32>(bump, 0.0, -bump * 0.75));
+  albedo *= clamp(1.0 + in.curvature * 0.16, 0.78, 1.12);
 
   let ndotl = max(dot(effNrm, sunDir), 0.0);
-  let sunCol = mix(vec3<f32>(1.45, 0.62, 0.26), vec3<f32>(2.55, 2.38, 2.12), smoothstep(0.0, 0.35, sunElev)) * dayFactor;
-  // Brighter cool-blue ambient sky bounce lifts dark slopes dramatically.
-  let skyHemisphere = mix(vec3<f32>(0.16, 0.21, 0.30), vec3<f32>(0.36, 0.46, 0.64), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor);
-  let iblIrr = sampleEnv(effNrm) * 0.42 + skyHemisphere * 0.85;
-  let halfVec = normalize(sunDir + viewDir);
-  let spec = pow(max(dot(effNrm, halfVec), 0.0), mix(24.0, 160.0, isWater)) * mix(0.03, 0.85, isWater) * dayFactor;
-  let waterFresnel = pow(max(1.0 - dot(effNrm, viewDir), 0.0), 4.0) * isWater;
-  let waterRefl = sampleEnv(reflect(-viewDir, effNrm)) * (0.18 + 0.65 * waterFresnel);
+  let shadow = sampleShadowPcf(relPos, ndotl);
+  let sunCol = mix(vec3<f32>(2.55, 1.48, 0.58), vec3<f32>(2.95, 2.42, 1.88), smoothstep(0.08, 0.42, sunElev)) * dayFactor;
+  // Crisp high-contrast cool slate-indigo mountain shadows vs vivid golden sunlit meadows!
+  let shadowTint = mix(vec3<f32>(0.05, 0.08, 0.14), vec3<f32>(0.11, 0.16, 0.26), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor);
+  let lit = albedo * (shadowTint * 0.92 + sunCol * ndotl * shadow * 1.25);
 
-  var lit = albedo * (iblIrr + sunCol * ndotl) + sunCol * spec + waterRefl;
-
-  // Rayleigh aerial perspective horizon haze.
-  let fogDensity = 0.00013 * (0.7 + 0.3 * u.atmoParams.x);
-  let fogAmount = 1.0 - exp(-in.dist * fogDensity);
-  let hazeCol = sampleEnv(normalize(in.worldPos - u.camWorldPos.xyz));
-  lit = mix(lit, hazeCol, clamp(fogAmount, 0.0, 0.88));
-  return vec4<f32>(lit, 1.0);
+  // Height-exponential golden-hour valley mist kept crisp in foreground, blazing amber in distance!
+  let cosTheta = max(dot(normalize(relPos), sunDir), 0.0);
+  let valleyFactor = exp(-max(alt - 80.0, 0.0) * 0.0024);
+  let fogDist = 1.0 - exp(-max(in.dist - 220.0, 0.0) * (0.00014 + 0.00022 * valleyFactor));
+  let goldenMist = mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(1.52, 0.98, 0.42), clamp(goldenFactor * 0.85 + pow(cosTheta, 4.0) * 0.68, 0.0, 1.0)) * dayFactor;
+  let farSunGlow = vec3<f32>(2.6, 1.68, 0.78) * pow(cosTheta, 8.0) * dayFactor * smoothstep(320.0, 2000.0, in.dist);
+  let outColor = mix(lit, goldenMist + farSunGlow * 0.62, clamp(fogDist, 0.0, 0.92));
+  return vec4<f32>(outColor, 1.0);
 }

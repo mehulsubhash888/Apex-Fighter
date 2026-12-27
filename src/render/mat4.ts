@@ -79,3 +79,69 @@ export function projectDirectionToNdc(
   if (cw <= 0.001) return [0, 0, 0];
   return [cx / cw, cy / cw, 1];
 }
+
+/**
+ * Builds a camera-relative orthographic directional sun shadow view-projection matrix
+ * (column-major, WebGPU clip Z in [0, 1]) covering [-halfExtent, +halfExtent] around camera.
+ */
+export function writeSunOrthoViewProj(
+  sunDirTowardSun: readonly [number, number, number],
+  halfExtent: number,
+  nearZ: number,
+  farZ: number,
+  out: Float32Array,
+  offset = 0,
+): void {
+  const sLen = Math.max(Math.hypot(sunDirTowardSun[0], sunDirTowardSun[1], sunDirTowardSun[2]), 1e-4);
+  const fx = -sunDirTowardSun[0] / sLen;
+  const fy = -sunDirTowardSun[1] / sLen;
+  const fz = -sunDirTowardSun[2] / sLen;
+
+  // Build orthonormal sun basis (right, up, back=-forward).
+  let ux = 0; let uy = 1; let uz = 0;
+  if (Math.abs(fy) > 0.96) { ux = 0; uy = 0; uz = 1; }
+  // right = normalize(forward x up)
+  let rx = fy * uz - fz * uy;
+  let ry = fz * ux - fx * uz;
+  let rz = fx * uy - fy * ux;
+  const rLen = Math.max(Math.hypot(rx, ry, rz), 1e-4);
+  rx /= rLen; ry /= rLen; rz /= rLen;
+  // trueUp = right x forward
+  const tx = ry * fz - rz * fy;
+  const ty = rz * fx - rx * fz;
+  const tz = rx * fy - ry * fx;
+
+  const invExt = 1 / Math.max(halfExtent, 1);
+  const depthInv = 1 / Math.max(farZ - nearZ, 1);
+  const eyeDist = (farZ + nearZ) * 0.5;
+  const eyeX = -fx * eyeDist;
+  const eyeY = -fy * eyeDist;
+  const eyeZ = -fz * eyeDist;
+
+  // View matrix rows: right, trueUp, -forward.
+  const bx = -fx; const by = -fy; const bz = -fz;
+  const tvx = -(rx * eyeX + ry * eyeY + rz * eyeZ);
+  const tvy = -(tx * eyeX + ty * eyeY + tz * eyeZ);
+  const tvz = -(bx * eyeX + by * eyeY + bz * eyeZ);
+
+  // Ortho * View (column-major, Z mapped [nearZ, farZ] -> [0, 1]).
+  out[offset + 0] = rx * invExt;
+  out[offset + 1] = tx * invExt;
+  out[offset + 2] = -bx * depthInv;
+  out[offset + 3] = 0;
+
+  out[offset + 4] = ry * invExt;
+  out[offset + 5] = ty * invExt;
+  out[offset + 6] = -by * depthInv;
+  out[offset + 7] = 0;
+
+  out[offset + 8] = rz * invExt;
+  out[offset + 9] = tz * invExt;
+  out[offset + 10] = -bz * depthInv;
+  out[offset + 11] = 0;
+
+  out[offset + 12] = tvx * invExt;
+  out[offset + 13] = tvy * invExt;
+  out[offset + 14] = (-tvz - nearZ) * depthInv;
+  out[offset + 15] = 1;
+}

@@ -12,9 +12,9 @@ export interface RibbonVertexSpec {
 }
 
 const DEFAULT_SPEC: RibbonVertexSpec = {
-  capacity: 48,
-  minSegmentMeters: 2.5,
-  halfWidthMeters: 0.28,
+  capacity: 84,
+  minSegmentMeters: 4.5,
+  halfWidthMeters: 0.42,
 };
 
 /**
@@ -73,7 +73,7 @@ export class WingtipVortexPool {
     intensity: number,
     dtSec: number,
   ): void {
-    const fade = Math.exp(-dtSec * 1.45);
+    const fade = Math.exp(-dtSec * 0.52);
     for (let i = 0; i < this.capacity; i++) {
       this.leftAlpha[i] = (this.leftAlpha[i] ?? 0) * fade;
       this.rightAlpha[i] = (this.rightAlpha[i] ?? 0) * fade;
@@ -156,8 +156,8 @@ export class WingtipVortexPool {
 
         const age0 = i / Math.max(1, this.count - 1);
         const age1 = (i + 1) / Math.max(1, this.count - 1);
-        const w0 = this.halfWidth * (1.7 - 0.8 * age0);
-        const w1 = this.halfWidth * (1.7 - 0.8 * age1);
+        const w0 = this.halfWidth * (2.6 - 1.75 * age0);
+        const w1 = this.halfWidth * (2.6 - 1.75 * age1);
 
         // Stable side vector perpendicular to camera right/tangent.
         this.tmpSide.x = camRight[0];

@@ -62,11 +62,12 @@ const _rightTmp: MutableVec3 = { x: 1, y: 0, z: 0 };
 
 export function computeSunDirection(timeOfDayHours: number): Vec3Tuple {
   const hour = ((timeOfDayHours % 24) + 24) % 24;
+  // Golden-hour alpine canyon alignment: at ~17.2h sun sits low straight down the valley ahead-right!
   const solarAngle = ((hour - 6) / 12) * Math.PI;
-  const elevation = Math.sin(solarAngle);
-  const azimuthX = Math.cos(solarAngle);
-  const azimuthZ = -0.38;
-  vec3NormalizeInto(azimuthX, elevation, azimuthZ, _sunTmp, 0.5, 0.4, -0.75);
+  const elevation = Math.max(-0.35, Math.sin(solarAngle) * 0.92);
+  const azimuthX = 0.26 - Math.cos(solarAngle) * 0.35;
+  const azimuthZ = -0.92;
+  vec3NormalizeInto(azimuthX, elevation, azimuthZ, _sunTmp, 0.25, 0.22, -0.94);
   return [_sunTmp.x, _sunTmp.y, _sunTmp.z];
 }
 
@@ -129,8 +130,8 @@ export class SimulationWorld {
     this.turbidity = clamp(config.turbidity, 1, 10);
     this.terrainHeightAt = config.terrainHeightAt ?? (() => 0);
     this.player = createInitialFighter('player-1', 'local');
-    this.player.position = { x: 0, y: 245, z: 220 };
-    this.player.velocity = { x: 0, y: 0, z: -260 };
+    this.player.position = { x: 0, y: 310, z: 620 };
+    this.player.velocity = { x: 0, y: 0, z: -285 };
 
     const aiCount = config.spawnAiCount ?? 0;
     for (let i = 0; i < aiCount; i++) {
@@ -197,30 +198,26 @@ export class SimulationWorld {
   }
 
   private spawnAiDrone(id: string, index: number): void {
-    const angle = (index / 3) * Math.PI * 2 + 0.65;
-    const radius = 560 + index * 185;
-    const targetAlt = 290 + index * 65;
+    // Cinematic echelon formation flying down the golden sunlit alpine canyon right ahead of the player!
+    const offsets: readonly [number, number, number, number][] = [
+      [115, 345, 290, 0.90],
+      [-155, 385, -140, 0.85],
+      [285, 420, -490, 0.92],
+    ];
+    const preset = offsets[index] ?? [180 * (index + 1), 360, -250 * index, 0.88];
     const drone = createInitialFighter(id, 'ai');
     drone.kind = 'drone';
-    drone.position = {
-      x: Math.cos(angle) * radius,
-      y: targetAlt,
-      z: -680 + Math.sin(angle) * radius,
-    };
-    drone.velocity = {
-      x: -Math.sin(angle) * 245,
-      y: 0,
-      z: Math.cos(angle) * 245,
-    };
-    drone.throttle = 0.88;
+    drone.position = { x: preset[0], y: preset[1], z: preset[2] };
+    drone.velocity = { x: 0, y: 0, z: -265 };
+    drone.throttle = preset[3];
     this.aiAgents.push({
       entity: drone,
       orbitCenterX: 0,
-      orbitCenterZ: -680,
-      orbitRadius: radius,
-      targetAlt,
-      phase: angle,
-      fireCooldownSec: 2.8 + index * 1.4,
+      orbitCenterZ: -500,
+      orbitRadius: 720 + index * 180,
+      targetAlt: preset[1],
+      phase: index * 1.4,
+      fireCooldownSec: 5.5 + index * 2.0,
       respawnTimerSec: 0,
     });
   }
@@ -234,8 +231,8 @@ export class SimulationWorld {
 
   public resetPlayer(): void {
     const fresh = createInitialFighter('player-1', 'local');
-    this.player.position = { x: 0, y: 245, z: 220 };
-    this.player.velocity = { x: 0, y: 0, z: -260 };
+    this.player.position = { x: 0, y: 310, z: 620 };
+    this.player.velocity = { x: 0, y: 0, z: -285 };
     this.player.orientation = fresh.orientation;
     this.player.angularVelocity = fresh.angularVelocity;
     this.player.throttle = 0.78;
