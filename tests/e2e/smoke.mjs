@@ -50,6 +50,7 @@ try {
     channel: 'msedge',
     headless: true,
     args: [
+      '--mute-audio',
       '--enable-unsafe-webgpu',
       '--ignore-gpu-blocklist',
       '--use-gl=angle',
@@ -58,6 +59,14 @@ try {
     ],
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  // Disable OS speechSynthesis during automated runs (SAPI can bypass Chromium --mute-audio on Windows).
+  await page.addInitScript(() => {
+    try {
+      Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true });
+    } catch {
+      // ignore
+    }
+  });
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
