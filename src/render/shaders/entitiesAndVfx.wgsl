@@ -109,32 +109,36 @@ fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
   let sunDir = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
 
-  let skinTex = textureSampleLevel(surfaceTex, linSampler, in.uv * 2.2, 0.0).rgb;
-  var baseColor = ent.tintAndFx.rgb * (0.55 + 0.85 * skinTex);
-  var roughness = 0.24;
+  let skinTex = textureSampleLevel(surfaceTex, linSampler, in.uv * 2.0, 0.0);
+  var baseColor = ent.tintAndFx.rgb * (0.50 + 0.92 * skinTex.rgb);
+  var roughness = clamp(skinTex.a, 0.18, 0.72);
   var metalness = 0.72;
   if (in.matId > 0.5 && in.matId < 1.5) {
-    baseColor = vec3<f32>(0.96, 0.74, 0.28);
+    // Gold-tinted anti-radar reflective fighter bubble canopy!
+    baseColor = vec3<f32>(0.98, 0.76, 0.30);
     roughness = 0.04;
-    metalness = 0.96;
+    metalness = 0.97;
   } else if (in.matId >= 1.5) {
-    baseColor = vec3<f32>(0.09, 0.09, 0.12);
-    roughness = 0.40;
-    metalness = 0.90;
+    // Iridescent burnt titanium exhaust nozzles, intake ducts, rails & rudder frames!
+    let heatTint = mix(vec3<f32>(0.08, 0.09, 0.12), vec3<f32>(0.19, 0.14, 0.22), smoothstep(0.25, 0.95, in.uv.y));
+    baseColor = heatTint;
+    roughness = 0.30;
+    metalness = 0.94;
   }
 
+  let ventralAo = 0.72 + 0.28 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
   let ndotv = clamp(dot(nrm, viewDir), 0.001, 1.0);
   let ndotl = max(dot(nrm, sunDir), 0.0);
   let envSpec = sampleEnv(reflect(-viewDir, nrm));
-  let envDiff = sampleEnv(nrm) + vec3<f32>(0.16, 0.20, 0.28);
+  let envDiff = sampleEnv(nrm) + vec3<f32>(0.14, 0.18, 0.26);
   let brdf = textureSampleLevel(brdfLut, linSampler, vec2<f32>(ndotv, roughness), 0.0).rg;
   let f0 = mix(vec3<f32>(0.04), baseColor, metalness);
-  let oceanScale = select(1.0, 0.42, u.clipParams.w > 0.0);
+  let oceanScale = select(1.0, 0.44, u.clipParams.w > 0.0);
   let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale;
-  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.42) * select(0.52, 0.28, u.clipParams.w > 0.0);
+  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.42) * select(0.52, 0.28, u.clipParams.w > 0.0) * ventralAo;
   let h = normalize(sunDir + viewDir);
-  let directSpec = pow(max(dot(nrm, h), 0.0), mix(180.0, 14.0, roughness)) * f0 * dayFactor * select(3.4, 2.1, u.clipParams.w > 0.0);
-  let directDiff = baseColor * (1.0 - metalness * 0.38) * ndotl * dayFactor * select(2.4, 1.45, u.clipParams.w > 0.0);
+  let directSpec = pow(max(dot(nrm, h), 0.0), mix(180.0, 14.0, roughness)) * f0 * dayFactor * select(3.4, 2.25, u.clipParams.w > 0.0);
+  let directDiff = baseColor * (1.0 - metalness * 0.38) * ndotl * dayFactor * select(2.4, 1.48, u.clipParams.w > 0.0);
   // Crisp atmospheric rim highlight wrapping around silhouette!
   let rimCol = select(vec3<f32>(1.3, 0.95, 0.55), vec3<f32>(0.62, 0.86, 1.18), u.clipParams.w > 0.0);
   let rim = pow(max(1.0 - ndotv, 0.0), 3.2) * rimCol * dayFactor * select(0.55, 0.32, u.clipParams.w > 0.0);
@@ -265,12 +269,28 @@ fn fsShip(in : BldgOut) -> @location(0) vec4<f32> {
     albedo = vec3<f32>(0.38, 0.42, 0.47) * (0.7 + 0.5 * tex);
   }
   // Subtle hull darkening & warm ember bounce if damaged/burning.
+  // Waterline salt-spray wetness darkening & bridge Interior Mapping lit windows!
+  let waterY = u.clipParams.w;
+  if (waterY > 0.0 && in.interiorFlag < 1.5) {
+    let wet = 1.0 - smoothstep(waterY, waterY + 6.5, in.worldPos.y);
+    albedo *= mix(1.0, 0.48, wet);
+  }
   let health01 = clamp(in.tint.w, 0.0, 1.0);
   let burnGlow = (1.0 - health01) * vec3<f32>(1.15, 0.36, 0.08) * (0.65 + 0.35 * sin(u.camWorldPos.w * 7.0));
   albedo *= mix(0.45, 1.0, health01);
   let viewDir = normalize(-relPos);
-  let envRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.14 * dayFactor;
-  let lit = albedo * (vec3<f32>(0.22, 0.28, 0.38) + vec3<f32>(2.4, 2.32, 2.15) * ndotl * shadow * dayFactor) + envRefl + burnGlow * 0.42;
+  let envRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.16 * dayFactor;
+  var lit = albedo * (vec3<f32>(0.22, 0.28, 0.38) + vec3<f32>(2.4, 2.32, 2.15) * ndotl * shadow * dayFactor) + envRefl + burnGlow * 0.42;
+  // Single-pass bridge window Interior Mapping on carrier/destroyer superstructures!
+  if (in.matId >= 1.5 && abs(nrm.y) < 0.35 && in.interiorFlag < 1.5 && in.worldPos.y > max(waterY, 0.0) + 18.0) {
+    let winUv = fract(in.uv * vec2<f32>(6.0, 3.0));
+    let pane = step(0.14, winUv.x) * step(winUv.x, 0.86) * step(0.28, winUv.y) * step(winUv.y, 0.72);
+    if (pane > 0.5) {
+      let glassRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.45;
+      let warmBridge = vec3<f32>(1.45, 1.05, 0.52) * (0.35 + 0.65 * (1.0 - dayFactor));
+      lit = mix(lit, vec3<f32>(0.08, 0.16, 0.24) + glassRefl + warmBridge, 0.85);
+    }
+  }
   return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
 }
 
@@ -347,6 +367,20 @@ fn fsTree(in : SimpleOut) -> @location(0) vec4<f32> {
   }
   let ndotl = max(dot(nrm, sunDir), 0.12);
   let lit = col * (vec3<f32>(0.08, 0.12, 0.19) + vec3<f32>(2.4, 1.85, 1.25) * ndotl * shadow * dayFactor);
+  return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
+}
+
+// ---------- Instanced Coastal Boulders & Scree Rocks ----------
+@fragment
+fn fsBoulder(in : SimpleOut) -> @location(0) vec4<f32> {
+  let nrm = normalize(in.worldNrm);
+  let relPos = in.worldPos - u.camWorldPos.xyz;
+  let sunDir = normalize(u.sunDir.xyz);
+  let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
+  let shadow = sampleShadowSimple(relPos);
+  let col = vec3<f32>(0.22, 0.20, 0.18) * in.tint;
+  let ndotl = max(dot(nrm, sunDir), 0.08);
+  let lit = col * (vec3<f32>(0.11, 0.15, 0.22) + vec3<f32>(2.25, 2.15, 1.98) * ndotl * shadow * dayFactor);
   return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
 }
 

@@ -758,6 +758,8 @@ async function boot(): Promise<void> {
           stallActive: world.player.alive && world.player.stallActive,
           crashPos: world.crashPos,
           crashTimerSec: world.crashTimerSec,
+          ammoMissiles: world.ammoMissiles,
+          ammoAgm: world.ammoAgm,
         },
         gpuCanvas.width, gpuCanvas.height,
       );

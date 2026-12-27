@@ -40,6 +40,8 @@ class MeshBuilder {
     c: readonly [number, number, number],
     d: readonly [number, number, number],
     materialId: number,
+    uMax = 1,
+    vMax = 1,
   ): void {
     const ux = b[0] - a[0]; const uy = b[1] - a[1]; const uz = b[2] - a[2];
     const vx = d[0] - a[0]; const vy = d[1] - a[1]; const vz = d[2] - a[2];
@@ -51,9 +53,9 @@ class MeshBuilder {
     const base = this.v.length / 9;
     this.v.push(
       a[0], a[1], a[2], nx, ny, nz, 0, 0, materialId,
-      b[0], b[1], b[2], nx, ny, nz, 1, 0, materialId,
-      c[0], c[1], c[2], nx, ny, nz, 1, 1, materialId,
-      d[0], d[1], d[2], nx, ny, nz, 0, 1, materialId,
+      b[0], b[1], b[2], nx, ny, nz, uMax, 0, materialId,
+      c[0], c[1], c[2], nx, ny, nz, uMax, vMax, materialId,
+      d[0], d[1], d[2], nx, ny, nz, 0, vMax, materialId,
     );
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -77,21 +79,108 @@ class MeshBuilder {
     this.addQuad(t3, b3, b0, t0, materialId);
   }
 
+  public addBox(
+    cx: number, cy: number, cz: number,
+    hx: number, hy: number, hz: number,
+    materialId: number,
+  ): void {
+    this.addSolidSlab(
+      [cx - hx, cy + hy, cz - hz], [cx + hx, cy + hy, cz - hz],
+      [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz],
+      [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
+      [cx + hx, cy - hy, cz + hz], [cx - hx, cy - hy, cz + hz],
+      materialId,
+    );
+  }
+
   public addCylinder(
     cx: number, cy: number, z0: number, z1: number,
     r0: number, r1: number, segments: number, materialId: number,
   ): void {
-    for (let i = 0; i < segments; i++) {
-      const a0 = (i / segments) * Math.PI * 2;
-      const a1 = ((i + 1) / segments) * Math.PI * 2;
-      this.addQuad(
-        [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0, z0],
-        [cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0, z0],
-        [cx + Math.cos(a1) * r1, cy + Math.sin(a1) * r1, z1],
-        [cx + Math.cos(a0) * r1, cy + Math.sin(a0) * r1, z1],
-        materialId,
+    const base = this.v.length / 9;
+    for (let i = 0; i <= segments; i++) {
+      const u = i / segments;
+      const a = u * Math.PI * 2;
+      const nx = Math.cos(a);
+      const ny = Math.sin(a);
+      this.v.push(
+        cx + nx * r0, cy + ny * r0, z0, nx, ny, 0, u, 0, materialId,
+        cx + nx * r1, cy + ny * r1, z1, nx, ny, 0, u, 1, materialId,
       );
     }
+    for (let i = 0; i < segments; i++) {
+      const i0 = base + i * 2;
+      this.idx.push(i0, i0 + 2, i0 + 3, i0, i0 + 3, i0 + 1);
+    }
+  }
+
+  /** Smoothly lofted cross-section stations along Z with interpolated vertex normals! */
+  public addSmoothLoft(
+    stations: readonly { readonly z: number; readonly rx: number; readonly ryTop: number; readonly ryBot: number; readonly cy: number; readonly uOff?: number }[],
+    segments: number,
+    materialId: number,
+  ): void {
+    const base = this.v.length / 9;
+    const stride = segments + 1;
+    for (let s = 0; s < stations.length; s++) {
+      const st = stations[s]!;
+      const vCoord = s / Math.max(1, stations.length - 1);
+      for (let i = 0; i <= segments; i++) {
+        const u = i / segments;
+        const a = u * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const ry = sa >= 0 ? st.ryTop : st.ryBot;
+        const x = ca * st.rx;
+        const y = st.cy + sa * ry;
+        const len = Math.max(Math.hypot(ca / Math.max(st.rx, 0.05), sa / Math.max(ry, 0.05)), 1e-4);
+        const nx = (ca / Math.max(st.rx, 0.05)) / len;
+        const ny = (sa / Math.max(ry, 0.05)) / len;
+        this.v.push(x, y, st.z, nx, ny, -0.06, u, vCoord, materialId);
+      }
+    }
+    for (let s = 0; s < stations.length - 1; s++) {
+      for (let i = 0; i < segments; i++) {
+        const i00 = base + s * stride + i;
+        const i10 = i00 + 1;
+        const i01 = i00 + stride;
+        const i11 = i01 + 1;
+        this.idx.push(i00, i10, i11, i00, i11, i01);
+      }
+    }
+  }
+
+  public addBeam(
+    p0: readonly [number, number, number],
+    p1: readonly [number, number, number],
+    halfThick: number,
+    materialId: number,
+  ): void {
+    const dx = p1[0] - p0[0];
+    const dy = p1[1] - p0[1];
+    const dz = p1[2] - p0[2];
+    const len = Math.max(Math.hypot(dx, dy, dz), 1e-4);
+    const ux = Math.abs(dy / len) > 0.9 ? 1 : 0;
+    const uy = Math.abs(dy / len) > 0.9 ? 0 : 1;
+    let rx = dy * 0 - dz * uy;
+    let ry = dz * ux - dx * 0;
+    let rz = dx * uy - dy * ux;
+    const rLen = Math.max(Math.hypot(rx, ry, rz), 1e-4);
+    rx = (rx / rLen) * halfThick; ry = (ry / rLen) * halfThick; rz = (rz / rLen) * halfThick;
+    const bx = (dy * rz - dz * ry) / len;
+    const by = (dz * rx - dx * rz) / len;
+    const bz = (dx * ry - dy * rx) / len;
+    this.addSolidSlab(
+      [p0[0] + bx - rx, p0[1] + by - ry, p0[2] + bz - rz],
+      [p0[0] + bx + rx, p0[1] + by + ry, p0[2] + bz + rz],
+      [p1[0] + bx + rx, p1[1] + by + ry, p1[2] + bz + rz],
+      [p1[0] + bx - rx, p1[1] + by - ry, p1[2] + bz - rz],
+      [p0[0] - bx - rx, p0[1] - by - ry, p0[2] - bz - rz],
+      [p0[0] - bx + rx, p0[1] - by + ry, p0[2] - bz + rz],
+      [p1[0] - bx + rx, p1[1] - by + ry, p1[2] - bz + rz],
+      [p1[0] - bx - rx, p1[1] - by - ry, p1[2] - bz - rz],
+      materialId,
+    );
   }
 
   public build(): ProceduralMesh {
@@ -100,112 +189,143 @@ class MeshBuilder {
 }
 
 /**
- * High-detail volumetric twin-engine stealth fighter facing -Z (RH Y-up, meters).
- * materialId: 0 = textured stealth airframe, 1 = gold reflective IBL canopy,
- * 2 = dark titanium exhaust, 3 = red wingtip nav light, 4 = green wingtip nav light.
+ * High-detail sculpted 5th-gen twin-engine stealth fighter facing -Z (RH Y-up, meters).
+ * Uses smooth lofted curves for fuselage, radome, bubble canopy, twin nacelles,
+ * sawtooth nozzle petals, LERX wing roots, and underwing pylons!
+ * materialId: 0 = stealth skin (512px normal/seam), 1 = gold IBL canopy,
+ * 2 = burnt titanium nozzle / frame, 3 = red port strobe, 4 = green starboard strobe.
  */
 export function buildFighterJetMesh(): ProceduralMesh {
   const m = new MeshBuilder();
-  const nose: [number, number, number] = [0, 0.08, -9.2];
-  const fTop: [number, number, number] = [0, 0.88, -1.8];
-  const fBot: [number, number, number] = [0, -0.62, -1.7];
-  const fL: [number, number, number] = [-2.15, 0.08, -1.5];
-  const fR: [number, number, number] = [2.15, 0.08, -1.5];
-  const aTop: [number, number, number] = [0, 0.78, 5.5];
-  const aBot: [number, number, number] = [0, -0.52, 5.5];
-  const aL: [number, number, number] = [-1.95, 0.08, 5.7];
-  const aR: [number, number, number] = [1.95, 0.08, 5.7];
 
-  m.addTri(nose, fR, fTop, 0, [0.5, 0], [1, 0.45], [0.5, 0.45]);
-  m.addTri(nose, fTop, fL, 0, [0.5, 0], [0.5, 0.45], [0, 0.45]);
-  m.addTri(nose, fL, fBot, 0);
-  m.addTri(nose, fBot, fR, 0);
+  // Smooth lofted stealth fuselage from sharp nose radome (-9.6m) to aft tailcone (+5.6m).
+  m.addSmoothLoft([
+    { z: -9.6, rx: 0.06, ryTop: 0.06, ryBot: 0.06, cy: 0.05 },
+    { z: -8.1, rx: 0.42, ryTop: 0.34, ryBot: 0.28, cy: 0.06 },
+    { z: -6.2, rx: 0.86, ryTop: 0.60, ryBot: 0.48, cy: 0.10 },
+    { z: -4.0, rx: 1.38, ryTop: 0.78, ryBot: 0.56, cy: 0.12 },
+    { z: -1.6, rx: 2.28, ryTop: 0.86, ryBot: 0.60, cy: 0.10 },
+    { z: 1.2, rx: 2.42, ryTop: 0.84, ryBot: 0.58, cy: 0.10 },
+    { z: 4.0, rx: 2.15, ryTop: 0.78, ryBot: 0.54, cy: 0.08 },
+    { z: 5.7, rx: 1.75, ryTop: 0.62, ryBot: 0.44, cy: 0.05 },
+  ], 14, 0);
 
-  m.addQuad(fTop, fR, aR, aTop, 0);
-  m.addQuad(fL, fTop, aTop, aL, 0);
-  m.addQuad(fBot, fL, aL, aBot, 0);
-  m.addQuad(fR, fBot, aBot, aR, 0);
-  m.addQuad(aTop, aR, aBot, aL, 2);
+  // Dorsal spine fairing & speedbrake housing.
+  m.addSmoothLoft([
+    { z: -0.6, rx: 0.68, ryTop: 0.48, ryBot: 0.08, cy: 0.82 },
+    { z: 2.0, rx: 0.82, ryTop: 0.42, ryBot: 0.08, cy: 0.80 },
+    { z: 5.1, rx: 0.42, ryTop: 0.22, ryBot: 0.06, cy: 0.66 },
+  ], 8, 0);
 
-  // Sculpted side diverterless engine intakes.
+  // Swept LERX (Leading-Edge Root Extensions) blending smoothly into diverterless intakes!
   m.addSolidSlab(
-    [-2.15, 0.42, -2.5], [-1.35, 0.48, -2.5], [-1.35, 0.48, 2.5], [-2.05, 0.42, 2.5],
-    [-2.15, -0.35, -2.5], [-1.35, -0.35, -2.5], [-1.35, -0.35, 2.5], [-2.05, -0.35, 2.5],
+    [-1.1, 0.32, -4.6], [-2.55, 0.18, -1.8], [-2.35, 0.22, 2.8], [-1.2, 0.36, 2.8],
+    [-1.1, -0.34, -4.6], [-2.42, -0.30, -1.8], [-2.25, -0.32, 2.8], [-1.2, -0.38, 2.8],
     0,
   );
   m.addSolidSlab(
-    [1.35, 0.48, -2.5], [2.15, 0.42, -2.5], [2.05, 0.42, 2.5], [1.35, 0.48, 2.5],
-    [1.35, -0.35, -2.5], [2.15, -0.35, -2.5], [2.05, -0.35, 2.5], [1.35, -0.35, 2.5],
+    [1.1, 0.32, -4.6], [1.2, 0.36, 2.8], [2.35, 0.22, 2.8], [2.55, 0.18, -1.8],
+    [1.1, -0.34, -4.6], [1.2, -0.38, 2.8], [2.25, -0.32, 2.8], [2.42, -0.30, -1.8],
     0,
   );
+  // Dark recessed intake tunnels!
+  m.addBox(-1.92, -0.02, -1.95, 0.48, 0.26, 0.22, 2);
+  m.addBox(1.92, -0.02, -1.95, 0.48, 0.26, 0.22, 2);
 
-  // Multi-faceted bubble canopy (IBL reflective tinted gold glazing).
-  const c0: [number, number, number] = [0, 0.65, -5.2];
-  const c1: [number, number, number] = [0, 1.62, -2.4];
-  const c2: [number, number, number] = [0, 1.48, -0.8];
-  const c3: [number, number, number] = [0, 0.78, 1.1];
-  const cL1: [number, number, number] = [-0.76, 0.48, -2.4];
-  const cR1: [number, number, number] = [0.76, 0.48, -2.4];
-  const cL2: [number, number, number] = [-0.66, 0.52, -0.8];
-  const cR2: [number, number, number] = [0.66, 0.52, -0.8];
-  m.addTri(c0, cR1, c1, 1); m.addTri(c0, c1, cL1, 1);
-  m.addQuad(c1, cR1, cR2, c2, 1); m.addQuad(cL1, c1, c2, cL2, 1);
-  m.addTri(c3, c2, cR2, 1); m.addTri(c3, cL2, c2, 1);
+  // Smooth tinted-gold bubble canopy + titanium bow frame arch!
+  m.addSmoothLoft([
+    { z: -5.3, rx: 0.18, ryTop: 0.16, ryBot: 0.08, cy: 0.66 },
+    { z: -4.1, rx: 0.68, ryTop: 0.72, ryBot: 0.10, cy: 0.80 },
+    { z: -2.4, rx: 0.78, ryTop: 0.90, ryBot: 0.12, cy: 0.84 },
+    { z: -0.9, rx: 0.64, ryTop: 0.72, ryBot: 0.10, cy: 0.82 },
+    { z: 0.5, rx: 0.32, ryTop: 0.32, ryBot: 0.08, cy: 0.78 },
+  ], 12, 1);
+  // Canopy titanium bow seal ring.
+  m.addBeam([-0.68, 0.78, -4.05], [0, 1.54, -4.0], 0.055, 2);
+  m.addBeam([0, 1.54, -4.0], [0.68, 0.78, -4.05], 0.055, 2);
 
-  // Volumetric swept delta wings + wingtip missile rails.
+  // Chamfered swept diamond-delta main wings (thick root -> razor tip).
   m.addSolidSlab(
-    [-1.8, 0.24, -1.6], [-6.5, 0.09, 3.6], [-6.5, 0.07, 5.05], [-1.7, 0.22, 4.9],
-    [-1.8, -0.14, -1.6], [-6.5, -0.06, 3.6], [-6.5, -0.06, 5.05], [-1.7, -0.14, 4.9],
-    0,
-  );
-  m.addSolidSlab(
-    [1.8, 0.24, -1.6], [1.7, 0.22, 4.9], [6.5, 0.07, 5.05], [6.5, 0.09, 3.6],
-    [1.8, -0.14, -1.6], [1.7, -0.14, 4.9], [6.5, -0.06, 5.05], [6.5, -0.06, 3.6],
-    0,
-  );
-
-  // Port (red) and Starboard (green) navigation strobe tips!
-  m.addSolidSlab(
-    [-6.78, 0.14, 3.5], [-6.48, 0.14, 3.5], [-6.48, 0.14, 5.1], [-6.78, 0.14, 5.1],
-    [-6.78, -0.12, 3.5], [-6.48, -0.12, 3.5], [-6.48, -0.12, 5.1], [-6.78, -0.12, 5.1],
-    3,
-  );
-  m.addSolidSlab(
-    [6.48, 0.14, 3.5], [6.78, 0.14, 3.5], [6.78, 0.14, 5.1], [6.48, 0.14, 5.1],
-    [6.48, -0.12, 3.5], [6.78, -0.12, 3.5], [6.78, -0.12, 5.1], [6.48, -0.12, 5.1],
-    4,
-  );
-
-  // Horizontal stabilators.
-  m.addSolidSlab(
-    [-1.45, 0.17, 4.5], [-3.95, 0.07, 6.25], [-3.95, 0.05, 7.1], [-1.4, 0.15, 6.25],
-    [-1.45, -0.1, 4.5], [-3.95, -0.06, 6.25], [-3.95, -0.06, 7.1], [-1.4, -0.1, 6.25],
+    [-1.85, 0.28, -1.8], [-6.65, 0.08, 3.35], [-6.65, 0.06, 5.0], [-1.75, 0.22, 4.95],
+    [-1.85, -0.18, -1.8], [-6.65, -0.05, 3.35], [-6.65, -0.05, 5.0], [-1.75, -0.18, 4.95],
     0,
   );
   m.addSolidSlab(
-    [1.45, 0.17, 4.5], [1.4, 0.15, 6.25], [3.95, 0.05, 7.1], [3.95, 0.07, 6.25],
-    [1.45, -0.1, 4.5], [1.4, -0.1, 6.25], [3.95, -0.06, 7.1], [3.95, -0.06, 6.25],
+    [1.85, 0.28, -1.8], [1.75, 0.22, 4.95], [6.65, 0.06, 5.0], [6.65, 0.08, 3.35],
+    [1.85, -0.18, -1.8], [1.75, -0.18, 4.95], [6.65, -0.05, 5.0], [6.65, -0.05, 3.35],
     0,
   );
-
-  // Twin canted vertical stabilizers + dorsal beacon tips.
+  // Subtle dark flap/aileron control-surface seam plates.
   m.addSolidSlab(
-    [-1.3, 0.45, 2.7], [-2.28, 2.85, 5.2], [-2.28, 2.85, 6.5], [-1.3, 0.45, 5.8],
-    [-0.96, 0.45, 2.7], [-1.96, 2.85, 5.2], [-1.96, 2.85, 6.5], [-0.96, 0.45, 5.8],
+    [-2.5, 0.21, 4.15], [-5.85, 0.08, 4.6], [-5.85, 0.07, 4.95], [-2.5, 0.19, 4.88],
+    [-2.5, -0.10, 4.15], [-5.85, -0.04, 4.6], [-5.85, -0.04, 4.95], [-2.5, -0.10, 4.88],
+    2,
+  );
+  m.addSolidSlab(
+    [2.5, 0.21, 4.15], [2.5, 0.19, 4.88], [5.85, 0.07, 4.95], [5.85, 0.08, 4.6],
+    [2.5, -0.10, 4.15], [2.5, -0.10, 4.88], [5.85, -0.04, 4.95], [5.85, -0.04, 4.6],
+    2,
+  );
+
+  // Underwing ordnance pylons (4 hardpoints!).
+  for (const px of [-3.2, -4.6, 3.2, 4.6]) {
+    const zStart = Math.abs(px) > 4 ? 1.8 : 0.4;
+    m.addBox(px, -0.26, zStart + 1.1, 0.09, 0.20, 1.0, 2);
+  }
+
+  // Wingtip launch rails + port (red) / starboard (green) navigation strobes.
+  m.addBox(-6.68, 0.01, 4.2, 0.11, 0.11, 1.25, 2);
+  m.addBox(6.68, 0.01, 4.2, 0.11, 0.11, 1.25, 2);
+  m.addBox(-6.82, 0.03, 4.25, 0.09, 0.10, 0.45, 3);
+  m.addBox(6.82, 0.03, 4.25, 0.09, 0.10, 0.45, 4);
+
+  // All-moving horizontal stabilators with chamfered leading edge.
+  m.addSolidSlab(
+    [-1.45, 0.17, 4.5], [-4.15, 0.06, 6.35], [-4.15, 0.04, 7.15], [-1.38, 0.14, 6.32],
+    [-1.45, -0.11, 4.5], [-4.15, -0.06, 6.35], [-4.15, -0.06, 7.15], [-1.38, -0.11, 6.32],
     0,
   );
   m.addSolidSlab(
-    [0.96, 0.45, 2.7], [1.96, 2.85, 5.2], [1.96, 2.85, 6.5], [0.96, 0.45, 5.8],
-    [1.3, 0.45, 2.7], [2.28, 2.85, 5.2], [2.28, 2.85, 6.5], [1.3, 0.45, 5.8],
+    [1.45, 0.17, 4.5], [1.38, 0.14, 6.32], [4.15, 0.04, 7.15], [4.15, 0.06, 6.35],
+    [1.45, -0.11, 4.5], [1.38, -0.11, 6.32], [4.15, -0.06, 7.15], [4.15, -0.06, 6.35],
     0,
   );
 
-  // Twin engine nacelles + dark titanium nozzles.
-  m.addCylinder(-0.84, 0.0, 2.0, 5.55, 0.74, 0.68, 12, 0);
-  m.addCylinder(0.84, 0.0, 2.0, 5.55, 0.74, 0.68, 12, 0);
-  m.addCylinder(-0.84, 0.0, 5.45, 6.55, 0.64, 0.52, 12, 2);
-  m.addCylinder(0.84, 0.0, 5.45, 6.55, 0.64, 0.52, 12, 2);
+  // Twin canted vertical stabilizers + dark rudder caps.
+  m.addSolidSlab(
+    [-1.28, 0.45, 2.5], [-2.42, 2.95, 5.1], [-2.42, 2.95, 6.6], [-1.25, 0.45, 5.95],
+    [-0.95, 0.45, 2.5], [-2.12, 2.95, 5.1], [-2.12, 2.95, 6.6], [-0.92, 0.45, 5.95],
+    0,
+  );
+  m.addSolidSlab(
+    [0.95, 0.45, 2.5], [2.12, 2.95, 5.1], [2.12, 2.95, 6.6], [0.92, 0.45, 5.95],
+    [1.28, 0.45, 2.5], [2.42, 2.95, 5.1], [2.42, 2.95, 6.6], [1.25, 0.45, 5.95],
+    0,
+  );
+  // Subtle dorsal RWR tip antennae on vertical tails.
+  m.addBox(-2.27, 3.0, 5.85, 0.12, 0.08, 0.65, 2);
+  m.addBox(2.27, 3.0, 5.85, 0.12, 0.08, 0.65, 2);
 
+  // Sculpted smooth twin engine nacelles + segmented vectoring exhaust nozzle petals!
+  m.addCylinder(-0.86, 0.0, 1.8, 5.55, 0.78, 0.70, 16, 0);
+  m.addCylinder(0.86, 0.0, 1.8, 5.55, 0.78, 0.70, 16, 0);
+  m.addCylinder(-0.86, 0.0, 5.45, 6.62, 0.67, 0.50, 16, 2);
+  m.addCylinder(0.86, 0.0, 5.45, 6.62, 0.67, 0.50, 16, 2);
+  // Inner exhaust flameholder ring lip.
+  m.addCylinder(-0.86, 0.0, 6.45, 6.72, 0.52, 0.44, 12, 2);
+  m.addCylinder(0.86, 0.0, 6.45, 6.72, 0.52, 0.44, 12, 2);
+
+  return m.build();
+}
+
+/** Tiny underwing missile / bomb-missile silhouette mounted under player hardpoints. */
+export function buildUnderwingMissileMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  m.addCylinder(0, 0, -1.5, 1.4, 0.11, 0.11, 8, 0);
+  m.addCylinder(0, 0, -2.0, -1.5, 0.02, 0.11, 8, 2);
+  m.addBox(0, 0, 1.15, 0.36, 0.02, 0.22, 2);
+  m.addBox(0, 0, 1.15, 0.02, 0.36, 0.22, 2);
+  m.addBox(0, 0, -1.0, 0.24, 0.02, 0.14, 2);
   return m.build();
 }
 
@@ -222,9 +342,6 @@ export function buildUnitBuildingBox(): ProceduralMesh {
 
 /** Stylized 3-tier alpine pine conifer tree (origin at trunk base Y=0, height ~1.0 unit). */
 export function buildAlpineTreeMesh(): ProceduralMesh {
-  const m = new MeshBuilder();
-  // Dark brown trunk (materialId = 0).
-  m.addCylinder(0, 0, 0, 0, 0.05, 0.05, 6, 0); // placeholder bypassed below
   const trunk = new MeshBuilder();
   for (let i = 0; i < 6; i++) {
     const a0 = (i / 6) * Math.PI * 2;
@@ -253,8 +370,30 @@ export function buildAlpineTreeMesh(): ProceduralMesh {
   addWhorl(0.22, 0.62, 0.42, 1);
   addWhorl(0.45, 0.82, 0.34, 1);
   addWhorl(0.66, 1.0, 0.24, 2);
-  void m;
   return trunk.build();
+}
+
+/** Faceted coastal rock boulder (unit scale, resting slightly below Y=0) for instanced shorelines. */
+export function buildBoulderMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  const rings = 3;
+  const segs = 7;
+  const pt = (r: number, s: number): [number, number, number] => {
+    const phi = -0.3 + (r / rings) * (Math.PI * 0.72);
+    const theta = (s / segs) * Math.PI * 2;
+    const bump = 0.78 + 0.34 * Math.abs(Math.sin(theta * 2.7 + r * 1.9));
+    return [
+      Math.cos(theta) * Math.cos(phi) * bump,
+      Math.sin(phi) * 0.75 * bump,
+      Math.sin(theta) * Math.cos(phi) * bump,
+    ];
+  };
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < segs; s++) {
+      m.addQuad(pt(r, s), pt(r, s + 1), pt(r + 1, s + 1), pt(r + 1, s), 0);
+    }
+  }
+  return m.build();
 }
 
 /** Smooth faceted cumulus cloud puff mesh (unit radius, flattened underside). */
@@ -334,103 +473,175 @@ export function buildVfxConeMesh(
   return { vertices: new Float32Array(verts), indices: new Uint32Array(inds), floatStride: 9 };
 }
 
-export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-6.5, 0.0, 4.95];
-export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [6.5, 0.0, 4.95];
+export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-6.65, 0.0, 4.92];
+export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [6.65, 0.0, 4.92];
 
 /**
- * Detailed procedural Aircraft Carrier (~240 m long, facing -Z, waterline Y=0).
- * materialId: 0 = dark steel hull, 1 = flight deck asphalt + stripe tint, 2 = island superstructure.
+ * Detailed procedural Supercarriers (~240 m long, facing -Z, waterline Y=0).
+ * Features flared clipper bow, sponsons, canted flight deck, multi-tier island with
+ * bridge wings, jet blast deflectors, mast yardarms, and 3 parked deck aircraft silhouettes!
+ * materialId: 0 = dark armored steel hull, 1 = 512px marked flight deck, 2 = island superstructure.
  */
 export function buildCarrierMesh(): ProceduralMesh {
   const m = new MeshBuilder();
-  // Main lower armored hull (flared bow to broad stern).
+  // Flared lower armored hull tapering cleanly to clipper bow.
   m.addSolidSlab(
-    [-22, 14, -105], [22, 14, -105], [26, 14, 105], [-26, 14, 105],
-    [-10, -2, -118], [10, -2, -118], [20, -2, 102], [-20, -2, 102],
+    [-23, 14, -104], [23, 14, -104], [27, 14, 106], [-27, 14, 106],
+    [-9, -2, -122], [9, -2, -122], [20, -2, 104], [-20, -2, 104],
     0,
   );
-  // Broad angled flight deck overhang.
+  // Broad angled flight deck overhang + port/starboard sponson galleries.
   m.addSolidSlab(
-    [-31, 16, -112], [29, 16, -112], [32, 16, 112], [-30, 16, 112],
-    [-24, 13.8, -106], [24, 13.8, -106], [26, 13.8, 106], [-24, 13.8, 106],
+    [-33, 16.2, -112], [30, 16.2, -112], [34, 16.2, 114], [-32, 16.2, 114],
+    [-24, 13.6, -106], [24, 13.6, -106], [28, 13.6, 108], [-25, 13.6, 108],
     1,
   );
-  // Starboard command island superstructure + radar tower.
+  // Side defensive weapon sponsons.
+  m.addBox(-30, 13.2, -74, 4.5, 2.2, 8.5, 0);
+  m.addBox(30, 13.2, 82, 4.5, 2.2, 8.5, 0);
+  m.addBox(-31, 13.2, 86, 4.0, 2.0, 7.0, 0);
+
+  // Starboard multi-tier command island + cantilevered bridge wings!
   m.addSolidSlab(
-    [18, 32, -26], [26, 32, -26], [26, 32, 24], [18, 32, 24],
-    [17, 16, -28], [27, 16, -28], [27, 16, 28], [17, 16, 28],
+    [18.5, 31, -24], [26.5, 31, -24], [26.5, 31, 24], [18.5, 31, 24],
+    [17, 16, -28], [27.5, 16, -28], [27.5, 16, 28], [17, 16, 28],
+    2,
+  );
+  // Overhanging navigation bridge wing deck.
+  m.addBox(22.5, 32.5, -10, 7.5, 2.2, 8.5, 2);
+  // Upper radar mast tower + yardarms.
+  m.addSolidSlab(
+    [20.5, 45, -7], [24.5, 45, -7], [24.5, 45, 5], [20.5, 45, 5],
+    [19, 34, -10], [26, 34, -10], [26, 34, 8], [19, 34, 8],
+    2,
+  );
+  m.addBeam([22.5, 45, -1], [22.5, 56, -1], 0.85, 2);
+  m.addBeam([16.5, 50, -1], [28.5, 50, -1], 0.45, 2);
+
+  // Jet Blast Deflectors behind bow catapult positions.
+  m.addSolidSlab(
+    [-16, 18.6, -42], [-8, 18.6, -42], [-8, 16.2, -38], [-16, 16.2, -38],
+    [-16, 16.2, -42], [-8, 16.2, -42], [-8, 16.2, -38], [-16, 16.2, -38],
     2,
   );
   m.addSolidSlab(
-    [20, 45, -8], [24, 45, -8], [24, 45, 4], [20, 45, 4],
-    [19, 32, -10], [25, 32, -10], [25, 32, 6], [19, 32, 6],
+    [2, 18.6, -42], [10, 18.6, -42], [10, 16.2, -38], [2, 16.2, -38],
+    [2, 16.2, -42], [10, 16.2, -42], [10, 16.2, -38], [2, 16.2, -38],
     2,
   );
-  // Radar mast spire.
-  m.addCylinder(22, 52, -2, 2, 1.2, 0.4, 8, 2);
+
+  // 3 tiny parked deck fighter silhouettes on starboard bow/stern apron for massive visual scale!
+  for (const [px, pz] of [[-21, -78], [21, 56], [21, 78]] as const) {
+    m.addBox(px, 17.5, pz, 1.3, 0.9, 6.2, 2);
+    m.addBox(px, 17.3, pz + 1.2, 5.2, 0.25, 2.2, 2);
+    m.addBox(px - 1.2, 18.6, pz + 4.4, 0.25, 1.4, 1.5, 0);
+    m.addBox(px + 1.2, 18.6, pz + 4.4, 0.25, 1.4, 1.5, 0);
+  }
   return m.build();
 }
 
-/** Sleek naval Destroyer/Cruiser (~145 m long, facing -Z, waterline Y=0). */
+/**
+ * Detailed stealth guided-missile Destroyer (~145 m long, facing -Z, waterline Y=0).
+ * Razor clipper bow, AEGIS angled bridge superstructure, forward 5-inch gun turret
+ * with barrel, VLS launch deck pad, aft helipad, twin funnels, and lattice mast!
+ */
 export function buildDestroyerMesh(): ProceduralMesh {
   const m = new MeshBuilder();
-  // Razor-sharp bow hull.
+  // Razor-sharp flared stealth hull.
   m.addSolidSlab(
-    [-9, 8.5, -52], [9, 8.5, -52], [11.5, 8.5, 62], [-11.5, 8.5, 62],
-    [0, -2, -74], [0, -2, -74], [9, -2, 60], [-9, -2, 60],
+    [-8.8, 8.6, -54], [8.8, 8.6, -54], [11.8, 8.6, 62], [-11.8, 8.6, 62],
+    [0, -2, -78], [0, -2, -78], [9.2, -2, 60], [-9.2, -2, 60],
     0,
   );
-  // Stepped main bridge superstructure.
+  // Forward VLS vertical missile launcher deck pad.
+  m.addBox(0, 9.2, -30, 5.4, 0.7, 6.5, 2);
+  // Forward 5-inch gun turret + angled barrel!
   m.addSolidSlab(
-    [-6.5, 19, -24], [6.5, 19, -24], [7.5, 19, 18], [-7.5, 19, 18],
-    [-8, 8.5, -28], [8, 8.5, -28], [9, 8.5, 22], [-9, 8.5, 22],
+    [-2.8, 12.2, -45], [2.8, 12.2, -45], [3.2, 12.2, -38], [-3.2, 12.2, -38],
+    [-3.6, 8.6, -47], [3.6, 8.6, -47], [4.0, 8.6, -36], [-4.0, 8.6, -36],
     2,
   );
-  // Forward radar mast & aft smokestack funnel.
+  m.addBeam([0, 10.6, -44], [0, 12.0, -54], 0.35, 0);
+
+  // Angled AEGIS bridge superstructure.
   m.addSolidSlab(
-    [-3.5, 30, -14], [3.5, 30, -14], [4, 30, -4], [-4, 30, -4],
-    [-5, 19, -16], [5, 19, -16], [5.5, 19, -2], [-5.5, 19, -2],
+    [-6.6, 19.5, -23], [6.6, 19.5, -23], [7.8, 19.5, 19], [-7.8, 19.5, 19],
+    [-8.4, 8.6, -27], [8.4, 8.6, -27], [9.2, 8.6, 23], [-9.2, 8.6, 23],
     2,
   );
+  // Upper mast tower + yardarms.
   m.addSolidSlab(
-    [-4.5, 25, 10], [4.5, 25, 10], [5, 25, 26], [-5, 25, 26],
-    [-5.5, 8.5, 8], [5.5, 8.5, 8], [6, 8.5, 28], [-6, 8.5, 28],
+    [-3.5, 31, -13], [3.5, 31, -13], [4.2, 31, -3], [-4.2, 31, -3],
+    [-5.0, 19.5, -16], [5.0, 19.5, -16], [5.6, 19.5, -1], [-5.6, 19.5, -1],
     2,
   );
-  // Bow main gun turret.
+  m.addBeam([0, 31, -8], [0, 41, -7], 0.55, 2);
+  m.addBeam([-6.5, 36, -7.5], [6.5, 36, -7.5], 0.32, 2);
+
+  // Twin stealth angled exhaust funnels & aft hangar bay.
   m.addSolidSlab(
-    [-3.2, 12.2, -40], [3.2, 12.2, -40], [3.6, 12.2, -32], [-3.6, 12.2, -32],
-    [-3.8, 8.5, -42], [3.8, 8.5, -42], [4.2, 8.5, -30], [-4.2, 8.5, -30],
+    [-4.5, 25.5, 12], [4.5, 25.5, 12], [5.2, 25.5, 26], [-5.2, 25.5, 26],
+    [-5.5, 8.6, 10], [5.5, 8.6, 10], [6.2, 8.6, 29], [-6.2, 8.6, 29],
     2,
   );
+  m.addBox(0, 26.2, 19, 3.2, 1.0, 5.2, 0);
+  // Aft helipad deck plate.
+  m.addBox(0, 9.0, 46, 9.8, 0.5, 14.0, 1);
   return m.build();
 }
 
-/** Offshore island / sea Oil-Rig & Radar Platform (~60 m wide, waterline Y=0). */
+/**
+ * Detailed offshore Oil-Rig / Radar Platform (~60 m wide, waterline Y=0).
+ * Cross-braced lattice steel legs, dual platform decks, storage tanks, lattice derrick,
+ * cantilevered crane boom, and flare stack!
+ */
 export function buildOilRigMesh(): ProceduralMesh {
   const m = new MeshBuilder();
-  // 4 steel support legs.
-  for (const lx of [-20, 20]) {
-    for (const lz of [-20, 20]) {
-      m.addSolidSlab(
-        [lx - 3, 28, lz - 3], [lx + 3, 28, lz - 3], [lx + 3, 28, lz + 3], [lx - 3, 28, lz + 3],
-        [lx - 4, -2, lz - 4], [lx + 4, -2, lz - 4], [lx + 4, -2, lz + 4], [lx - 4, -2, lz + 4],
-        0,
-      );
-    }
+  const legPts: readonly [number, number][] = [[-21, -21], [21, -21], [21, 21], [-21, 21]];
+  for (const [lx, lz] of legPts) {
+    m.addBeam([lx * 1.1, -2, lz * 1.1], [lx, 28, lz], 3.2, 0);
   }
-  // Main deck platform.
-  m.addSolidSlab(
-    [-28, 34, -28], [28, 34, -28], [28, 34, 28], [-28, 34, 28],
-    [-28, 26, -28], [28, 26, -28], [28, 26, 28], [-28, 26, 28],
-    2,
-  );
-  // Derrick tower spire.
-  m.addSolidSlab(
-    [-4, 78, -4], [4, 78, -4], [4, 78, 4], [-4, 78, 4],
-    [-11, 34, -11], [11, 34, -11], [11, 34, 11], [-11, 34, 11],
-    1,
-  );
+  // Cross-bracing X-struts between platform legs!
+  for (const side of [-21, 21]) {
+    m.addBeam([side, 4, -21], [side, 24, 21], 0.85, 0);
+    m.addBeam([side, 24, -21], [side, 4, 21], 0.85, 0);
+    m.addBeam([-21, 4, side], [21, 24, side], 0.85, 0);
+    m.addBeam([21, 4, side], [-21, 24, side], 0.85, 0);
+  }
+  // Dual platform decks.
+  m.addBox(0, 29, 0, 29, 3.2, 29, 2);
+  m.addBox(-12, 35, 12, 11, 2.8, 11, 2);
+  // Cylindrical storage silos.
+  m.addCylinder(14, 38, -22, -10, 5.2, 5.2, 10, 0);
+  m.addCylinder(14, 38, -4, 8, 5.2, 5.2, 10, 0);
+
+  // Lattice steel derrick tower spire (4 tapered corner beams + cross rings).
+  const baseR = 10.5; const topR = 3.2; const y0 = 32; const y1 = 80;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+    m.addBeam([sx * baseR, y0, sz * baseR], [sx * topR, y1, sz * topR], 0.8, 1);
+  }
+  for (let tier = 1; tier <= 3; tier++) {
+    const t = tier / 4;
+    const r = baseR + (topR - baseR) * t;
+    const y = y0 + (y1 - y0) * t;
+    m.addBeam([-r, y, -r], [r, y, -r], 0.55, 1);
+    m.addBeam([r, y, -r], [r, y, r], 0.55, 1);
+    m.addBeam([r, y, r], [-r, y, r], 0.55, 1);
+    m.addBeam([-r, y, r], [-r, y, -r], 0.55, 1);
+  }
+  // Cantilevered deck crane boom & flare stack pipe.
+  m.addBeam([-22, 33, -18], [-44, 58, -32], 0.85, 1);
+  m.addBeam([24, 32, 22], [44, 66, 38], 0.65, 0);
+  // Helipad pad cantilever.
+  m.addBox(-34, 34, 16, 9, 0.8, 9, 1);
+  return m.build();
+}
+
+/** Spinning naval radar bar dish (unit width along X, mounted on mast top). */
+export function buildRadarDishMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  m.addBox(0, 0, 0, 6.5, 1.1, 0.6, 2);
+  m.addBox(0, -1.3, 0, 0.8, 1.1, 0.8, 0);
   return m.build();
 }
 

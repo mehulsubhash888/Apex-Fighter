@@ -19,12 +19,15 @@ import type { ParticlePool } from './particlePool';
 import {
   buildAlpineTreeMesh,
   buildBillboardQuad,
+  buildBoulderMesh,
   buildCarrierMesh,
   buildDestroyerMesh,
   buildFighterJetMesh,
   buildOilRigMesh,
+  buildRadarDishMesh,
   buildRingGateMesh,
   buildShipWakeMesh,
+  buildUnderwingMissileMesh,
   buildUnitBuildingBox,
   buildVfxConeMesh,
 } from './sceneGeometry';
@@ -36,6 +39,7 @@ import {
   bakeJetSkinTexture,
   bakeRunwayTexture,
   bakeTerrainDetailTexture,
+  bakeTerrainNormalTexture,
 } from './textures';
 import { WingtipVortexPool } from './vfxBuffers';
 import {
@@ -114,6 +118,9 @@ const ENTITY_UNIFORM_BYTES = 64;
 const SHADOW_MAP_SIZE = 2048;
 const MAX_RENDER_ENTITIES = 18;
 const MAX_TREE_INSTANCES = 5200;
+const MAX_BOULDER_INSTANCES = 420;
+const MAX_RADAR_INSTANCES = 16;
+const MAX_ORDNANCE_SLOTS = 4;
 const MAX_CLOUD_INSTANCES = 36;
 const MAX_GATE_INSTANCES = 12;
 const MAX_VORTEX_TRAILS = 4;
@@ -228,6 +235,30 @@ function buildForestInstances(
   return { data: new Float32Array(rows), count: rows.length / 8 };
 }
 
+function buildBoulderInstances(
+  seed: number,
+  airbaseX: number,
+  airbaseZ: number,
+  waterLevelMeters: number | null,
+  terrainHeightAt: (x: number, z: number) => number,
+): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x91e10d);
+  const rows: number[] = [];
+  const minH = waterLevelMeters !== null ? waterLevelMeters - 1 : 90;
+  const maxH = waterLevelMeters !== null ? waterLevelMeters + 45 : 440;
+  for (let attempt = 0; attempt < 9000 && rows.length / 8 < MAX_BOULDER_INSTANCES; attempt++) {
+    const wx = rng.range(-1700, 1700);
+    const wz = rng.range(-2200, 1200);
+    if (Math.abs(wx - airbaseX) < 260 && Math.abs(wz - airbaseZ) < 260) continue;
+    const h = terrainHeightAt(wx, wz);
+    if (h < minH || h > maxH) continue;
+    const scale = rng.range(4.5, 14.5);
+    const shade = rng.range(0.68, 1.18);
+    rows.push(wx, h - scale * 0.18, wz, scale, shade * 0.96, shade * 0.92, shade * 0.88, rng.range(0, Math.PI * 2));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
 function buildCloudInstances(seed: number): { readonly data: Float32Array; readonly count: number } {
   const rng = createSeededRng(seed ^ 0x77c0de);
   const rows: number[] = [];
@@ -249,6 +280,8 @@ export interface RenderFrameExtra {
   readonly stallActive: boolean;
   readonly crashPos: Vec3Tuple | null;
   readonly crashTimerSec: number;
+  readonly ammoMissiles?: number | undefined;
+  readonly ammoAgm?: number | undefined;
 }
 
 export interface ApexWebGpuRenderer {
@@ -315,10 +348,11 @@ export async function tryCreateApexWebGpuRenderer(
     const envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
     const clampSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 
-    const detailTex = uploadRgba8Tex(bakeTerrainDetailTexture(256), 256, 'terrain-detail');
-    const jetSkinTex = uploadRgba8Tex(bakeJetSkinTexture(256), 256, 'jet-skin');
-    const buildingTex = uploadRgba8Tex(bakeBuildingTexture(256), 256, 'building-tex');
-    const runwayTex = uploadRgba8Tex(bakeRunwayTexture(256), 256, 'runway-tex');
+    const detailTex = uploadRgba8Tex(bakeTerrainDetailTexture(512), 512, 'terrain-detail');
+    const terrainNormalTex = uploadRgba8Tex(bakeTerrainNormalTexture(512), 512, 'terrain-normal');
+    const jetSkinTex = uploadRgba8Tex(bakeJetSkinTexture(512), 512, 'jet-skin');
+    const buildingTex = uploadRgba8Tex(bakeBuildingTexture(512), 512, 'building-tex');
+    const runwayTex = uploadRgba8Tex(bakeRunwayTexture(512), 512, 'runway-tex');
     const brdfTex = uploadRgba8Tex(bakeBrdfLut(64, 24), 64, 'brdf-lut');
 
     const envW = 128; const envH = 64;
@@ -381,6 +415,33 @@ export async function tryCreateApexWebGpuRenderer(
     const rigIB = createBufferWith(rigMesh.indices, GPU_BUFFER_USAGE.INDEX, 'rig-ib');
     const rigInstData = new Float32Array(MAX_RIG_INSTANCES * 12);
     const rigInstBuf = device.createBuffer({ label: 'rig-inst', size: rigInstData.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
+
+    const ordnanceUniformBufs: GpuBufferLike[] = [];
+    for (let i = 0; i < MAX_ORDNANCE_SLOTS; i++) {
+      ordnanceUniformBufs.push(device.createBuffer({ label: `ord-${i}`, size: ENTITY_UNIFORM_BYTES, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST }));
+    }
+
+    const boulderMesh = buildBoulderMesh();
+    const boulderVB = createBufferWith(boulderMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'boulder-vb');
+    const boulderIB = createBufferWith(boulderMesh.indices, GPU_BUFFER_USAGE.INDEX, 'boulder-ib');
+    const boulders = buildBoulderInstances(
+      initialMeta.seed,
+      initialManifest.worldOriginMeters[0],
+      initialManifest.worldOriginMeters[2],
+      initialMeta.waterLevelMeters,
+      terrainHeightAt,
+    );
+    const boulderInstBuf = createBufferWith(boulders.data.byteLength > 0 ? boulders.data : new Float32Array(8), GPU_BUFFER_USAGE.VERTEX, 'boulder-inst');
+
+    const radarMesh = buildRadarDishMesh();
+    const radarVB = createBufferWith(radarMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'radar-vb');
+    const radarIB = createBufferWith(radarMesh.indices, GPU_BUFFER_USAGE.INDEX, 'radar-ib');
+    const radarInstData = new Float32Array(MAX_RADAR_INSTANCES * 12);
+    const radarInstBuf = device.createBuffer({ label: 'radar-inst', size: radarInstData.byteLength, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST });
+
+    const ordMesh = buildUnderwingMissileMesh();
+    const ordVB = createBufferWith(ordMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'ord-vb');
+    const ordIB = createBufferWith(ordMesh.indices, GPU_BUFFER_USAGE.INDEX, 'ord-ib');
 
     const wakeMesh = buildShipWakeMesh();
     const wakeVB = createBufferWith(wakeMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'wake-vb');
@@ -522,6 +583,13 @@ export async function tryCreateApexWebGpuRenderer(
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
     });
+    const boulderPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: entMod, entryPoint: 'vsTree', buffers: [meshLayout, instSimpleLayout] },
+      fragment: { module: entMod, entryPoint: 'fsBoulder', targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
+    });
     const cloudPipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: entMod, entryPoint: 'vsCloud', buffers: [meshLayout, instSimpleLayout] },
@@ -588,6 +656,7 @@ export async function tryCreateApexWebGpuRenderer(
       entries: [
         { binding: 0, resource: { buffer: sceneUniformBuf } },
         { binding: 1, resource: terrainTex.createView() },
+        { binding: 2, resource: terrainNormalTex.createView() },
         { binding: 3, resource: envSampler },
         { binding: 4, resource: detailTex.createView() },
         { binding: 5, resource: shadowView },
@@ -633,6 +702,14 @@ export async function tryCreateApexWebGpuRenderer(
         { binding: 6, resource: shadowView },
       ],
     });
+    const boulderBG0 = device.createBindGroup({
+      layout: boulderPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sceneUniformBuf } },
+        { binding: 6, resource: shadowView },
+      ],
+    });
+    const ordBG1 = ordnanceUniformBufs.map((buf) => device.createBindGroup({ layout: jetPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
     const cloudBG0 = uOnlyBG(cloudPipe);
     const gateBG0 = uOnlyBG(gatePipe);
     const partBG0 = uOnlyBG(partPipe);
@@ -817,6 +894,7 @@ export async function tryCreateApexWebGpuRenderer(
         let ddgCount = 0;
         let rigCount = 0;
         let wakeCount = 0;
+        let radarCount = 0;
         for (const gt of extra.groundTargets) {
           const hp = Math.max(0, gt.health / Math.max(1, gt.maxHealth));
           if (gt.kind === 'carrier' && carrierCount < MAX_CARRIER_INSTANCES) {
@@ -825,6 +903,15 @@ export async function tryCreateApexWebGpuRenderer(
             carrierInstData[off + 4] = 1; carrierInstData[off + 5] = 1; carrierInstData[off + 6] = 1; carrierInstData[off + 7] = 0;
             carrierInstData[off + 8] = 0.28; carrierInstData[off + 9] = 0.31; carrierInstData[off + 10] = 0.36; carrierInstData[off + 11] = hp;
             carrierCount += 1;
+            if (radarCount < MAX_RADAR_INSTANCES) {
+              const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
+              const mx = 22.5 * c + (-1.0) * s; const mz = -22.5 * s + (-1.0) * c;
+              const ro = radarCount * 12;
+              radarInstData[ro + 0] = gt.position[0] + mx; radarInstData[ro + 1] = gt.position[1] + 57.5; radarInstData[ro + 2] = gt.position[2] + mz; radarInstData[ro + 3] = gt.headingRad + snapshot.simTimeSec * 2.1;
+              radarInstData[ro + 4] = 1.25; radarInstData[ro + 5] = 1.1; radarInstData[ro + 6] = 1.1; radarInstData[ro + 7] = 0;
+              radarInstData[ro + 8] = 0.65; radarInstData[ro + 9] = 0.68; radarInstData[ro + 10] = 0.72; radarInstData[ro + 11] = hp;
+              radarCount += 1;
+            }
             if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
               const wo = wakeCount * 8;
               wakeInstData[wo + 0] = gt.position[0]; wakeInstData[wo + 1] = gt.position[1]; wakeInstData[wo + 2] = gt.position[2]; wakeInstData[wo + 3] = gt.headingRad;
@@ -837,6 +924,15 @@ export async function tryCreateApexWebGpuRenderer(
             ddgInstData[off + 4] = 1; ddgInstData[off + 5] = 1; ddgInstData[off + 6] = 1; ddgInstData[off + 7] = 1;
             ddgInstData[off + 8] = 0.32; ddgInstData[off + 9] = 0.36; ddgInstData[off + 10] = 0.41; ddgInstData[off + 11] = hp;
             ddgCount += 1;
+            if (radarCount < MAX_RADAR_INSTANCES) {
+              const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
+              const mz = -7.5 * c; const mx = -7.5 * s;
+              const ro = radarCount * 12;
+              radarInstData[ro + 0] = gt.position[0] + mx; radarInstData[ro + 1] = gt.position[1] + 42.2; radarInstData[ro + 2] = gt.position[2] + mz; radarInstData[ro + 3] = gt.headingRad + snapshot.simTimeSec * 2.6 + ddgCount;
+              radarInstData[ro + 4] = 0.9; radarInstData[ro + 5] = 0.9; radarInstData[ro + 6] = 0.9; radarInstData[ro + 7] = 0;
+              radarInstData[ro + 8] = 0.65; radarInstData[ro + 9] = 0.68; radarInstData[ro + 10] = 0.72; radarInstData[ro + 11] = hp;
+              radarCount += 1;
+            }
             if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
               const wo = wakeCount * 8;
               wakeInstData[wo + 0] = gt.position[0]; wakeInstData[wo + 1] = gt.position[1]; wakeInstData[wo + 2] = gt.position[2]; wakeInstData[wo + 3] = gt.headingRad;
@@ -855,6 +951,37 @@ export async function tryCreateApexWebGpuRenderer(
         if (ddgCount > 0) device.queue.writeBuffer(ddgInstBuf, 0, ddgInstData, 0, ddgCount * 12);
         if (rigCount > 0) device.queue.writeBuffer(rigInstBuf, 0, rigInstData, 0, rigCount * 12);
         if (wakeCount > 0) device.queue.writeBuffer(wakeInstBuf, 0, wakeInstData, 0, wakeCount * 8);
+        if (radarCount > 0) device.queue.writeBuffer(radarInstBuf, 0, radarInstData, 0, radarCount * 12);
+
+        // Update visible underwing AIM-9 / AGM-65 hardpoint ordnance (disappears when fired!).
+        const ordLocalOffsets: readonly [number, number, number, boolean][] = [
+          [-4.6, -0.52, 2.8, false],
+          [4.6, -0.52, 2.8, false],
+          [-3.2, -0.54, 1.5, true],
+          [3.2, -0.54, 1.5, true],
+        ];
+        const ordActive: boolean[] = [
+          (extra.ammoMissiles ?? 0) >= 1,
+          (extra.ammoMissiles ?? 0) >= 2,
+          (extra.ammoAgm ?? 0) >= 1,
+          (extra.ammoAgm ?? 0) >= 2,
+        ];
+        const ordTmp: MutableVec3 = { x: 0, y: 0, z: 0 };
+        if (player.alive && extra.cameraMode !== 'cockpit') {
+          for (let oi = 0; oi < MAX_ORDNANCE_SLOTS; oi++) {
+            const spec = ordLocalOffsets[oi]!;
+            const buf = ordnanceUniformBufs[oi]!;
+            quatRotateVec3Into(player.orientationQuat, spec[0], spec[1], spec[2], ordTmp);
+            entData[0] = player.positionMeters[0] - camWorldPos[0] + ordTmp.x;
+            entData[1] = player.positionMeters[1] - camWorldPos[1] + ordTmp.y;
+            entData[2] = player.positionMeters[2] - camWorldPos[2] + ordTmp.z;
+            entData[3] = spec[3] ? 1.25 : 0.85;
+            entData[4] = player.orientationQuat[0]; entData[5] = player.orientationQuat[1]; entData[6] = player.orientationQuat[2]; entData[7] = player.orientationQuat[3];
+            entData[8] = spec[3] ? 0.25 : 0.88; entData[9] = spec[3] ? 0.28 : 0.88; entData[10] = spec[3] ? 0.24 : 0.90; entData[11] = 0;
+            entData[12] = 0; entData[13] = 0; entData[14] = 0; entData[15] = 0;
+            device.queue.writeBuffer(buf, 0, entData);
+          }
+        }
 
         let gateCount = 0;
         for (const g of extra.gates) {
@@ -973,15 +1100,33 @@ export async function tryCreateApexWebGpuRenderer(
           hdrPass.setVertexBuffer(0, rigVB); hdrPass.setVertexBuffer(1, rigInstBuf); hdrPass.setIndexBuffer(rigIB, 'uint32');
           hdrPass.drawIndexed(rigMesh.indices.length, rigCount);
         }
+        if (radarCount > 0) {
+          hdrPass.setPipeline(shipPipe); hdrPass.setBindGroup(0, shipBG0);
+          hdrPass.setVertexBuffer(0, radarVB); hdrPass.setVertexBuffer(1, radarInstBuf); hdrPass.setIndexBuffer(radarIB, 'uint32');
+          hdrPass.drawIndexed(radarMesh.indices.length, radarCount);
+        }
         if (forest.count > 0) {
           hdrPass.setPipeline(treePipe); hdrPass.setBindGroup(0, treeBG0);
           hdrPass.setVertexBuffer(0, treeVB); hdrPass.setVertexBuffer(1, treeInstBuf); hdrPass.setIndexBuffer(treeIB, 'uint32');
           hdrPass.drawIndexed(treeMesh.indices.length, forest.count);
         }
+        if (boulders.count > 0) {
+          hdrPass.setPipeline(boulderPipe); hdrPass.setBindGroup(0, boulderBG0);
+          hdrPass.setVertexBuffer(0, boulderVB); hdrPass.setVertexBuffer(1, boulderInstBuf); hdrPass.setIndexBuffer(boulderIB, 'uint32');
+          hdrPass.drawIndexed(boulderMesh.indices.length, boulders.count);
+        }
         hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0); hdrPass.setVertexBuffer(0, jetVB); hdrPass.setIndexBuffer(jetIB, 'uint32');
         for (let i = startIdx; i < drawCount; i++) {
           hdrPass.setBindGroup(1, jetBG1[i]);
           hdrPass.drawIndexed(jetMesh.indices.length);
+        }
+        if (player.alive && extra.cameraMode !== 'cockpit') {
+          hdrPass.setVertexBuffer(0, ordVB); hdrPass.setIndexBuffer(ordIB, 'uint32');
+          for (let oi = 0; oi < MAX_ORDNANCE_SLOTS; oi++) {
+            if (!ordActive[oi]) continue;
+            hdrPass.setBindGroup(1, ordBG1[oi]);
+            hdrPass.drawIndexed(ordMesh.indices.length);
+          }
         }
         if (gateCount > 0) {
           hdrPass.setPipeline(gatePipe); hdrPass.setBindGroup(0, gateBG0);
@@ -1026,14 +1171,18 @@ export async function tryCreateApexWebGpuRenderer(
       },
       dispose() {
         hdrTex?.destroy(); depthTex?.destroy(); shadowTex.destroy(); terrainTex.destroy(); envTex.destroy(); brdfTex.destroy();
-        detailTex.destroy(); jetSkinTex.destroy(); buildingTex.destroy(); runwayTex.destroy();
+        detailTex.destroy(); terrainNormalTex.destroy(); jetSkinTex.destroy(); buildingTex.destroy(); runwayTex.destroy();
         clipVB.destroy(); clipIB.destroy(); jetVB.destroy(); jetIB.destroy();
+        ordVB.destroy(); ordIB.destroy();
         bldgVB.destroy(); bldgIB.destroy(); bldgInstBuf.destroy();
         carrierVB.destroy(); carrierIB.destroy(); carrierInstBuf.destroy();
         ddgVB.destroy(); ddgIB.destroy(); ddgInstBuf.destroy();
         rigVB.destroy(); rigIB.destroy(); rigInstBuf.destroy();
+        radarVB.destroy(); radarIB.destroy(); radarInstBuf.destroy();
         wakeVB.destroy(); wakeIB.destroy(); wakeInstBuf.destroy();
         treeVB.destroy(); treeIB.destroy(); treeInstBuf.destroy();
+        boulderVB.destroy(); boulderIB.destroy(); boulderInstBuf.destroy();
+        for (const b of ordnanceUniformBufs) b.destroy();
         cloudVB.destroy(); cloudIB.destroy(); cloudInstBuf.destroy();
         gateVB.destroy(); gateIB.destroy(); gateInstBuf.destroy();
         quadVB.destroy(); quadIB.destroy(); partInstBuf.destroy();

@@ -12,7 +12,7 @@ struct SceneUniforms {
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
 @group(0) @binding(1) var terrainField : texture_2d<f32>;
-@group(0) @binding(2) var envTex : texture_2d<f32>;
+@group(0) @binding(2) var normalTex : texture_2d<f32>;
 @group(0) @binding(3) var envSampler : sampler;
 @group(0) @binding(4) var detailTex : texture_2d<f32>;
 @group(0) @binding(5) var shadowMap : texture_depth_2d;
@@ -122,20 +122,21 @@ fn sampleShadowPcf(relPos : vec3<f32>, ndotl : f32) -> f32 {
   return lit / 9.0;
 }
 
-fn sampleEnv(dir : vec3<f32>) -> vec3<f32> {
-  let d = normalize(dir);
-  let theta = atan2(d.z, d.x);
-  let uCoord = fract(theta / (2.0 * 3.14159265) + 1.0);
-  let vCoord = clamp(0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265, 0.01, 0.99);
-  return textureSampleLevel(envTex, envSampler, vec2<f32>(uCoord, vCoord), 0.0).rgb * 4.0;
-}
-
 fn sampleDetailTriplanar(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> vec4<f32> {
   let b = pow(max(abs(nrm), vec3<f32>(1e-4)), vec3<f32>(4.0));
   let bw = b / max(b.x + b.y + b.z, 1e-4);
   let tx = textureSampleLevel(detailTex, envSampler, wp.yz * scale, 0.0);
   let ty = textureSampleLevel(detailTex, envSampler, wp.xz * scale, 0.0);
   let tz = textureSampleLevel(detailTex, envSampler, wp.xy * scale, 0.0);
+  return tx * bw.x + ty * bw.y + tz * bw.z;
+}
+
+fn sampleNormalAoTriplanar(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> vec4<f32> {
+  let b = pow(max(abs(nrm), vec3<f32>(1e-4)), vec3<f32>(4.0));
+  let bw = b / max(b.x + b.y + b.z, 1e-4);
+  let tx = textureSampleLevel(normalTex, envSampler, wp.yz * scale, 0.0);
+  let ty = textureSampleLevel(normalTex, envSampler, wp.xz * scale, 0.0);
+  let tz = textureSampleLevel(normalTex, envSampler, wp.xy * scale, 0.0);
   return tx * bw.x + ty * bw.y + tz * bw.z;
 }
 
@@ -151,80 +152,99 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let waterLevel = u.clipParams.w;
   let t = u.camWorldPos.w;
 
-  // ---------- Ocean Strike Mode: Shimmering Cerulean Sea + Volcanic Archipelago ----------
+  // ---------- Ocean Strike Mode: Multi-Scale Normal-Mapped Sea + Beer-Lambert Shallows ----------
   if (waterLevel > 0.0) {
     let skyHorizon = vec3<f32>(0.48, 0.72, 1.02) * dayFactor;
     let skyZenith = vec3<f32>(0.04, 0.22, 0.78) * dayFactor;
-    let fogDist = 1.0 - exp(-max(in.dist - 680.0, 0.0) * 0.00014);
+    let fogDist = 1.0 - exp(-max(in.dist - 700.0, 0.0) * 0.000135);
 
     if (in.rawAlt <= waterLevel + 0.4) {
       let depth = max(waterLevel - in.rawAlt, 0.0);
       let xz = in.worldPos.xz;
-      let d1 = textureSampleLevel(detailTex, envSampler, xz * 0.011 + vec2<f32>(t * 0.016, t * 0.010), 0.0);
-      let d2 = textureSampleLevel(detailTex, envSampler, xz * 0.028 + vec2<f32>(-t * 0.022, t * 0.014), 0.0);
-      let d3 = textureSampleLevel(detailTex, envSampler, xz * 0.0028 + vec2<f32>(t * 0.005, -t * 0.004), 0.0);
+      let rotUv = vec2<f32>(xz.x * 0.78 - xz.y * 0.62, xz.x * 0.62 + xz.y * 0.78);
+      // 3 opposing drifting normal-map octaves prevent repeating wave wallpaper!
+      let n1 = textureSampleLevel(normalTex, envSampler, xz * 0.012 + vec2<f32>(t * 0.016, t * 0.011), 0.0);
+      let n2 = textureSampleLevel(normalTex, envSampler, rotUv * 0.029 + vec2<f32>(-t * 0.021, t * 0.014), 0.0);
+      let n3 = textureSampleLevel(normalTex, envSampler, xz * 0.0031 + vec2<f32>(t * 0.006, -t * 0.005), 0.0);
+      let d1 = textureSampleLevel(detailTex, envSampler, xz * 0.014 + vec2<f32>(t * 0.012, -t * 0.008), 0.0);
       let waveFade = 1.0 - smoothstep(1400.0, 4800.0, in.dist);
-      let wX = ((d1.r - 0.5) * 0.16 + (d2.g - 0.5) * 0.12 + (d3.b - 0.5) * 0.09) * (0.28 + 0.72 * waveFade);
-      let wZ = ((d1.g - 0.5) * 0.16 + (d2.r - 0.5) * 0.12 - (d3.r - 0.5) * 0.09) * (0.28 + 0.72 * waveFade);
+      let nxW = ((n1.r - 0.5) * 0.24 + (n2.r - 0.5) * 0.16 + (n3.r - 0.5) * 0.14) * (0.28 + 0.72 * waveFade);
+      let nzW = ((n1.g - 0.5) * 0.24 + (n2.g - 0.5) * 0.16 + (n3.g - 0.5) * 0.14) * (0.28 + 0.72 * waveFade);
       let swell = sin(xz.x * 0.032 + xz.y * 0.022 + t * 1.25) * 0.03 * waveFade;
-      let wNrm = normalize(vec3<f32>(wX + swell, 1.0, wZ - swell * 0.7));
+      let wNrm = normalize(vec3<f32>(nxW + swell, 1.0, nzW - swell * 0.7));
 
       let ndotv = clamp(dot(wNrm, viewDir), 0.001, 1.0);
       let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0), 4.2);
-      let shallow = 1.0 - smoothstep(0.0, 18.0, depth);
-      let deepCol = vec3<f32>(0.005, 0.052, 0.21);
-      let midCol = vec3<f32>(0.010, 0.135, 0.36);
-      let shallowCol = vec3<f32>(0.025, 0.36, 0.48);
-      var waterBase = mix(deepCol, midCol, smoothstep(0.0, 0.65, d3.r) * 0.55 + 0.22);
-      waterBase = mix(waterBase, shallowCol, shallow * 0.85);
+      // Beer-Lambert depth tint: crystal aquamarine shallows -> deep emerald-teal -> sapphire-navy sea!
+      let absorb = exp(-depth * vec3<f32>(0.24, 0.085, 0.042));
+      let deepCol = vec3<f32>(0.004, 0.044, 0.18);
+      let midCol = vec3<f32>(0.010, 0.14, 0.36);
+      let shallowCol = vec3<f32>(0.03, 0.44, 0.50);
+      var waterBase = mix(deepCol, midCol, smoothstep(0.0, 0.65, n3.b) * 0.6 + 0.2);
+      waterBase = mix(waterBase, shallowCol, clamp(absorb.g, 0.0, 0.88));
+
+      // Subtle aquamarine subsurface scattering through sunlit wave crests!
+      let crestHeight = clamp((n1.b + n2.b) * 0.5, 0.0, 1.0);
+      let sss = pow(max(dot(viewDir, -sunDir + wNrm * 0.35), 0.0), 3.0) * (1.0 - crestHeight) * 0.18 * dayFactor;
+      waterBase += vec3<f32>(0.03, 0.28, 0.34) * sss;
 
       let reflDir = reflect(-viewDir, wNrm);
       let skyRefl = mix(skyHorizon, skyZenith, clamp(reflDir.y * 1.8, 0.0, 1.0));
-      var col = mix(waterBase * (0.58 + 0.82 * max(dot(wNrm, sunDir), 0.0)), skyRefl * 0.68, fresnel * 0.44);
+      var col = mix(waterBase * (0.56 + 0.86 * max(dot(wNrm, sunDir), 0.0)), skyRefl * 0.68, fresnel * 0.46);
 
-      // Crisp diamond sun glitter sparkles over deep blue waves!
+      // Tight diamond sun glitter path across crisp cross-waves!
       let hVec = normalize(sunDir + viewDir);
       let ndoth = max(dot(wNrm, hVec), 0.0);
-      col += vec3<f32>(2.8, 2.9, 3.0) * pow(ndoth, 520.0) * 1.65 * dayFactor;
-      col += vec3<f32>(0.55, 0.72, 0.95) * pow(ndoth, 48.0) * 0.22 * dayFactor;
+      col += vec3<f32>(3.0, 3.05, 3.1) * pow(ndoth, 580.0) * 1.75 * dayFactor;
+      col += vec3<f32>(0.55, 0.72, 0.95) * pow(ndoth, 52.0) * 0.20 * dayFactor;
 
-      // Subtle whitecaps + animated shoreline surf foam around volcanic islands.
-      let cap = smoothstep(0.80, 0.95, d1.r * 0.6 + d2.b * 0.4) * waveFade * 0.22;
-      let surfPulse = 0.55 + 0.45 * sin(depth * 0.85 - t * 2.8 + d1.g * 4.0);
-      let shoreFoam = (1.0 - smoothstep(0.0, 9.0, depth)) * surfPulse * 0.88;
-      col = mix(col, vec3<f32>(0.88, 0.95, 1.0) * dayFactor, clamp(cap + shoreFoam, 0.0, 0.90));
+      // Whitecaps on steep crests + layered animated shoreline surf break around islands!
+      let cap = smoothstep(0.76, 0.94, d1.r * 0.55 + (1.0 - n2.b) * 0.45) * waveFade * 0.24;
+      let surfRing1 = (1.0 - smoothstep(0.0, 10.0, depth)) * (0.55 + 0.45 * sin(depth * 0.95 - t * 2.9 + d1.g * 4.0));
+      let surfRing2 = (1.0 - smoothstep(4.0, 16.0, depth)) * smoothstep(2.0, 6.0, depth) * (0.4 + 0.6 * sin(depth * 1.3 - t * 2.4 + n1.r * 6.0)) * 0.45;
+      col = mix(col, vec3<f32>(0.90, 0.96, 1.0) * dayFactor, clamp(cap + surfRing1 * 0.90 + surfRing2, 0.0, 0.92));
 
       let shadow = sampleShadowPcf(relPos, max(dot(wNrm, sunDir), 0.0));
-      col *= mix(0.62, 1.0, shadow);
+      col *= mix(0.60, 1.0, shadow);
       return vec4<f32>(mix(col, skyHorizon, clamp(fogDist, 0.0, 0.86)), 1.0);
     }
 
-    // Volcanic rocky archipelago islands rising above waterLevel.
+    // Volcanic rocky archipelago islands with triplanar micro-normal relief & crevice AO!
     let altI = in.rawAlt - waterLevel;
     let slopeI = acos(clamp(nrm.y, 0.0, 1.0));
-    let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.022);
-    let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.004);
+    let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.024);
+    let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.0042);
     let det = mix(dNear, dFar, smoothstep(420.0, 2200.0, in.dist));
+    let naNear = sampleNormalAoTriplanar(in.worldPos, nrm, 0.028);
+    let naFar = sampleNormalAoTriplanar(in.worldPos, nrm, 0.006);
+    let na = mix(naNear, naFar, smoothstep(480.0, 2400.0, in.dist));
+
+    let bumpScale = 0.44 * (1.0 - smoothstep(1000.0, 3200.0, in.dist));
+    let effNrmI = normalize(nrm + vec3<f32>((na.r - 0.5) * bumpScale, 0.0, (na.g - 0.5) * bumpScale));
     let wSand = (1.0 - smoothstep(2.0, 12.0, altI)) * (1.0 - smoothstep(0.30, 0.52, slopeI));
     let wFlora = smoothstep(6.0, 20.0, altI) * (1.0 - smoothstep(130.0, 210.0, altI)) * (1.0 - smoothstep(0.34, 0.64, slopeI));
-    let wBasalt = smoothstep(0.36, 0.68, slopeI) + smoothstep(115.0, 230.0, altI) * 0.5;
+    let wBasalt = smoothstep(0.34, 0.66, slopeI) + smoothstep(115.0, 230.0, altI) * 0.52;
     let wSumI = max(wSand + wFlora + wBasalt, 1e-4);
-    let cSand = mix(vec3<f32>(0.42, 0.38, 0.27), vec3<f32>(0.58, 0.52, 0.38), det.b);
-    let cFlora = mix(vec3<f32>(0.05, 0.13, 0.03), vec3<f32>(0.15, 0.23, 0.07), det.g);
-    let cBasalt = mix(vec3<f32>(0.07, 0.07, 0.08), vec3<f32>(0.19, 0.17, 0.15), det.r);
-    let albedoI = (cSand * wSand + cFlora * wFlora + cBasalt * wBasalt) / wSumI;
-    let ndotlI = max(dot(nrm, sunDir), 0.0);
+    let cSand = mix(vec3<f32>(0.42, 0.37, 0.25), vec3<f32>(0.62, 0.55, 0.40), det.b);
+    let cFlora = mix(vec3<f32>(0.04, 0.13, 0.03), vec3<f32>(0.16, 0.25, 0.06), det.g);
+    let cBasalt = mix(vec3<f32>(0.06, 0.06, 0.07), vec3<f32>(0.21, 0.18, 0.16), det.r);
+    let albedoI = ((cSand * wSand + cFlora * wFlora + cBasalt * wBasalt) / wSumI) * mix(0.68, 1.06, na.b);
+    let ndotlI = max(dot(effNrmI, sunDir), 0.0);
     let shadowI = sampleShadowPcf(relPos, ndotlI);
-    let litI = albedoI * (vec3<f32>(0.12, 0.18, 0.28) + vec3<f32>(2.15, 2.08, 1.95) * ndotlI * shadowI * dayFactor);
+    let specWet = pow(max(dot(effNrmI, normalize(sunDir + viewDir)), 0.0), mix(90.0, 12.0, na.a)) * (wSand * 0.35 + (1.0 - wFlora) * 0.06) * dayFactor * shadowI;
+    let litI = albedoI * (vec3<f32>(0.12, 0.18, 0.28) * na.b + vec3<f32>(2.18, 2.10, 1.98) * ndotlI * shadowI * dayFactor) + vec3<f32>(specWet);
     return vec4<f32>(mix(litI, skyHorizon, clamp(fogDist, 0.0, 0.84)), 1.0);
   }
 
-  // ---------- Sunset Canyon Mode: Golden-Hour Alpine Valley ----------
+  // ---------- Sunset Canyon Mode: Normal-Mapped Golden-Hour Alpine Valley ----------
   let alt = in.worldPos.y;
   let slopeRad = acos(clamp(nrm.y, 0.0, 1.0));
-  let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.018);
-  let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.0032);
+  let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.020);
+  let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.0036);
   let det = mix(dNear, dFar, smoothstep(420.0, 2600.0, in.dist));
+  let naNear = sampleNormalAoTriplanar(in.worldPos, nrm, 0.026);
+  let naFar = sampleNormalAoTriplanar(in.worldPos, nrm, 0.005);
+  let na = mix(naNear, naFar, smoothstep(480.0, 2600.0, in.dist));
 
   // Rich alpine biomes: sunlit meadow floor -> dark scree -> towering jagged granite -> sunlit snow peaks.
   let wGrass = (1.0 - smoothstep(210.0, 350.0, alt)) * (1.0 - smoothstep(0.32, 0.58, slopeRad));
@@ -233,22 +253,22 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let wSnow = smoothstep(560.0, 720.0, alt + (det.g - 0.5) * 90.0) * (1.0 - smoothstep(0.46, 0.78, slopeRad));
   let wSum = max(wGrass + wScree + wRock + wSnow, 1e-4);
 
-  let cGrass = mix(vec3<f32>(0.09, 0.17, 0.04), vec3<f32>(0.29, 0.34, 0.10), det.g);
-  let cScree = mix(vec3<f32>(0.16, 0.14, 0.12), vec3<f32>(0.31, 0.27, 0.22), det.b);
-  let cRock = mix(vec3<f32>(0.11, 0.10, 0.10), vec3<f32>(0.26, 0.22, 0.19), det.r);
+  let cGrass = mix(vec3<f32>(0.08, 0.16, 0.04), vec3<f32>(0.29, 0.34, 0.10), det.g);
+  let cScree = mix(vec3<f32>(0.15, 0.13, 0.11), vec3<f32>(0.32, 0.27, 0.22), det.b);
+  let cRock = mix(vec3<f32>(0.10, 0.09, 0.09), vec3<f32>(0.26, 0.22, 0.19), det.r);
   let cSnow = mix(vec3<f32>(0.72, 0.78, 0.88), vec3<f32>(0.98, 0.96, 0.94), det.a);
 
-  var albedo = (cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum;
-  let bump = (det.r - 0.5) * 0.22 * (1.0 - smoothstep(900.0, 3200.0, in.dist));
-  let effNrm = normalize(nrm + vec3<f32>(bump, 0.0, -bump * 0.75));
-  albedo *= clamp(1.0 + in.curvature * 0.16, 0.78, 1.12);
+  var albedo = ((cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum) * mix(0.68, 1.08, na.b);
+  let bumpStr = 0.48 * (1.0 - smoothstep(950.0, 3200.0, in.dist));
+  let effNrm = normalize(nrm + vec3<f32>((na.r - 0.5) * bumpStr, 0.0, (na.g - 0.5) * bumpStr));
+  albedo *= clamp(1.0 + in.curvature * 0.16, 0.76, 1.14);
 
   let ndotl = max(dot(effNrm, sunDir), 0.0);
   let shadow = sampleShadowPcf(relPos, ndotl);
   let sunCol = mix(vec3<f32>(2.55, 1.48, 0.58), vec3<f32>(2.95, 2.42, 1.88), smoothstep(0.08, 0.42, sunElev)) * dayFactor;
-  // Crisp high-contrast cool slate-indigo mountain shadows vs vivid golden sunlit meadows!
-  let shadowTint = mix(vec3<f32>(0.05, 0.08, 0.14), vec3<f32>(0.11, 0.16, 0.26), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor);
-  let lit = albedo * (shadowTint * 0.92 + sunCol * ndotl * shadow * 1.25);
+  let shadowTint = mix(vec3<f32>(0.05, 0.08, 0.14), vec3<f32>(0.11, 0.16, 0.26), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor) * na.b;
+  let snowSpec = pow(max(dot(effNrm, normalize(sunDir + viewDir)), 0.0), 80.0) * wSnow * det.a * 0.65 * dayFactor * shadow;
+  let lit = albedo * (shadowTint * 0.92 + sunCol * ndotl * shadow * 1.25) + vec3<f32>(snowSpec);
 
   // Height-exponential golden-hour valley mist kept crisp in foreground, blazing amber in distance!
   let cosTheta = max(dot(normalize(relPos), sunDir), 0.0);
