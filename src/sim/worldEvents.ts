@@ -2,10 +2,37 @@ import type { Vec3Tuple } from '../../shared/StateSnapshot';
 
 export type SortieId = 'ocean-strike' | 'sunset-canyon';
 export type WorldBiome = 'ocean' | 'canyon';
+export type ControlScheme = 'arcade' | 'sim-inverted';
+
+export type CrashReason =
+  | 'TERRAIN IMPACT'
+  | 'OCEAN SPLASHDOWN'
+  | 'NAVAL COLLISION'
+  | 'MID-AIR COLLISION'
+  | 'SHOT DOWN';
+
+export type WarningCode =
+  | 'PULL_UP'
+  | 'TERRAIN'
+  | 'STALL'
+  | 'OVER_G'
+  | 'CRITICAL_HP'
+  | 'MISSILE'
+  | 'RWR_LOCK'
+  | 'OVERSPEED'
+  | 'BINGO_FUEL';
+
+export interface ActiveWarning {
+  readonly code: WarningCode;
+  readonly label: string;
+  readonly priority: 1 | 2;
+}
 
 export type WorldEventKind =
   | 'explosion'
   | 'ship-explosion'
+  | 'crash'
+  | 'splashdown'
   | 'hit'
   | 'missile-launch'
   | 'agm-launch'

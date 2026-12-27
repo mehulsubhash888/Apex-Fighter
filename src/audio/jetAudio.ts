@@ -1,7 +1,8 @@
+import type { WarningCode } from '../sim/worldEvents';
+
 /**
- * Rich zero-asset Web Audio synthesizer: turbine whine, jet wash, afterburner rumble,
- * Vulcan cannon burst, Fox-2 missile launch, massive explosion boom, gate chime,
- * flare pop, sonic boom thump, and cockpit warning tones. Safe no-op in headless Node.
+ * Zero-asset procedural Web Audio synthesizer + optional offline OS speech Betty callouts
+ * (strictly no external network requests; safe no-op in headless Node).
  */
 export class JetAudioEngine {
   public muted = false;
@@ -12,6 +13,8 @@ export class JetAudioEngine {
   private jetGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private warnTimer = 0;
+  private stallTimer = 0;
+  private bettyCooldowns = new Map<WarningCode, number>();
 
   public unlock(): void {
     if (this.ctx || typeof window === 'undefined') return;
@@ -66,9 +69,16 @@ export class JetAudioEngine {
     throttle: number,
     afterburner: boolean,
     mach: number,
-    warning = false,
+    activeWarningCode: WarningCode | null = null,
     dtSec = 1 / 60,
+    stallBuffet = false,
   ): void {
+    // Decrement per-callout cooldowns.
+    for (const [k, v] of this.bettyCooldowns) {
+      if (v - dtSec <= 0) this.bettyCooldowns.delete(k);
+      else this.bettyCooldowns.set(k, v - dtSec);
+    }
+
     if (!this.ctx || !this.turbineOsc || !this.turbineGain || !this.jetFilter || !this.jetGain) {
       return;
     }
@@ -83,15 +93,98 @@ export class JetAudioEngine {
     this.jetFilter.frequency.setTargetAtTime(280 + throttle * 880 + (afterburner ? 1350 : 0), now, 0.1);
     this.jetGain.gain.setTargetAtTime(0.025 + throttle * 0.055 + (afterburner ? 0.095 : 0), now, 0.08);
 
-    if (warning) {
+    // Authentic stick-shaker buffet pulse during aerodynamic stall!
+    if (stallBuffet) {
+      this.stallTimer -= dtSec;
+      if (this.stallTimer <= 0) {
+        this.stallTimer = 0.14;
+        this.playBeep(110, 0.06, 0.055);
+      }
+    } else {
+      this.stallTimer = 0;
+    }
+
+    if (activeWarningCode) {
       this.warnTimer -= dtSec;
       if (this.warnTimer <= 0) {
-        this.warnTimer = 0.24;
-        this.playBeep(980, 0.08, 0.05);
+        switch (activeWarningCode) {
+          case 'PULL_UP':
+          case 'TERRAIN':
+            this.warnTimer = 0.55;
+            this.playPullUpWhoop();
+            this.speakBetty(activeWarningCode, activeWarningCode === 'PULL_UP' ? 'Pull up! Pull up!' : 'Terrain! Pull up!');
+            break;
+          case 'STALL':
+            this.warnTimer = 0.52;
+            this.playBeep(1120, 0.08, 0.055);
+            this.speakBetty(activeWarningCode, 'Stall warning');
+            break;
+          case 'OVER_G':
+            this.warnTimer = 0.45;
+            this.playBeep(1640, 0.07, 0.05);
+            this.speakBetty(activeWarningCode, 'Over G');
+            break;
+          case 'MISSILE':
+            this.warnTimer = 0.22;
+            this.playBeep(1920, 0.06, 0.06);
+            this.speakBetty(activeWarningCode, 'Missile');
+            break;
+          case 'CRITICAL_HP':
+            this.warnTimer = 0.7;
+            this.playBeep(820, 0.12, 0.055);
+            this.speakBetty(activeWarningCode, 'Warning, critical damage');
+            break;
+          case 'OVERSPEED':
+            this.warnTimer = 0.48;
+            this.playBeep(1480, 0.05, 0.045);
+            break;
+          case 'BINGO_FUEL':
+            this.warnTimer = 1.4;
+            this.playBeep(660, 0.14, 0.045);
+            this.speakBetty(activeWarningCode, 'Bingo fuel');
+            break;
+          default:
+            this.warnTimer = 0.35;
+            this.playBeep(980, 0.06, 0.045);
+            break;
+        }
       }
     } else {
       this.warnTimer = 0;
     }
+  }
+
+  /** Optional offline OS SpeechSynthesis "Betty" callout (zero external calls, try/catch safe). */
+  private speakBetty(code: WarningCode, phrase: string): void {
+    if (this.muted || this.bettyCooldowns.has(code) || typeof window === 'undefined') return;
+    this.bettyCooldowns.set(code, 3.6);
+    try {
+      const synth = (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
+      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+      if (synth.speaking) return;
+      const u = new SpeechSynthesisUtterance(phrase);
+      u.rate = 1.24;
+      u.pitch = 1.08;
+      u.volume = 0.72;
+      synth.speak(u);
+    } catch {
+      // Safe no-op if speechSynthesis is restricted in portal iframe.
+    }
+  }
+
+  private playPullUpWhoop(): void {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.22);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
   }
 
   private playBeep(freq: number, dur: number, vol: number): void {
@@ -154,6 +247,22 @@ export class JetAudioEngine {
     osc.stop(now + 0.38);
   }
 
+  public playAgmLaunch(): void {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.48);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.52);
+    this.playBoomThump();
+  }
+
   public playExplosion(): void {
     if (!this.ctx || this.muted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
@@ -170,6 +279,41 @@ export class JetAudioEngine {
     src.start(now);
     src.stop(now + 1.0);
     this.playBoomThump();
+  }
+
+  public playCrashImpact(): void {
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(48, now + 1.45);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 1.55);
+    this.playBoomThump();
+  }
+
+  public playPlayerHit(): void {
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(900, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.18);
+    this.playBeep(260, 0.09, 0.08);
   }
 
   public playGateChime(): void {
@@ -194,40 +338,13 @@ export class JetAudioEngine {
     this.playBeep(440, 0.07, 0.06);
   }
 
-  public playAgmLaunch(): void {
-    if (!this.ctx || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(68, now + 0.48);
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.11, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-    osc.connect(gain).connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.52);
-    this.playBoomThump();
-  }
-
-  public playPlayerHit(): void {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.setValueAtTime(900, now);
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
-    src.start(now);
-    src.stop(now + 0.18);
-    this.playBeep(260, 0.09, 0.08);
-  }
-
   public dispose(): void {
+    try {
+      const synth = typeof window !== 'undefined' ? (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis : null;
+      synth?.cancel();
+    } catch {
+      // ignore
+    }
     void this.ctx?.close();
     this.ctx = null;
   }

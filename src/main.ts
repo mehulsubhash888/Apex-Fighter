@@ -11,12 +11,13 @@ import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC } from './sim/constants';
 import type { PilotInput } from './sim/flight';
 import { SimulationWorld } from './sim/world';
-import { LIVERY_PRESETS, type HangarProgress, type SortieId } from './sim/worldEvents';
+import { LIVERY_PRESETS, type ControlScheme, type HangarProgress, type SortieId } from './sim/worldEvents';
 import { WorldBakeClient } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
 const STORAGE_KEY_HANGAR = 'apex_hangar_v1';
+const STORAGE_KEY_CTRL = 'apex_ctrl_v1';
 
 interface LoadedSortie {
   readonly id: SortieId;
@@ -171,20 +172,27 @@ async function boot(): Promise<void> {
   const hudChrome = document.getElementById('hud-chrome');
   const pauseModal = document.getElementById('pause-modal');
   const hangarModal = document.getElementById('hangar-modal');
+  const crashModal = document.getElementById('crash-modal');
 
   const playBtn = document.getElementById('play-btn');
   const sortieOceanBtn = document.getElementById('sortie-ocean');
   const sortieCanyonBtn = document.getElementById('sortie-canyon');
+  const titleCtrlBtn = document.getElementById('title-ctrl-toggle');
+  const titleCtrlHint = document.getElementById('title-ctrl-hint');
   const hangarOpenBtn = document.getElementById('hangar-open-btn');
   const hangarCloseBtn = document.getElementById('hangar-close-btn');
   const pauseBtn = document.getElementById('pause-btn');
+  const camChip = document.getElementById('cam-chip');
   const resumeBtn = document.getElementById('resume-btn');
   const restartBtn = document.getElementById('restart-btn');
   const pauseHangarBtn = document.getElementById('pause-hangar-btn');
   const muteBtn = document.getElementById('mute-btn');
   const qualityBtn = document.getElementById('quality-btn');
+  const ctrlBtn = document.getElementById('ctrl-btn');
   const shardBtn = document.getElementById('shard-btn');
   const switchSortieBtn = document.getElementById('switch-sortie-btn');
+  const retryBtn = document.getElementById('retry-btn');
+  const crashHangarBtn = document.getElementById('crash-hangar-btn');
 
   const cntFlare = document.getElementById('cnt-flare');
   const cntAim = document.getElementById('cnt-aim');
@@ -260,7 +268,10 @@ async function boot(): Promise<void> {
   const bakeMode = baker.usingWorker ? 'WORKER' : 'SYNC';
   let isPlaying = false;
   let isPaused = false;
+  let crashModalShown = false;
   let firstInputFired = false;
+  let controlScheme: ControlScheme = platform.storage.getItem(STORAGE_KEY_CTRL) === 'sim-inverted' ? 'sim-inverted' : 'arcade';
+  active.world.controlScheme = controlScheme;
   let cameraMode: CameraViewMode = 'orbit';
   let preferredCam: CameraViewMode = 'chase';
   let showDebug = false;
@@ -276,6 +287,21 @@ async function boot(): Promise<void> {
   const updateSortieUi = () => {
     sortieOceanBtn?.classList.toggle('active', activeSortieId === 'ocean-strike');
     sortieCanyonBtn?.classList.toggle('active', activeSortieId === 'sunset-canyon');
+    const isSim = controlScheme === 'sim-inverted';
+    if (titleCtrlBtn) {
+      titleCtrlBtn.textContent = isSim ? 'CTRL: SIM INVERTED' : 'CTRL: ARCADE';
+      titleCtrlBtn.classList.toggle('active', isSim);
+    }
+    if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM INVERTED (S=CLIMB)' : 'CONTROLS: ARCADE (W=CLIMB)';
+    if (titleCtrlHint) {
+      titleCtrlHint.innerHTML = isSim
+        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>C</kbd> Cam</span>'
+        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>C</kbd> Cam · <kbd>V</kbd> Lock</span>';
+    }
+    if (camChip) {
+      const lbl = preferredCam === 'cockpit' ? 'HUD' : preferredCam === 'target' ? 'LOCK' : 'CHASE';
+      camChip.textContent = `CAM: ${lbl} [C]`;
+    }
     if (switchSortieBtn) {
       switchSortieBtn.textContent = activeSortieId === 'ocean-strike' ? 'SWITCH TO SUNSET CANYON' : 'SWITCH TO OCEAN STRIKE';
     }
@@ -284,6 +310,32 @@ async function boot(): Promise<void> {
     if (shardBtn) shardBtn.textContent = `MODE: ${shardLoopbackActive ? 'SHARD LOOPBACK' : 'SOLO OFFLINE'}`;
   };
   updateSortieUi();
+
+  const toggleControls = () => {
+    controlScheme = controlScheme === 'arcade' ? 'sim-inverted' : 'arcade';
+    active.world.controlScheme = controlScheme;
+    platform.storage.setItem(STORAGE_KEY_CTRL, controlScheme);
+    updateSortieUi();
+  };
+  const cycleCamera = () => {
+    const order: CameraViewMode[] = ['chase', 'cockpit', 'target'];
+    preferredCam = order[(order.indexOf(preferredCam) + 1) % order.length] ?? 'chase';
+    if (isPlaying && active.world.player.alive) cameraMode = preferredCam;
+    updateSortieUi();
+  };
+  const doRetry = () => {
+    active.world.resetPlayer();
+    active.world.controlScheme = controlScheme;
+    seedVisuals(active);
+    throttle = active.world.player.throttle;
+    afterburner = true;
+    crashModalShown = false;
+    cameraMode = preferredCam;
+    crashModal?.classList.add('hidden');
+    hudChrome?.classList.remove('hidden');
+    setPaused(false);
+    active.predictor.clear();
+  };
 
   const renderHangarUi = () => {
     saveHangar();
@@ -347,6 +399,9 @@ async function boot(): Promise<void> {
     old.loopback.dispose();
     activeSortieId = target;
     active = await buildSortie(target, baker, gpuCanvas, hangar, quality);
+    active.world.controlScheme = controlScheme;
+    crashModalShown = false;
+    crashModal?.classList.add('hidden');
     seedVisuals(active);
     throttle = active.world.player.throttle;
     if (shardLoopbackActive) {
@@ -380,20 +435,21 @@ async function boot(): Promise<void> {
   playBtn?.addEventListener('click', startPlay);
   sortieOceanBtn?.addEventListener('click', () => { void switchSortie('ocean-strike'); });
   sortieCanyonBtn?.addEventListener('click', () => { void switchSortie('sunset-canyon'); });
+  titleCtrlBtn?.addEventListener('click', toggleControls);
+  ctrlBtn?.addEventListener('click', toggleControls);
+  camChip?.addEventListener('click', cycleCamera);
   hangarOpenBtn?.addEventListener('click', () => { renderHangarUi(); hangarModal?.classList.remove('hidden'); });
   pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
+  crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
   hangarCloseBtn?.addEventListener('click', () => {
     hangarModal?.classList.add('hidden');
     if (isPaused) pauseModal?.classList.remove('hidden');
+    else if (!active.world.player.alive) crashModal?.classList.remove('hidden');
   });
   pauseBtn?.addEventListener('click', () => setPaused(!isPaused));
   resumeBtn?.addEventListener('click', () => setPaused(false));
-  restartBtn?.addEventListener('click', () => {
-    active.world.resetPlayer();
-    seedVisuals(active);
-    throttle = active.world.player.throttle;
-    setPaused(false);
-  });
+  restartBtn?.addEventListener('click', doRetry);
+  retryBtn?.addEventListener('click', doRetry);
   muteBtn?.addEventListener('click', () => { audio.muted = !audio.muted; updateSortieUi(); });
   qualityBtn?.addEventListener('click', () => {
     const order: QualityTier[] = ['portal-fast', 'standard', 'cinema'];
@@ -461,8 +517,12 @@ async function boot(): Promise<void> {
     if (e.code === 'KeyM' && !e.repeat) { audio.muted = !audio.muted; updateSortieUi(); }
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
     if (e.code === 'KeyC' && !e.repeat) {
-      preferredCam = preferredCam === 'chase' ? 'cockpit' : 'chase';
-      if (isPlaying) cameraMode = preferredCam;
+      cycleCamera();
+    }
+    if (e.code === 'KeyV' && !e.repeat && isPlaying && active.world.player.alive) {
+      preferredCam = preferredCam === 'target' ? 'chase' : 'target';
+      cameraMode = preferredCam;
+      updateSortieUi();
     }
     if (e.code === 'KeyX' && !e.repeat && isPlaying && !isPaused) {
       if (active.world.deployFlares()) audio.playFlarePop();
@@ -481,11 +541,7 @@ async function boot(): Promise<void> {
       updateSortieUi();
     }
     if (e.code === 'KeyR' && !e.repeat && isPlaying) {
-      active.world.resetPlayer();
-      seedVisuals(active);
-      throttle = active.world.player.throttle;
-      afterburner = true;
-      active.predictor.clear();
+      doRetry();
     }
     if (e.code === 'Digit1') { quality = 'portal-fast'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
     else if (e.code === 'Digit2') { quality = 'standard'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
@@ -543,14 +599,23 @@ async function boot(): Promise<void> {
         }
       }
 
-      // W/↑ = +1 Climb, S/↓ = -1 Dive. A/D/←/→ = Direct rudder turn + gentle bank (NO mouse steering!).
+      // Control Mapping:
+      // - ARCADE (default): W/↑ climbs UP, S/↓ dives DOWN, A/D/←/→ banks & turns left/right
+      // - SIM INVERTED (authentic stick): W/↑ pushes nose DOWN (dive), S/↓ pulls stick UP (climb), A/D/←/→ roll, Q/E rudder
       let pitchCmd = 0; let rollCmd = 0; let yawCmd = 0;
-      if (isPlaying) {
-        const turnDir = (leftHeld ? 1 : 0) - (rightHeld ? 1 : 0);
-        pitchCmd = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
-        yawCmd = Math.max(-1, Math.min(1, turnDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
-        rollCmd = -turnDir * 0.42;
-      } else {
+      if (isPlaying && world.player.alive) {
+        const upVal = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
+        const sideDir = (leftHeld ? 1 : 0) - (rightHeld ? 1 : 0);
+        if (controlScheme === 'sim-inverted') {
+          pitchCmd = -upVal;
+          rollCmd = -sideDir;
+          yawCmd = (keys.has('KeyQ') ? 0.9 : 0) - (keys.has('KeyE') ? 0.9 : 0);
+        } else {
+          pitchCmd = upVal;
+          yawCmd = Math.max(-1, Math.min(1, sideDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
+          rollCmd = -sideDir * 0.42;
+        }
+      } else if (!isPlaying) {
         // Gentle majestic hero cruise over fleet / canyon on title screen!
         pitchCmd = Math.sin(world.simTimeSec * 0.35) * 0.05;
         rollCmd = Math.sin(world.simTimeSec * 0.22) * 0.16;
@@ -587,6 +652,15 @@ async function boot(): Promise<void> {
             audio.playExplosion();
             platform.happyTime();
             break;
+          case 'crash':
+          case 'splashdown':
+            particles.spawnExplosion(ev.position, ev.intensity);
+            particles.spawnShipFirePlume(ev.position, 1.8);
+            audio.playCrashImpact();
+            cameraMode = 'crash';
+            hudChrome?.classList.add('hidden');
+            platform.gameplayStop();
+            break;
           case 'flare-pop': particles.spawnFlares(ev.position); break;
           case 'gate-pass': audio.playGateChime(); break;
           case 'sonic-boom': audio.playBoomThump(); break;
@@ -602,8 +676,27 @@ async function boot(): Promise<void> {
             particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.3 : gt.kind === 'carrier' ? 1.4 : 0.9);
           }
         }
+        if (!world.player.alive && world.crashPos) {
+          particles.spawnShipFirePlume(world.crashPos, 1.65);
+        }
       }
       particles.update(clampedFrameDt);
+
+      // Show Mission Failed debrief card after 1.6 s of dramatic orbiting crash cam!
+      if (!world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
+        crashModalShown = true;
+        const rEl = document.getElementById('crash-reason-badge');
+        const sEl = document.getElementById('db-score');
+        const hEl = document.getElementById('db-hits');
+        const tEl = document.getElementById('db-time');
+        const gEl = document.getElementById('db-gm');
+        if (rEl) rEl.textContent = world.crashReason ?? 'AIRCRAFT LOST';
+        if (sEl) sEl.textContent = String(world.score);
+        if (hEl) hEl.textContent = String(world.hits);
+        if (tEl) tEl.textContent = `${Math.floor(world.airborneSec)}s`;
+        if (gEl) gEl.textContent = `${world.maxGLoad.toFixed(1)}G / M${world.maxMach.toFixed(2)}`;
+        crashModal?.classList.remove('hidden');
+      }
     }
 
     const remoteEntities = isPlaying && shardLoopbackActive ? active.predictor.sampleRemoteEntities(world.simTimeSec) : undefined;
@@ -628,7 +721,26 @@ async function boot(): Promise<void> {
 
     const playerSnap = snapshot.entities[0];
     if (playerSnap && isPlaying && !isPaused) {
-      audio.update(playerSnap.throttle, playerSnap.vfx.afterburner, playerSnap.vfx.mach, world.incomingWarning || world.pullUpWarning, clampedFrameDt);
+      const topWarn = world.activeWarnings[0]?.code ?? null;
+      audio.update(
+        world.player.alive ? playerSnap.throttle : 0,
+        world.player.alive && playerSnap.vfx.afterburner,
+        playerSnap.vfx.mach,
+        world.player.alive ? topWarn : null,
+        clampedFrameDt,
+        world.player.alive && world.player.stallActive,
+      );
+    }
+
+    let lockedTargetPos: [number, number, number] | null = null;
+    if (world.lockedTargetId) {
+      const aiT = world.aiAgents.find((a) => a.entity.id === world.lockedTargetId && a.entity.alive);
+      if (aiT) {
+        lockedTargetPos = [aiT.entity.position.x, aiT.entity.position.y, aiT.entity.position.z];
+      } else {
+        const gtT = world.groundTargets.find((g) => g.id === world.lockedTargetId && g.alive);
+        if (gtT) lockedTargetPos = [gtT.position[0], gtT.position[1] + 12, gtT.position[2]];
+      }
     }
 
     if (!loadingSortie && active.renderer) {
@@ -640,8 +752,12 @@ async function boot(): Promise<void> {
           tracers: world.tracers,
           particles,
           cameraMode,
-          screenShake: 0,
+          screenShake: world.screenShake,
           liveryIndex: hangar.liveryIndex,
+          lockedTargetPos,
+          stallActive: world.player.alive && world.player.stallActive,
+          crashPos: world.crashPos,
+          crashTimerSec: world.crashTimerSec,
         },
         gpuCanvas.width, gpuCanvas.height,
       );
@@ -674,6 +790,15 @@ async function boot(): Promise<void> {
       playerHitTimer: world.playerHitTimerSec,
       pullUp: world.pullUpWarning,
       incomingMissile: world.incomingWarning,
+      gLoad: world.player.gLoad,
+      fuel: world.player.fuel,
+      aglMeters: world.player.aglMeters,
+      stallActive: world.player.stallActive,
+      blackoutFactor: world.player.blackoutFactor,
+      redoutFactor: world.player.redoutFactor,
+      activeWarnings: world.activeWarnings,
+      cameraMode,
+      isCrashed: !world.player.alive,
       rttMs: shardLoopbackActive ? netStats.rttMs : 0,
       packetsRx: shardLoopbackActive ? netStats.packetsReceived : 0,
       handoffs: shardLoopbackActive ? active.shardServer.handoffCount : 0,

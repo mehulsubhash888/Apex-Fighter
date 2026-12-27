@@ -90,6 +90,15 @@ export class PredictionClient {
       throttle: auth.throttle,
       health: auth.health,
       alive: auth.alive,
+      gLoad: localState.gLoad,
+      fuel: localState.fuel,
+      stallActive: localState.stallActive,
+      overGActive: localState.overGActive,
+      overspeedActive: localState.overspeedActive,
+      blackoutFactor: localState.blackoutFactor,
+      redoutFactor: localState.redoutFactor,
+      aglMeters: localState.aglMeters,
+      timeToImpactSec: localState.timeToImpactSec,
       vfx: { ...auth.vfx },
     };
 

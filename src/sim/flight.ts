@@ -15,14 +15,13 @@ import {
   GRAVITY_MPS2,
   MAX_FIXED_DT_SEC,
   SEA_LEVEL_AIR_DENSITY,
-  WORLD_FLOOR_MIN_METERS,
   sampleAtmosphere,
   type AirframeSpec,
 } from './constants';
 
 export interface PilotInput {
   readonly seq: number;
-  /** [-1, 1]: positive climbs nose UP (+Y), negative dives nose DOWN (-Y). */
+  /** [-1, 1]: positive pitches nose UP (+Y) in body frame, negative dives nose DOWN (-Y). */
   readonly pitch: number;
   /** [-1, 1]: positive banks right wing down. */
   readonly roll: number;
@@ -31,6 +30,17 @@ export interface PilotInput {
   /** [0, 1] dry throttle target. */
   readonly throttle: number;
   readonly afterburner: boolean;
+}
+
+export interface FlightStepOptions {
+  /** Enable real aerodynamic stall, gravity bleed, and G-load simulation (default true). */
+  readonly realAero?: boolean | undefined;
+  /** When true, aircraft keeps fly-by-wire auto-level assist (arcade); false = pure stick roll (sim). */
+  readonly autoLevelRoll?: boolean | undefined;
+  /** Optional ocean surface level used to calculate true radar altitude (AGL). */
+  readonly waterLevelMeters?: number | null | undefined;
+  /** Optional thrust multiplier from Hangar upgrades. */
+  readonly engineMult?: number | undefined;
 }
 
 export interface MutableEntityState {
@@ -44,6 +54,16 @@ export interface MutableEntityState {
   throttle: number;
   health: number;
   alive: boolean;
+  /** Real-time flight telemetry & physiological limits (local sim, zero netcode break). */
+  gLoad: number;
+  fuel: number;
+  stallActive: boolean;
+  overGActive: boolean;
+  overspeedActive: boolean;
+  blackoutFactor: number;
+  redoutFactor: number;
+  aglMeters: number;
+  timeToImpactSec: number;
   vfx: {
     wingtipVortexIntensity: number;
     shockDiamondIntensity: number;
@@ -57,12 +77,10 @@ export interface MutableEntityState {
 
 const _velBody: MutableVec3 = { x: 0, y: 0, z: 0 };
 const _forceWorld: MutableVec3 = { x: 0, y: 0, z: 0 };
+const _liftDirWorld: MutableVec3 = { x: 0, y: 1, z: 0 };
 const _forwardWorld: MutableVec3 = { x: 0, y: 0, z: -1 };
 const _upWorld: MutableVec3 = { x: 0, y: 1, z: 0 };
 const _rightWorld: MutableVec3 = { x: 1, y: 0, z: 0 };
-
-const MIN_FLIGHT_SPEED_MPS = 145; // ~282 KTS energetic minimum (prevents dead 73 KTS stalls!)
-const MAX_FLIGHT_SPEED_MPS = 560; // ~Mach 1.65 exhilarating supersonic cap
 
 export function createInitialFighter(id: string, ownerId: string): MutableEntityState {
   return {
@@ -76,6 +94,15 @@ export function createInitialFighter(id: string, ownerId: string): MutableEntity
     throttle: 0.82,
     health: 100,
     alive: true,
+    gLoad: 1.0,
+    fuel: 100,
+    stallActive: false,
+    overGActive: false,
+    overspeedActive: false,
+    blackoutFactor: 0,
+    redoutFactor: 0,
+    aglMeters: 220,
+    timeToImpactSec: Infinity,
     vfx: {
       wingtipVortexIntensity: 0.45,
       shockDiamondIntensity: 0.72,
@@ -88,6 +115,15 @@ export function createInitialFighter(id: string, ownerId: string): MutableEntity
   };
 }
 
+/**
+ * Quaternion 6-DOF aerodynamic step with:
+ * - Real ISA air density & dynamic pressure q = 0.5 * rho * V^2
+ * - Linear CL(alpha) + critical AoA stall drop-off + stall buffet / wing-drop / nose-drop
+ * - Oswald induced drag CDi = CL^2 / (pi * AR * e) + transonic wave drag bump
+ * - True gravity energy exchange (dive accelerates, steep climb bleeds speed to stall!)
+ * - Structural G-load (+9G/-3G Over-G warning), pilot blackout / redout, and fuel burn
+ * - ZERO fake ground bounce or invisible auto-pull-up pillow!
+ */
 export function stepFighter6Dof(
   state: MutableEntityState,
   input: PilotInput,
@@ -95,47 +131,61 @@ export function stepFighter6Dof(
   humidity: number,
   terrainHeightAt: (x: number, z: number) => number,
   spec: AirframeSpec = DEFAULT_FIGHTER_SPEC,
+  options?: FlightStepOptions,
 ): void {
   if (!state.alive) return;
   const dt = clamp(dtRaw, 1e-5, MAX_FIXED_DT_SEC);
+  const autoLevel = options?.autoLevelRoll ?? true;
+  const engineMult = options?.engineMult ?? 1.0;
 
-  let pitchCmd = clamp(input.pitch, -1, 1);
+  const pitchCmd = clamp(input.pitch, -1, 1);
   const rollCmd = clamp(input.roll, -1, 1);
   const yawCmd = clamp(input.yaw, -1, 1);
-  state.throttle = clamp(input.throttle, 0.25, 1);
-  const afterburnerOn = input.afterburner && state.throttle > 0.55;
+  state.throttle = clamp(input.throttle, 0.0, 1);
+  const hasFuel = state.fuel > 0.2;
+  const afterburnerOn = hasFuel && input.afterburner && state.throttle > 0.55;
 
-  // Soft fly-by-wire bank stabilization & terrain avoidance for crisp hackathon-grade handling.
+  // Realistic fuel consumption (gentle enough for long dogfights, drains faster on AB).
+  if (state.kind === 'jet' && state.ownerId === 'local') {
+    const burnRate = afterburnerOn ? 0.42 : 0.14 * state.throttle;
+    state.fuel = clamp(state.fuel - burnRate * dt, 0, 100);
+  }
+
+  // Attitude control authority scales smoothly with dynamic airspeed (mushy near stall, G-limited supersonic!).
+  const speedPre = Math.max(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 1);
+  const controlAuthority = clamp(speedPre / 135, 0.30, 1.05);
+  const cornerLimiter = clamp(250 / Math.max(speedPre, 1), 0.50, 1.0);
+
   quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
   quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);
   quatRotateVec3Into(state.orientation, 0, 0, -1, _forwardWorld);
 
-  const groundH = terrainHeightAt(state.position.x, state.position.z);
-  const agl = state.position.y - groundH;
-  if (agl < 65 && _forwardWorld.y < -0.15) {
-    // Gentle automatic ground-collision recovery pull-up.
-    pitchCmd = Math.max(pitchCmd, clamp((65 - agl) / 38, 0, 0.85));
-  }
+  let targetWx = pitchCmd * spec.pitchRateMaxRadPerSec * controlAuthority * cornerLimiter;
+  let targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.42 * controlAuthority;
+  let targetWz = -rollCmd * spec.rollRateMaxRadPerSec * (autoLevel ? 0.72 : 0.92) * controlAuthority;
 
-  let targetWx = pitchCmd * spec.pitchRateMaxRadPerSec * 0.92;
-  let targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.45;
-  let targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.72;
-
-  // Gentle auto-level roll when pilot releases roll controls (Ace-Combat style comfort!).
-  if (Math.abs(rollCmd) < 0.02 && _upWorld.y > 0.25) {
+  // Gentle auto-level roll only in Arcade mode when pilot isn't actively banking.
+  if (autoLevel && Math.abs(rollCmd) < 0.02 && _upWorld.y > 0.20) {
     const rollError = Math.atan2(_rightWorld.y, _upWorld.y);
-    targetWz += clamp(rollError * 1.65, -0.9, 0.9);
+    targetWz += clamp(rollError * 1.55, -0.85, 0.85);
   }
-  // Coordinated banked turn: banking right gently turns nose right!
-  const bankYaw = clamp(-_rightWorld.y, -1, 1) * 0.72 * Math.max(0, _upWorld.y);
+  // Coordinated bank-to-turn yaw (tilting right wing down naturally curves flight path right!).
+  const bankYaw = clamp(-_rightWorld.y, -1, 1) * (autoLevel ? 0.82 : 0.58) * Math.max(0.1, _upWorld.y);
   targetWy += bankYaw;
 
-  const blend = 1 - Math.exp(-(spec.angularDamping + 2.5) * dt);
+  // Post-stall nose-drop & wing-drop asymmetry when wing airflow separates!
+  if (state.stallActive) {
+    const dropDir = _rightWorld.y >= 0 ? 1 : -1;
+    targetWx -= 0.78;
+    targetWz += dropDir * 0.62;
+  }
+
+  const blend = 1 - Math.exp(-(spec.angularDamping + 2.2) * dt);
   state.angularVelocity.x += (targetWx - state.angularVelocity.x) * blend;
   state.angularVelocity.y += (targetWy - state.angularVelocity.y) * blend;
   state.angularVelocity.z += (targetWz - state.angularVelocity.z) * blend;
 
-  // Unit quaternion exact exponential-map integration (no Euler angles stored!).
+  // Exact exponential-map unit quaternion attitude integration (NO Euler flight state!).
   quatIntegrateBodyOmega(
     state.orientation,
     state.angularVelocity.x,
@@ -145,12 +195,12 @@ export function stepFighter6Dof(
   );
   quatNormalizeInPlace(state.orientation);
 
-  // Re-evaluate forward/up after attitude integration.
   quatRotateVec3Into(state.orientation, 0, 0, -1, _forwardWorld);
   quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);
+  quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
 
   const atmo = sampleAtmosphere(state.position.y);
-  const speed = vec3Length(state.velocity.x, state.velocity.y, state.velocity.z);
+  const speed = Math.max(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 0.1);
   const mach = speed / Math.max(atmo.speedOfSoundMps, 1);
 
   quatRotateVec3InverseInto(
@@ -161,49 +211,127 @@ export function stepFighter6Dof(
     _velBody,
   );
   const fwdSpeed = Math.max(-_velBody.z, 1);
-  const aoaRad = clamp(Math.atan2(-_velBody.y, fwdSpeed), -0.42, 0.42);
+  const aoaRad = clamp(Math.atan2(-_velBody.y, fwdSpeed), -0.85, 0.85);
+  const absAoa = Math.abs(aoaRad);
 
-  // Energetic arcade-sim thrust curve targeting realistic cruise/AB speeds with ZERO dead stalls.
-  const targetSpeed = afterburnerOn
-    ? 330 + 215 * clamp((state.throttle - 0.55) / 0.45, 0, 1)
-    : 165 + 175 * state.throttle;
-  const speedAccel = (targetSpeed - speed) * (afterburnerOn ? 1.35 : 0.85) - _forwardWorld.y * GRAVITY_MPS2 * 1.15;
-  const newSpeed = clamp(speed + speedAccel * dt, MIN_FLIGHT_SPEED_MPS, MAX_FLIGHT_SPEED_MPS);
+  // Real dynamic pressure & wing lift/drag coefficients.
+  const qDyn = 0.5 * atmo.densityKgPerM3 * speed * speed;
+  const speedRatio = Math.sqrt(Math.max(0.1, atmo.densityKgPerM3 / SEA_LEVEL_AIR_DENSITY));
+  const eas = speed * speedRatio; // Equivalent Airspeed (m/s)
 
-  // Crisp directional velocity tracking with subtle slip/momentum feel.
-  const align = 1 - Math.exp(-4.2 * dt);
-  _forceWorld.x = _forwardWorld.x * newSpeed;
-  _forceWorld.y = _forwardWorld.y * newSpeed;
-  _forceWorld.z = _forwardWorld.z * newSpeed;
-  state.velocity.x += (_forceWorld.x - state.velocity.x) * align;
-  state.velocity.y += (_forceWorld.y - state.velocity.y) * align;
-  state.velocity.z += (_forceWorld.z - state.velocity.z) * align;
-  const vLen = Math.max(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 1);
-  const vScale = newSpeed / vLen;
-  state.velocity.x *= vScale;
-  state.velocity.y *= vScale;
-  state.velocity.z *= vScale;
+  // Stall occurs if AoA exceeds critical angle OR airspeed drops below turn-G adjusted stall speed.
+  const loadFactorAbs = Math.max(1, Math.abs(state.gLoad));
+  const turnStallSpeed = spec.stallSpeedSeaLevelMps * Math.sqrt(clamp(loadFactorAbs, 1, 5));
+  const isStalling = state.kind === 'jet' && (absAoa > spec.criticalAoaRad || eas < turnStallSpeed);
+  state.stallActive = isStalling;
+
+  // Lift coefficient C_L: linear rise up to critical AoA, then smooth post-stall collapse!
+  let cL = spec.liftSlopePerRad * aoaRad;
+  if (absAoa > spec.criticalAoaRad) {
+    const excess = clamp((absAoa - spec.criticalAoaRad) / 0.35, 0, 1);
+    cL = Math.sign(aoaRad) * (spec.liftSlopePerRad * spec.criticalAoaRad * (1 - 0.62 * excess));
+  }
+  // Baseline trim lift keeps level cruise silky straight without requiring constant stick back.
+  const trimCl = clamp((spec.massKg * GRAVITY_MPS2) / Math.max(qDyn * spec.wingAreaM2, 1), 0, 1.35);
+  const totalCl = clamp(cL + (isStalling ? trimCl * 0.35 : trimCl * Math.max(0, _upWorld.y)), -1.8, 2.2);
+
+  // Induced Drag (Oswald efficiency!) + Parasitic Drag + Transonic Wave Drag + Stall Separation Drag!
+  const cDi = (totalCl * totalCl) / Math.max(Math.PI * spec.aspectRatio * spec.oswaldEfficiency, 0.5);
+  const waveBand = smoothstep(0.88, 1.02, mach) * (1 - smoothstep(1.06, 1.45, mach));
+  const cDWave = waveBand * 0.045;
+  const cDStall = isStalling ? 0.16 : 0;
+  const cD = spec.baseDragCoeff + cDi + cDWave + cDStall;
+
+  // True aerodynamic forces (Newtons) in world frame.
+  const liftMag = qDyn * spec.wingAreaM2 * totalCl;
+  const dragMag = qDyn * spec.wingAreaM2 * cD;
+  const thrustN = hasFuel
+    ? (afterburnerOn ? spec.afterburnerThrustNewtons : spec.dryThrustNewtons * state.throttle) * engineMult
+    : 0;
+
+  // True normal G-load calibrated to fighter angular turn rate (corner-velocity FBW: max ~+9.4G / -2.8G).
+  // Normal gentle dives read -0.5G to -2.2G; extreme supersonic hard pulls trigger OVER-G & blackout!
+  const turnAccelMps2 = state.angularVelocity.x * speed * 0.28;
+  const rawG = clamp(_upWorld.y + turnAccelMps2 / GRAVITY_MPS2, -3.8, 10.6);
+  state.gLoad += (rawG - state.gLoad) * (1 - Math.exp(-7.5 * dt));
+  state.overGActive = state.gLoad > spec.maxStructG || state.gLoad < spec.minStructG;
+  state.overspeedActive = speed > 540;
+
+  // Physiological blackout (sustained +6.5G+) & redout (sustained -2.0G+).
+  if (state.gLoad > 6.5) {
+    state.blackoutFactor = clamp(state.blackoutFactor + (state.gLoad - 6.0) * 0.14 * dt, 0, 0.92);
+  } else {
+    state.blackoutFactor = clamp(state.blackoutFactor - 0.52 * dt, 0, 1);
+  }
+  if (state.gLoad < -2.0) {
+    state.redoutFactor = clamp(state.redoutFactor + (-1.8 - state.gLoad) * 0.24 * dt, 0, 0.85);
+  } else {
+    state.redoutFactor = clamp(state.redoutFactor - 0.60 * dt, 0, 1);
+  }
+
+  // Lift vector acts perpendicular to velocity toward aircraft dorsal axis.
+  const invV = 1 / speed;
+  const vxN = state.velocity.x * invV;
+  const vyN = state.velocity.y * invV;
+  const vzN = state.velocity.z * invV;
+  const dotUpV = _upWorld.x * vxN + _upWorld.y * vyN + _upWorld.z * vzN;
+  _liftDirWorld.x = _upWorld.x - vxN * dotUpV;
+  _liftDirWorld.y = _upWorld.y - vyN * dotUpV;
+  _liftDirWorld.z = _upWorld.z - vzN * dotUpV;
+  const lLen = vec3Length(_liftDirWorld.x, _liftDirWorld.y, _liftDirWorld.z);
+  if (lLen > 1e-4) {
+    _liftDirWorld.x /= lLen; _liftDirWorld.y /= lLen; _liftDirWorld.z /= lLen;
+  } else {
+    _liftDirWorld.x = _upWorld.x; _liftDirWorld.y = _upWorld.y; _liftDirWorld.z = _upWorld.z;
+  }
+
+  // World net force = Thrust + Lift + Drag + Gravity!
+  const effectiveLift = isStalling ? liftMag * 0.42 : liftMag;
+  _forceWorld.x = _forwardWorld.x * thrustN + _liftDirWorld.x * effectiveLift - vxN * dragMag;
+  _forceWorld.y = _forwardWorld.y * thrustN + _liftDirWorld.y * effectiveLift - vyN * dragMag - spec.massKg * GRAVITY_MPS2;
+  _forceWorld.z = _forwardWorld.z * thrustN + _liftDirWorld.z * effectiveLift - vzN * dragMag;
+
+  const invMass = 1 / Math.max(spec.massKg, 1);
+  state.velocity.x += _forceWorld.x * invMass * dt;
+  state.velocity.y += _forceWorld.y * invMass * dt;
+  state.velocity.z += _forceWorld.z * invMass * dt;
+
+  // Responsive FBW velocity alignment (normal turns hold realistic 6-16 deg AoA; loose during stall!).
+  const curSpeed = clamp(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 12, spec.maxSpeedMps);
+  const alignRate = isStalling ? 0.65 : 6.2;
+  const align = 1 - Math.exp(-alignRate * dt);
+  state.velocity.x += (_forwardWorld.x * curSpeed - state.velocity.x) * align;
+  state.velocity.y += (_forwardWorld.y * curSpeed - state.velocity.y) * align;
+  state.velocity.z += (_forwardWorld.z * curSpeed - state.velocity.z) * align;
+
+  // Re-clamp max speed (overspeed drag cap keeps simulation numerically bounded).
+  const finalSpeed = vec3Length(state.velocity.x, state.velocity.y, state.velocity.z);
+  if (finalSpeed > spec.maxSpeedMps) {
+    const s = spec.maxSpeedMps / finalSpeed;
+    state.velocity.x *= s; state.velocity.y *= s; state.velocity.z *= s;
+  }
 
   state.position.x += state.velocity.x * dt;
   state.position.y += state.velocity.y * dt;
   state.position.z += state.velocity.z * dt;
 
-  // Hard safety ceiling & floor clearance.
-  const minClearance = groundH + WORLD_FLOOR_MIN_METERS + 12;
-  if (state.position.y < minClearance) {
-    state.position.y = minClearance;
-    if (state.velocity.y < 0) state.velocity.y = 0;
-  }
-  if (state.position.y > 2200) {
-    state.position.y = 2200;
-    if (state.velocity.y > 0) state.velocity.y = 0;
+  // Ceiling density cap (no ground bounce — crashing is handled explicitly by SimulationWorld!).
+  if (state.position.y > 4200) {
+    state.position.y = 4200;
+    if (state.velocity.y > 0) state.velocity.y *= -0.15;
   }
 
-  // Cinematic aerodynamic VFX (always-subtle wingtip ribbons at cruise speed, bold on pull/bank!).
+  // Real Radar Altimeter (AGL) & GPWS Time-to-Impact projection!
+  const waterY = options?.waterLevelMeters ?? -999;
+  const surfaceY = Math.max(terrainHeightAt(state.position.x, state.position.z), waterY);
+  state.aglMeters = Math.max(0, state.position.y - surfaceY);
+  state.timeToImpactSec = state.velocity.y < -4 ? state.aglMeters / -state.velocity.y : Infinity;
+
+  // Aerodynamic VFX modulation.
   const densityRatio = clamp(atmo.densityKgPerM3 / SEA_LEVEL_AIR_DENSITY, 0, 1.2);
-  const gFactor = smoothstep(0.05, 0.35, Math.abs(aoaRad) + Math.abs(state.angularVelocity.x) * 0.25 + Math.abs(state.angularVelocity.z) * 0.14);
-  const baseCruiseTrail = smoothstep(140, 260, newSpeed) * 0.34;
-  state.vfx.wingtipVortexIntensity = clamp((baseCruiseTrail + gFactor * 0.68) * densityRatio, 0, 1);
+  const gFactor = smoothstep(0.05, 0.35, absAoa + Math.abs(state.gLoad - 1) * 0.08 + Math.abs(state.angularVelocity.z) * 0.12);
+  const baseCruiseTrail = smoothstep(130, 260, finalSpeed) * 0.34;
+  state.vfx.wingtipVortexIntensity = clamp((baseCruiseTrail + gFactor * 0.72) * densityRatio, 0, 1);
 
   const abFactor = afterburnerOn ? clamp((state.throttle - 0.5) / 0.5, 0, 1) : 0;
   const nozzlePressureMod = clamp(1.12 - atmo.pressureRatio * 0.28 + mach * 0.22, 0.45, 1.6);
@@ -213,14 +341,15 @@ export function stepFighter6Dof(
     : 0.18 * smoothstep(0.5, 1.0, state.throttle);
   state.vfx.shockDiamondFrequency = afterburnerOn ? 7.0 + mach * 2.2 : 4.5;
 
-  const transonicBand = smoothstep(0.90, 0.99, mach) * (1 - smoothstep(1.01, 1.15, mach));
+  const newMach = finalSpeed / Math.max(atmo.speedOfSoundMps, 1);
+  const transonicBand = smoothstep(0.90, 0.99, newMach) * (1 - smoothstep(1.01, 1.15, newMach));
   const clampedHumidity = clamp(humidity, 0, 1);
   state.vfx.vaporConeIntensity = clamp(
     transonicBand * (0.30 + 0.70 * clampedHumidity) * (0.8 + 0.2 * gFactor),
     0,
     1,
   );
-  state.vfx.mach = newSpeed / Math.max(atmo.speedOfSoundMps, 1);
+  state.vfx.mach = newMach;
   state.vfx.angleOfAttackRad = aoaRad;
 }
 

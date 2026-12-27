@@ -3,7 +3,7 @@ import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { quatNorm, quatToHudAttitudeRad, vec3Length } from '../math/quat';
 import { SHARD_CELL_XZ_METERS } from '../net/shardServer';
-import type { GroundTarget, SkyGate } from '../sim/worldEvents';
+import type { ActiveWarning, GroundTarget, SkyGate } from '../sim/worldEvents';
 import type { ProjectedPoint } from './renderer';
 
 export interface HudRenderMeta {
@@ -31,6 +31,15 @@ export interface HudRenderMeta {
   readonly playerHitTimer: number;
   readonly pullUp: boolean;
   readonly incomingMissile: boolean;
+  readonly gLoad: number;
+  readonly fuel: number;
+  readonly aglMeters: number;
+  readonly stallActive: boolean;
+  readonly blackoutFactor: number;
+  readonly redoutFactor: number;
+  readonly activeWarnings: readonly ActiveWarning[];
+  readonly cameraMode: string;
+  readonly isCrashed: boolean;
   readonly rttMs: number;
   readonly packetsRx: number;
   readonly handoffs: number;
@@ -146,8 +155,8 @@ export function renderHudOverlay(
     ctx.restore();
   }
 
-  // Keep title screen flyover pristine and unobstructed.
-  if (!meta.isPlaying) return;
+  // Keep title screen flyover pristine & death cam cinematic without HUD clutter!
+  if (!meta.isPlaying || meta.isCrashed) return;
 
   const hudCyan = '#7df6ff';
   const hudRed = '#ff3d36';
@@ -316,13 +325,82 @@ export function renderHudOverlay(
     ctx.restore();
   };
 
+  // Physiological G-Force Vignettes: sustained +G Blackout Tunnel Vision / -G Redout!
+  if (meta.blackoutFactor > 0.04) {
+    ctx.save();
+    const gRad = ctx.createRadialGradient(
+      cx, cy, Math.max(24, height * (0.55 - meta.blackoutFactor * 0.42)),
+      cx, cy, width * 0.72,
+    );
+    gRad.addColorStop(0, 'rgba(0,0,0,0)');
+    gRad.addColorStop(1, `rgba(0,0,0,${Math.min(0.95, meta.blackoutFactor * 1.15)})`);
+    ctx.fillStyle = gRad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (meta.redoutFactor > 0.04) {
+    ctx.save();
+    const rRad = ctx.createRadialGradient(cx, cy, height * 0.18, cx, cy, width * 0.72);
+    rRad.addColorStop(0, 'rgba(180,0,0,0)');
+    rRad.addColorStop(1, `rgba(185,12,12,${Math.min(0.75, meta.redoutFactor * 0.9)})`);
+    ctx.fillStyle = rRad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  // Real Flight Path Marker (Velocity Vector `-o-`) showing true momentum direction vs nose!
+  const vMag = Math.max(speedMps, 1);
+  const fpmWorld: Vec3Tuple = [
+    entity.positionMeters[0] + (entity.velocityMps[0] / vMag) * 2000,
+    entity.positionMeters[1] + (entity.velocityMps[1] / vMag) * 2000,
+    entity.positionMeters[2] + (entity.velocityMps[2] / vMag) * 2000,
+  ];
+  const fpmPt = meta.projectWorld(fpmWorld);
+  if (fpmPt.visible) {
+    ctx.save();
+    ctx.strokeStyle = meta.stallActive ? hudRed : '#7df6ff';
+    ctx.lineWidth = 1.6 * dprScale;
+    const fr = 7.5 * dprScale;
+    ctx.beginPath();
+    ctx.arc(fpmPt.x, fpmPt.y, fr, 0, Math.PI * 2);
+    ctx.moveTo(fpmPt.x - fr * 2.1, fpmPt.y); ctx.lineTo(fpmPt.x - fr, fpmPt.y);
+    ctx.moveTo(fpmPt.x + fr, fpmPt.y); ctx.lineTo(fpmPt.x + fr * 2.1, fpmPt.y);
+    ctx.moveTo(fpmPt.x, fpmPt.y - fr); ctx.lineTo(fpmPt.x, fpmPt.y - fr * 1.9);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Cockpit Mode Pitch Ladder for genuine FPV instrument feel!
+  if (meta.cameraMode === 'cockpit') {
+    const pitchDeg = (pitchRad * 180) / Math.PI;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-rollRad);
+    ctx.strokeStyle = 'rgba(125, 246, 255, 0.72)';
+    ctx.fillStyle = '#e8ffff';
+    ctx.lineWidth = 1.4 * dprScale;
+    ctx.font = `bold ${Math.round(10 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.textAlign = 'right';
+    const pxPerDeg = height / 62;
+    for (let deg = -40; deg <= 40; deg += 10) {
+      const y = (pitchDeg - deg) * pxPerDeg;
+      if (Math.abs(y) > height * 0.28) continue;
+      const w = deg === 0 ? 110 * dprScale : 54 * dprScale;
+      ctx.beginPath();
+      ctx.moveTo(-w, y); ctx.lineTo(-22 * dprScale, y);
+      ctx.moveTo(22 * dprScale, y); ctx.lineTo(w, y);
+      ctx.stroke();
+      if (deg !== 0) ctx.fillText(`${deg}`, -w - 6 * dprScale, y + 3 * dprScale);
+    }
+    ctx.restore();
+  }
+
   drawArcPill(
     cx - arcR + 18 * dprScale,
     cy - 10 * dprScale,
     88 * dprScale,
     26 * dprScale,
     `${speedKph}kph`,
-    `M ${entity.vfx.mach.toFixed(2)}${entity.vfx.afterburner ? ' AB' : ''}`,
+    `M ${entity.vfx.mach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
     true,
   );
   drawArcPill(
@@ -331,9 +409,26 @@ export function renderHudOverlay(
     84 * dprScale,
     26 * dprScale,
     `${Math.round(entity.positionMeters[1])}m`,
-    `THR ${Math.round(entity.throttle * 100)}%`,
+    `RA ${Math.round(meta.aglMeters)}m  α${((entity.vfx.angleOfAttackRad * 180) / Math.PI).toFixed(0)}°`,
     false,
   );
+
+  // Subtle Fuel Gauge Pill tucked beneath Left Speed Pill!
+  ctx.save();
+  const fw = 76 * dprScale;
+  const fx = cx - arcR + 22 * dprScale;
+  const fy = cy + 30 * dprScale;
+  ctx.fillStyle = 'rgba(6, 26, 40, 0.62)';
+  ctx.fillRect(fx, fy, fw, 6 * dprScale);
+  ctx.fillStyle = meta.fuel < 20 ? hudRed : meta.fuel < 40 ? hudGold : '#7df6ff';
+  ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * dprScale);
+  ctx.fillStyle = '#e8ffff';
+  ctx.font = `bold ${Math.round(9 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+  ctx.textAlign = 'left';
+  ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3;
+  ctx.fillText(`FUEL ${Math.round(meta.fuel)}%`, fx, fy + 16 * dprScale);
+  ctx.shadowBlur = 0;
+  ctx.restore();
 
   // Crisp subtle green gun pip slightly ahead of the jet nose + hitmarker X!
   const pipY = cy + 28 * dprScale;
@@ -370,15 +465,27 @@ export function renderHudOverlay(
   );
   ctx.restore();
 
-  // Critical cockpit warnings!
-  if (meta.incomingMissile || meta.pullUp) {
+  // Priority-Ordered F-16 / F-18 Betty Warning Banner Stack!
+  if (meta.activeWarnings.length > 0) {
     ctx.save();
-    ctx.font = `bold ${Math.round(18 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = hudRed;
-    if (Math.floor(snapshot.simTimeSec * 6) % 2 === 0) {
-      ctx.fillText(meta.incomingMissile ? '⚠ MISSILE — FLARES [X]' : '⚠ PULL UP', cx, height * 0.24);
-    }
+    const flashOn = Math.floor(snapshot.simTimeSec * 6.5) % 2 === 0;
+    const shown = meta.activeWarnings.slice(0, 3);
+    shown.forEach((w, idx) => {
+      const y = height * 0.16 + idx * 28 * dprScale;
+      const isP1 = w.priority === 1;
+      const bg = isP1 ? (flashOn ? 'rgba(185, 22, 22, 0.86)' : 'rgba(90, 12, 12, 0.72)') : 'rgba(160, 92, 6, 0.80)';
+      const bw = Math.max(150, w.label.length * 12.5 + 32) * dprScale;
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = isP1 ? '#ff7c7c' : '#ffe173';
+      ctx.lineWidth = 1.6 * dprScale;
+      ctx.fillRect(cx - bw * 0.5, y - 12 * dprScale, bw, 24 * dprScale);
+      ctx.strokeRect(cx - bw * 0.5, y - 12 * dprScale, bw, 24 * dprScale);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.round(13 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`⚠ ${w.label}`, cx, y);
+    });
     ctx.restore();
   }
 

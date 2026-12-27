@@ -16,7 +16,17 @@ import {
   type MutableEntityState,
   type PilotInput,
 } from './flight';
-import type { GroundTarget, HangarProgress, SkyGate, SortieId, TracerBolt, WorldEvent } from './worldEvents';
+import type {
+  ActiveWarning,
+  ControlScheme,
+  CrashReason,
+  GroundTarget,
+  HangarProgress,
+  SkyGate,
+  SortieId,
+  TracerBolt,
+  WorldEvent,
+} from './worldEvents';
 
 export interface SimulationTransport {
   readonly mode: SimulationMode;
@@ -36,6 +46,7 @@ export interface WorldConfig {
   readonly humidity: number;
   readonly turbidity: number;
   readonly terrainHeightAt?: ((x: number, z: number) => number) | undefined;
+  readonly waterLevelMeters?: number | null | undefined;
   readonly spawnAiCount?: number | undefined;
 }
 
@@ -77,8 +88,10 @@ export class SimulationWorld {
   public readonly id: string;
   public readonly seed: number;
   public readonly sortie: SortieId;
+  public readonly waterLevelMeters: number | null;
   public mode: SimulationMode;
   public shardId: string | null;
+  public controlScheme: ControlScheme = 'arcade';
   public readonly terrainRevision: number;
   public readonly wfcRevision: number;
   public readonly player: MutableEntityState;
@@ -88,6 +101,7 @@ export class SimulationWorld {
   public readonly gates: SkyGate[] = [];
   public readonly groundTargets: GroundTarget[] = [];
   public readonly pendingEvents: WorldEvent[] = [];
+  public activeWarnings: ActiveWarning[] = [];
 
   public score = 0;
   public creditsEarned = 0;
@@ -116,6 +130,13 @@ export class SimulationWorld {
   public incomingWarning = false;
   public gatesClearedCount = 0;
   public liveryIndex: 0 | 1 | 2 = 0;
+  public crashReason: CrashReason | null = null;
+  public crashTimerSec = 0;
+  public crashPos: Vec3Tuple | null = null;
+  public maxGLoad = 1;
+  public maxMach = 0;
+  public airborneSec = 0;
+  public killCamTimerSec = 0;
 
   private engineMult = 1;
   private armorMult = 1;
@@ -146,6 +167,9 @@ export class SimulationWorld {
     this.id = config.id;
     this.seed = config.seed;
     this.sortie = config.sortie ?? 'sunset-canyon';
+    this.waterLevelMeters = config.waterLevelMeters !== undefined
+      ? config.waterLevelMeters
+      : (this.sortie === 'ocean-strike' ? 90 : null);
     this.mode = config.mode;
     this.shardId = config.shardId;
     this.terrainRevision = config.terrainRevision;
@@ -387,9 +411,24 @@ export class SimulationWorld {
     this.player.throttle = 0.82;
     this.player.health = 100;
     this.player.alive = true;
+    this.player.fuel = 100;
+    this.player.gLoad = 1.0;
+    this.player.stallActive = false;
+    this.player.overGActive = false;
+    this.player.overspeedActive = false;
+    this.player.blackoutFactor = 0;
+    this.player.redoutFactor = 0;
     this.player.vfx = fresh.vfx;
     this.missiles.length = 0;
     this.tracers.length = 0;
+    this.activeWarnings = [];
+    this.crashReason = null;
+    this.crashTimerSec = 0;
+    this.crashPos = null;
+    this.maxGLoad = 1;
+    this.maxMach = 0;
+    this.airborneSec = 0;
+    this.killCamTimerSec = 0;
     this.ammoMissiles = this.maxAmmoMissiles;
     this.ammoAgm = this.maxAmmoAgm;
     this.ammoCannon = this.maxAmmoCannon;
@@ -547,9 +586,19 @@ export class SimulationWorld {
     this.flareActiveSec = Math.max(0, this.flareActiveSec - clampedDt);
     this.hitMarkerTimerSec = Math.max(0, this.hitMarkerTimerSec - clampedDt);
     this.playerHitTimerSec = Math.max(0, this.playerHitTimerSec - clampedDt);
+    this.killCamTimerSec = Math.max(0, this.killCamTimerSec - clampedDt);
     this.comboTimerSec = Math.max(0, this.comboTimerSec - clampedDt);
     if (this.comboTimerSec <= 0) this.combo = 1;
     this.screenShake = Math.max(0, this.screenShake - clampedDt * 2.4);
+
+    if (!this.player.alive) {
+      this.crashTimerSec += clampedDt;
+      this.activeWarnings = [];
+      this.tick += 1;
+      this.simTimeSec += clampedDt;
+      return;
+    }
+    this.airborneSec += clampedDt;
 
     // Smooth auto-reloading timers driving curved HUD ammo gauges.
     if (this.ammoMissiles < this.maxAmmoMissiles) {
@@ -596,14 +645,21 @@ export class SimulationWorld {
       this.player.velocity.z += _fwdTmp.z * 38 * clampedDt;
     }
 
-    const scaledThrottle = clamp(input.throttle * this.engineMult, 0.25, 1.0);
     stepFighter6Dof(
       this.player,
-      scaledThrottle !== input.throttle ? { ...input, throttle: scaledThrottle } : input,
+      input,
       clampedDt,
       this.humidity,
       this.terrainHeightAt,
+      undefined,
+      {
+        autoLevelRoll: this.controlScheme === 'arcade',
+        waterLevelMeters: this.waterLevelMeters,
+        engineMult: this.engineMult,
+      },
     );
+    if (this.player.gLoad > this.maxGLoad) this.maxGLoad = this.player.gLoad;
+    if (this.player.vfx.mach > this.maxMach) this.maxMach = this.player.vfx.mach;
 
     // Sonic boom trigger when crossing Mach 1.0 upward!
     const isSupersonic = this.player.vfx.mach >= 1.0;
@@ -617,9 +673,69 @@ export class SimulationWorld {
     }
     this.wasSupersonic = isSupersonic;
 
-    // Ground proximity warning ("PULL UP").
-    const groundClear = this.player.position.y - this.terrainHeightAt(this.player.position.x, this.player.position.z);
-    this.pullUpWarning = groundClear < 72 && this.player.velocity.y < -15;
+    // ---------- REAL CRASH & COLLISION DETECTION (ZERO INVISIBLE GROUND PILLOW!) ----------
+    const waterY = this.waterLevelMeters ?? -999;
+    const terrainY = this.terrainHeightAt(this.player.position.x, this.player.position.z);
+    const surfaceY = Math.max(terrainY, waterY);
+    if (this.player.position.y <= surfaceY + 2.5) {
+      const hitWater = waterY > terrainY - 0.5 && this.waterLevelMeters !== null;
+      this.player.position.y = surfaceY + 1.5;
+      this.triggerPlayerCrash(hitWater ? 'OCEAN SPLASHDOWN' : 'TERRAIN IMPACT');
+      this.tick += 1;
+      this.simTimeSec += clampedDt;
+      return;
+    }
+    for (const gt of this.groundTargets) {
+      if (!gt.alive) continue;
+      if (gt.kind === 'carrier') {
+        const dx = this.player.position.x - gt.position[0];
+        const dz = this.player.position.z - gt.position[2];
+        const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
+        const lx = dx * c - dz * s;
+        const lz = dx * s + dz * c;
+        if (Math.abs(lx) < 34 && Math.abs(lz) < 114 && this.player.position.y < gt.position[1] + 24) {
+          this.damageGroundTarget(gt, 65);
+          this.triggerPlayerCrash('NAVAL COLLISION');
+          return;
+        }
+      } else if (gt.kind === 'destroyer') {
+        const dx = this.player.position.x - gt.position[0];
+        const dz = this.player.position.z - gt.position[2];
+        if (dx * dx + dz * dz < 32 * 32 && this.player.position.y < gt.position[1] + 25) {
+          this.damageGroundTarget(gt, 65);
+          this.triggerPlayerCrash('NAVAL COLLISION');
+          return;
+        }
+      } else if (gt.kind === 'oilrig') {
+        const dx = this.player.position.x - gt.position[0];
+        const dz = this.player.position.z - gt.position[2];
+        if (dx * dx + dz * dz < 36 * 36 && this.player.position.y < gt.position[1] + 76) {
+          this.damageGroundTarget(gt, 65);
+          this.triggerPlayerCrash('NAVAL COLLISION');
+          return;
+        }
+      }
+    }
+    for (const a of this.aiAgents) {
+      if (!a.entity.alive) continue;
+      const d = vec3Length(
+        this.player.position.x - a.entity.position.x,
+        this.player.position.y - a.entity.position.y,
+        this.player.position.z - a.entity.position.z,
+      );
+      if (d < 13.5) {
+        this.destroyAiAgent(a);
+        this.triggerPlayerCrash('MID-AIR COLLISION');
+        return;
+      }
+    }
+
+    // GPWS Ground-Proximity & Forward Terrain Look-Ahead!
+    quatRotateVec3Into(this.player.orientation, 0, 0, -1, _fwdTmp);
+    const ahead1 = Math.max(this.terrainHeightAt(this.player.position.x + _fwdTmp.x * 300, this.player.position.z + _fwdTmp.z * 300), waterY);
+    const ahead2 = Math.max(this.terrainHeightAt(this.player.position.x + _fwdTmp.x * 620, this.player.position.z + _fwdTmp.z * 620), waterY);
+    const forwardTerrainHit = this.player.position.y < ahead1 + 22 || (this.player.position.y < ahead2 + 12 && _fwdTmp.y < 0.08);
+    this.pullUpWarning = this.player.timeToImpactSec < 4.2 || (this.player.aglMeters < 82 && this.player.velocity.y < -12);
 
     // Update sky checkpoint gates.
     for (const g of this.gates) {
@@ -699,7 +815,9 @@ export class SimulationWorld {
       const dx = a.entity.position.x - a.orbitCenterX;
       const dz = a.entity.position.z - a.orbitCenterZ;
       const dist = Math.sqrt(dx * dx + dz * dz);
-      const pitchCmd = clamp((a.targetAlt - a.entity.position.y) * 0.01 + Math.sin(this.simTimeSec * 0.6 + i) * 0.14, -0.5, 0.5);
+      const safeFloor = Math.max(this.terrainHeightAt(a.entity.position.x, a.entity.position.z), this.waterLevelMeters ?? -999) + 95;
+      const targetY = Math.max(a.targetAlt, safeFloor);
+      const pitchCmd = clamp((targetY - a.entity.position.y) * 0.015 + Math.sin(this.simTimeSec * 0.6 + i) * 0.12, -0.45, 0.65);
       const yawCmd = dist > a.orbitRadius * 1.15 ? 0.35 : 0.18;
       const rollCmd = dist > a.orbitRadius * 1.05 ? 0.42 : 0.24;
       stepFighter6Dof(
@@ -715,6 +833,8 @@ export class SimulationWorld {
         clampedDt,
         this.humidity,
         this.terrainHeightAt,
+        undefined,
+        { autoLevelRoll: true, waterLevelMeters: this.waterLevelMeters },
       );
 
       // Enemy fires warning tracer/missile if player is close enough.
@@ -789,7 +909,7 @@ export class SimulationWorld {
       if (!b.fromPlayer) {
         const pd = vec3Length(b.x - this.player.position.x, b.y - this.player.position.y, b.z - this.player.position.z);
         if (pd < 24) {
-          this.player.health = Math.max(12, this.player.health - 9 / this.armorMult);
+          this.player.health = Math.max(0, this.player.health - 10 / this.armorMult);
           this.playerHitTimerSec = 1.6;
           this.pendingEvents.push({
             kind: 'player-hit',
@@ -797,6 +917,10 @@ export class SimulationWorld {
             intensity: 0.75,
           });
           this.tracers.splice(i, 1);
+          if (this.player.health <= 0) {
+            this.triggerPlayerCrash('SHOT DOWN');
+            return;
+          }
         }
         continue;
       }
@@ -883,7 +1007,7 @@ export class SimulationWorld {
             this.damageGroundTarget(hitGnd, dmg);
             this.hitMarkerTimerSec = 0.32;
           } else if (m.targetId === 'player-1') {
-            this.player.health = Math.max(10, this.player.health - 22 / this.armorMult);
+            this.player.health = Math.max(0, this.player.health - 28 / this.armorMult);
             this.playerHitTimerSec = 1.8;
             this.screenShake = Math.min(1, this.screenShake + 0.7);
             this.pendingEvents.push({
@@ -891,6 +1015,11 @@ export class SimulationWorld {
               position: [this.player.position.x, this.player.position.y, this.player.position.z],
               intensity: 1,
             });
+            if (this.player.health <= 0) {
+              this.missiles.splice(i, 1);
+              this.triggerPlayerCrash('SHOT DOWN');
+              return;
+            }
           }
           this.missiles.splice(i, 1);
           continue;
@@ -915,10 +1044,44 @@ export class SimulationWorld {
       }
     }
 
+    // Rebuild F-16 / F-18 style priority-ordered Betty warning stack!
+    const warnings: ActiveWarning[] = [];
+    if (this.pullUpWarning) warnings.push({ code: 'PULL_UP', label: 'PULL UP', priority: 1 });
+    if (forwardTerrainHit && !this.pullUpWarning) warnings.push({ code: 'TERRAIN', label: 'TERRAIN', priority: 1 });
+    if (this.player.stallActive) warnings.push({ code: 'STALL', label: 'STALL', priority: 1 });
+    if (this.player.overGActive) warnings.push({ code: 'OVER_G', label: `OVER-G (${this.player.gLoad.toFixed(1)}G)`, priority: 1 });
+    if (this.player.health <= 25) warnings.push({ code: 'CRITICAL_HP', label: 'CRITICAL DAMAGE', priority: 1 });
+    if (this.incomingWarning) warnings.push({ code: 'MISSILE', label: 'MISSILE — FLARES [X]', priority: 2 });
+    if (this.player.overspeedActive) warnings.push({ code: 'OVERSPEED', label: 'OVERSPEED', priority: 2 });
+    if (this.player.fuel < 20) warnings.push({ code: 'BINGO_FUEL', label: 'BINGO FUEL', priority: 2 });
+    warnings.sort((a, b) => a.priority - b.priority);
+    this.activeWarnings = warnings;
+
     this.tick += 1;
     this.simTimeSec += clampedDt;
     this.lastProcessedInputSeq = input.seq;
     this.timeOfDayHours = (this.timeOfDayHours + clampedDt * (24 / 7200)) % 24;
+  }
+
+  private triggerPlayerCrash(reason: CrashReason): void {
+    if (!this.player.alive) return;
+    this.player.alive = false;
+    this.player.health = 0;
+    this.player.velocity.x = 0;
+    this.player.velocity.y = 0;
+    this.player.velocity.z = 0;
+    this.crashReason = reason;
+    this.crashTimerSec = 0;
+    this.crashPos = [this.player.position.x, this.player.position.y, this.player.position.z];
+    this.activeWarnings = [];
+    this.incomingWarning = false;
+    this.pullUpWarning = false;
+    this.screenShake = 1.0;
+    this.pendingEvents.push({
+      kind: reason === 'OCEAN SPLASHDOWN' ? 'splashdown' : 'crash',
+      position: this.crashPos,
+      intensity: 2.6,
+    });
   }
 
   private damageGroundTarget(gt: GroundTarget, damage: number): void {
@@ -937,6 +1100,7 @@ export class SimulationWorld {
       this.score += pts * this.combo;
       this.creditsEarned += creds;
       this.screenShake = Math.min(1, this.screenShake + (isShip ? 0.55 : 0.35));
+      if (gt.kind === 'carrier') this.killCamTimerSec = 0.85;
       this.pendingEvents.push({
         kind: isShip ? 'ship-explosion' : 'explosion',
         position: [gt.position[0], gt.position[1] + (isShip ? 18 : 4), gt.position[2]],

@@ -4,8 +4,10 @@ import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { createSeededRng } from '../math/prng';
 import {
+  clamp,
   quatMultiplyInto,
   quatRotateVec3Into,
+  quatSlerpInto,
   type MutableQuat,
   type MutableVec3,
 } from '../math/quat';
@@ -47,7 +49,65 @@ import {
 } from './webgpuTypes';
 
 export type { QualityTier } from '../../shared/QualityTier';
-export type CameraViewMode = 'chase' | 'cockpit' | 'orbit';
+export type CameraViewMode = 'chase' | 'cockpit' | 'target' | 'orbit' | 'crash';
+
+function writeLookAtQuat(
+  eye: Vec3Tuple,
+  target: Vec3Tuple,
+  upHint: readonly [number, number, number],
+  out: MutableQuat,
+): void {
+  // RH Y-up camera looks along -Z, so local +Z points from target toward eye.
+  let zx = eye[0] - target[0];
+  let zy = eye[1] - target[1];
+  let zz = eye[2] - target[2];
+  const zLen = Math.max(Math.hypot(zx, zy, zz), 1e-5);
+  zx /= zLen; zy /= zLen; zz /= zLen;
+
+  let rx = upHint[1] * zz - upHint[2] * zy;
+  let ry = upHint[2] * zx - upHint[0] * zz;
+  let rz = upHint[0] * zy - upHint[1] * zx;
+  let rLen = Math.hypot(rx, ry, rz);
+  if (rLen < 1e-4) {
+    rx = 1; ry = 0; rz = 0; rLen = 1;
+  }
+  rx /= rLen; ry /= rLen; rz /= rLen;
+
+  const ux = zy * rz - zz * ry;
+  const uy = zz * rx - zx * rz;
+  const uz = zx * ry - zy * rx;
+
+  // Rotation matrix columns: right(r), up(u), back(z) -> unit quaternion [x, y, z, w].
+  const m00 = rx; const m01 = ux; const m02 = zx;
+  const m10 = ry; const m11 = uy; const m12 = zy;
+  const m20 = rz; const m21 = uz; const m22 = zz;
+  const trace = m00 + m11 + m22;
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1.0);
+    out.w = 0.25 / s;
+    out.x = (m21 - m12) * s;
+    out.y = (m02 - m20) * s;
+    out.z = (m10 - m01) * s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m00 - m11 - m22));
+    out.w = (m21 - m12) / s;
+    out.x = 0.25 * s;
+    out.y = (m01 + m10) / s;
+    out.z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m11 - m00 - m22));
+    out.w = (m02 - m20) / s;
+    out.x = (m01 + m10) / s;
+    out.y = 0.25 * s;
+    out.z = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m22 - m00 - m11));
+    out.w = (m10 - m01) / s;
+    out.x = (m02 + m20) / s;
+    out.y = (m12 + m21) / s;
+    out.z = 0.25 * s;
+  }
+}
 
 const SCENE_UNIFORM_BYTES = 240; // 60 floats (includes shadowViewProj)
 const ENTITY_UNIFORM_BYTES = 64;
@@ -185,6 +245,10 @@ export interface RenderFrameExtra {
   readonly cameraMode: CameraViewMode;
   readonly screenShake: number;
   readonly liveryIndex: 0 | 1 | 2;
+  readonly lockedTargetPos: Vec3Tuple | null;
+  readonly stallActive: boolean;
+  readonly crashPos: Vec3Tuple | null;
+  readonly crashTimerSec: number;
 }
 
 export interface ApexWebGpuRenderer {
@@ -607,8 +671,13 @@ export async function tryCreateApexWebGpuRenderer(
     const entData = new Float32Array(16);
     const camQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
     const camRenderQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
-    const camPitchDown: MutableQuat = { x: Math.sin(-0.10 * 0.5), y: 0, z: 0, w: Math.cos(-0.10 * 0.5) };
     const lastCamPos: MutableVec3 = { x: 0, y: 315, z: 650 };
+    const camSmoothedQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+    const camTargetQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+    const camPitchDown: MutableQuat = { x: Math.sin(-0.08 * 0.5), y: 0, z: 0, w: Math.cos(-0.08 * 0.5) };
+    let smoothDistBack = 21.5;
+    let smoothFovDeg = 60;
+    let camInitialized = false;
     const tmpRight: MutableVec3 = { x: 1, y: 0, z: 0 };
     const tmpBack: MutableVec3 = { x: 0, y: 0, z: 1 };
     const tmpUp: MutableVec3 = { x: 0, y: 1, z: 0 };
@@ -635,43 +704,101 @@ export async function tryCreateApexWebGpuRenderer(
 
         let camWorldPos: Vec3Tuple;
         let renderQT: [number, number, number, number];
+        const speedMps = Math.hypot(player.velocityMps[0], player.velocityMps[1], player.velocityMps[2]);
+        let desiredFovDeg = 60;
 
-        if (extra.cameraMode === 'orbit') {
-          // Steady hero view framed down the golden-hour alpine canyon (no camera wobble).
+        if (extra.cameraMode === 'crash' && extra.crashPos) {
+          // Dramatic orbiting Death / Crash Cam circling the blazing wreckage!
+          const ang = extra.crashTimerSec * 0.42 + 0.5;
+          const rad = 52 + Math.min(28, extra.crashTimerSec * 8);
+          camWorldPos = [
+            extra.crashPos[0] + Math.sin(ang) * rad,
+            extra.crashPos[1] + 24 + Math.min(18, extra.crashTimerSec * 4),
+            extra.crashPos[2] + Math.cos(ang) * rad,
+          ];
+          writeLookAtQuat(camWorldPos, [extra.crashPos[0], extra.crashPos[1] + 6, extra.crashPos[2]], [0, 1, 0], camTargetQuat);
+          renderQT = [camTargetQuat.x, camTargetQuat.y, camTargetQuat.z, camTargetQuat.w];
+          desiredFovDeg = 58;
+          camInitialized = false;
+        } else if (extra.cameraMode === 'orbit') {
+          // Title Screen hero flyover camera framed cleanly down the battle arena.
           camWorldPos = [player.positionMeters[0] - 8.5, player.positionMeters[1] + 2.4, player.positionMeters[2] + 25];
           const yaw = Math.atan2(-8.5, 25) * 0.5;
           const pitch = -0.10;
           const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
           const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
           renderQT = [cy * sp, sy * cp, -sy * sp, cy * cp];
+          desiredFovDeg = 60;
+          camInitialized = false;
         } else if (extra.cameraMode === 'cockpit') {
           renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
           quatRotateVec3Into(renderQT, 0, 1.55, -2.0, tmpUp);
           camWorldPos = [player.positionMeters[0] + tmpUp.x, player.positionMeters[1] + tmpUp.y, player.positionMeters[2] + tmpUp.z];
+          desiredFovDeg = clamp(62 + (speedMps - 180) * 0.025, 60, 72);
+          camInitialized = false;
+        } else if (extra.cameraMode === 'target' && extra.lockedTargetPos) {
+          // Ace Combat-style Target Tracking Camera!
+          camQuat.x = player.orientationQuat[0]; camQuat.y = player.orientationQuat[1];
+          camQuat.z = player.orientationQuat[2]; camQuat.w = player.orientationQuat[3];
+          quatRotateVec3Into([camQuat.x, camQuat.y, camQuat.z, camQuat.w], 0, 0, 1, tmpBack);
+          quatRotateVec3Into([camQuat.x, camQuat.y, camQuat.z, camQuat.w], 0, 1, 0, tmpUp);
+          // Target Track Camera anchored relative to player (ZERO runaway world-position lag!)
+          const desiredEye: Vec3Tuple = [
+            player.positionMeters[0] + tmpBack.x * 22 + tmpUp.x * 5.6,
+            player.positionMeters[1] + tmpBack.y * 22 + tmpUp.y * 5.6,
+            player.positionMeters[2] + tmpBack.z * 22 + tmpUp.z * 5.6,
+          ];
+          writeLookAtQuat(desiredEye, extra.lockedTargetPos, [tmpUp.x, tmpUp.y, tmpUp.z], camTargetQuat);
+          if (!camInitialized) {
+            camSmoothedQuat.x = camTargetQuat.x; camSmoothedQuat.y = camTargetQuat.y; camSmoothedQuat.z = camTargetQuat.z; camSmoothedQuat.w = camTargetQuat.w;
+            camInitialized = true;
+          } else {
+            quatSlerpInto([camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w], [camTargetQuat.x, camTargetQuat.y, camTargetQuat.z, camTargetQuat.w], 0.22, camSmoothedQuat);
+          }
+          camWorldPos = desiredEye;
+          renderQT = [camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w];
+          desiredFovDeg = 60;
         } else {
-          // Rock-steady chase camera locked cleanly behind the aircraft (zero shake, zero sway, fixed FOV).
+          // Researched Ace Combat / Sky Fighter 3D Spring-Arm Chase Camera:
+          // Anchored to aircraft-relative offset (ZERO framerate-dependent runaway distance lag!)
+          // while smoothly SLERPing attitude & subtle pullback kick under afterburner + speed-scaled FOV!
           camQuat.x = player.orientationQuat[0];
           camQuat.y = player.orientationQuat[1];
           camQuat.z = player.orientationQuat[2];
           camQuat.w = player.orientationQuat[3];
           quatMultiplyInto(camQuat, camPitchDown, camRenderQuat);
           const camQT: [number, number, number, number] = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
-          renderQT = [camRenderQuat.x, camRenderQuat.y, camRenderQuat.z, camRenderQuat.w];
           quatRotateVec3Into(camQT, 0, 0, 1, tmpBack);
           quatRotateVec3Into(camQT, 0, 1, 0, tmpUp);
           quatRotateVec3Into(camQT, 1, 0, 0, tmpRight);
-          camWorldPos = [
-            player.positionMeters[0] + tmpBack.x * 26 + tmpUp.x * 7.2,
-            player.positionMeters[1] + tmpBack.y * 26 + tmpUp.y * 7.2,
-            player.positionMeters[2] + tmpBack.z * 26 + tmpUp.z * 7.2,
+          // Smooth local pullback kick (bounded 20..25m at ANY framerate!).
+          const targetDistBack = 21.0 + clamp((speedMps - 240) * 0.015, -1.0, 3.8);
+          smoothDistBack += (targetDistBack - smoothDistBack) * 0.14;
+          const desiredEye: Vec3Tuple = [
+            player.positionMeters[0] + tmpBack.x * smoothDistBack + tmpUp.x * 5.2,
+            player.positionMeters[1] + tmpBack.y * smoothDistBack + tmpUp.y * 5.2,
+            player.positionMeters[2] + tmpBack.z * smoothDistBack + tmpUp.z * 5.2,
           ];
+          if (!camInitialized) {
+            camSmoothedQuat.x = camRenderQuat.x; camSmoothedQuat.y = camRenderQuat.y; camSmoothedQuat.z = camRenderQuat.z; camSmoothedQuat.w = camRenderQuat.w;
+            camInitialized = true;
+          } else {
+            quatSlerpInto([camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w], [camRenderQuat.x, camRenderQuat.y, camRenderQuat.z, camRenderQuat.w], 0.28, camSmoothedQuat);
+          }
+          // Subtle aerodynamic buffet shudder ONLY during stall or crash shock!
+          const buffet = extra.stallActive ? 0.24 : extra.screenShake > 0.45 ? 0.18 : 0;
+          const bx = buffet > 0 ? Math.sin(snapshot.simTimeSec * 61.3) * buffet : 0;
+          const by = buffet > 0 ? Math.cos(snapshot.simTimeSec * 73.7) * buffet : 0;
+          camWorldPos = [desiredEye[0] + bx, desiredEye[1] + by, desiredEye[2]];
+          renderQT = [camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w];
+          desiredFovDeg = clamp(58 + (speedMps - 180) * 0.036, 56, 70);
         }
 
+        smoothFovDeg += (desiredFovDeg - smoothFovDeg) * 0.12;
         lastCamPos.x = camWorldPos[0]; lastCamPos.y = camWorldPos[1]; lastCamPos.z = camWorldPos[2];
         const aspect = width / Math.max(1, height);
 
-        // Fixed 60 deg FOV keeps the camera rock-still without disorienting pulsing.
-        writeCameraRelativeViewProj(renderQT, (60 * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
+        writeCameraRelativeViewProj(renderQT, (smoothFovDeg * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
         writeSunOrthoViewProj(snapshot.atmosphere.sunDirection, 2100, 100, 5600, sceneData, 16);
         const sunNdc = projectDirectionToNdc(snapshot.atmosphere.sunDirection, sceneData);
         const qCfg = QUALITY_TIER_BUDGETS[renderer.quality];
@@ -742,7 +869,7 @@ export async function tryCreateApexWebGpuRenderer(
         if (gateCount > 0) device.queue.writeBuffer(gateInstBuf, 0, gateInstData, 0, gateCount * 8);
 
         const playerLivery = LIVERY_PRESETS[extra.liveryIndex] ?? LIVERY_PRESETS[0]!;
-        const startIdx = extra.cameraMode === 'cockpit' ? 1 : 0;
+        const startIdx = extra.cameraMode === 'cockpit' || (extra.cameraMode === 'crash' && !player.alive) ? 1 : 0;
         const drawCount = Math.min(snapshot.entities.length, MAX_RENDER_ENTITIES);
         for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];

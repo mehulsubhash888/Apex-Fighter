@@ -167,6 +167,51 @@
         backdrop-filter: blur(6px);
       }
       #pause-btn:hover { background: rgba(14, 116, 144, 0.72); }
+      #cam-chip {
+        pointer-events: auto;
+        cursor: pointer;
+        position: fixed;
+        top: 14px;
+        left: 74px;
+        border: 1px solid rgba(125, 246, 255, 0.45);
+        background: rgba(10, 34, 54, 0.62);
+        color: #e8ffff;
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        padding: 6px 12px;
+        border-radius: 6px;
+        backdrop-filter: blur(6px);
+      }
+      #cam-chip:hover { background: rgba(14, 116, 144, 0.78); }
+      .crash-badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 6px;
+        background: rgba(220, 38, 38, 0.24);
+        border: 1px solid rgba(255, 100, 100, 0.7);
+        color: #ff9999;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        margin-bottom: 12px;
+      }
+      .debrief-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+      .debrief-cell {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(12, 36, 58, 0.7);
+        border: 1px solid rgba(125, 246, 255, 0.2);
+      }
+      .debrief-lbl { font-size: 10px; color: rgba(200, 238, 255, 0.68); letter-spacing: 0.08em; }
+      .debrief-val { font-family: ui-monospace, monospace; font-size: 15px; font-weight: 800; color: #ffffff; }
 
       /* Slanted Glass Weapon Slots along Curved Arcs */
       .hud-slot {
@@ -396,6 +441,7 @@
     <!-- In-Flight Interactive Ergonomic HUD Controls -->
     <div id="hud-chrome" class="hidden">
       <button id="pause-btn" type="button" aria-label="Pause">||</button>
+      <button id="cam-chip" type="button" aria-label="Switch Camera">CAM: CHASE [C]</button>
 
       <button id="slot-flare" class="hud-slot" type="button" aria-label="Deploy Flares">
         <span class="slot-count" id="cnt-flare">2</span>
@@ -452,14 +498,15 @@
       <div class="sortie-row">
         <button id="sortie-ocean" class="sortie-pill active" type="button">OCEAN STRIKE</button>
         <button id="sortie-canyon" class="sortie-pill" type="button">SUNSET CANYON</button>
+        <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
       </div>
       <div class="action-row">
         <button id="play-btn" type="button">LAUNCH SORTIE</button>
         <button id="hangar-open-btn" type="button">HANGAR · $<span id="title-credits">0</span></button>
       </div>
-      <div class="controls-strip">
-        <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Rudder Turn</span>
-        <span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>X</kbd> Flares</span>
+      <div class="controls-strip" id="title-ctrl-hint">
+        <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span>
+        <span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>C</kbd> Cam · <kbd>V</kbd> Lock</span>
       </div>
     </div>
 
@@ -476,6 +523,7 @@
           <button id="pause-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
           <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
           <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
+          <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
           <button id="shard-btn" class="menu-btn" type="button">MODE: SOLO OFFLINE</button>
           <button id="switch-sortie-btn" class="menu-btn" type="button">SWITCH TO SUNSET CANYON</button>
         </div>
@@ -493,6 +541,24 @@
         <div class="upg-sub" style="margin-top:6px;">AIRCRAFT LIVERY</div>
         <div id="hangar-liveries" class="livery-row"></div>
         <button id="hangar-close-btn" class="menu-btn primary" style="width:100%;" type="button">DONE</button>
+      </div>
+    </div>
+
+    <!-- Mission Failed / Crash Debrief Modal -->
+    <div id="crash-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="text-align:center;">
+        <h2 style="margin:0 0 8px; letter-spacing:0.16em; color:#ff6b6b;">MISSION FAILED</h2>
+        <div id="crash-reason-badge" class="crash-badge">OCEAN SPLASHDOWN</div>
+        <div class="debrief-grid">
+          <div class="debrief-cell"><div class="debrief-lbl">SCORE</div><div id="db-score" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TARGETS</div><div id="db-hits" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">AIRBORNE</div><div id="db-time" class="debrief-val">0s</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">MAX G / MACH</div><div id="db-gm" class="debrief-val">1.0G / M0.8</div></div>
+        </div>
+        <div class="menu-list">
+          <button id="retry-btn" class="menu-btn primary" type="button">RETRY SORTIE [R]</button>
+          <button id="crash-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+        </div>
       </div>
     </div>
 

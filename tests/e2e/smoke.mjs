@@ -64,45 +64,49 @@ try {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2600);
+  await page.waitForTimeout(2400);
 
-  // 1) Ocean Strike Title Screen over live fleet battle + burning rig!
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_title.png') });
+  // 1) Title screen with new Control Mode toggle!
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
-  // 2) Launch Sortie -> curved glass HUD, sweeping radar, firing weapons!
+  // 2) Spring-arm Chase Camera + FPM Velocity Vector + G/AoA/Fuel HUD!
   await page.click('#play-btn');
-  await page.waitForTimeout(700);
-  await page.keyboard.down('KeyS');
-  await page.waitForTimeout(220);
-  await page.keyboard.up('KeyS');
+  await page.waitForTimeout(600);
   await page.keyboard.down('KeyD');
-  await page.waitForTimeout(180);
-  await page.keyboard.down('Space');
-  await page.keyboard.press('KeyK'); // Launch AGM-65 anti-ship!
-  await page.keyboard.press('KeyJ'); // Launch AIM-9!
-  await page.waitForTimeout(600);
-  await page.keyboard.up('Space');
+  await page.waitForTimeout(220);
   await page.keyboard.up('KeyD');
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_combat.png') });
+  await page.keyboard.press('KeyK');
+  await page.waitForTimeout(380);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_chase_hud.png') });
 
-  // 3) Pause Modal + Hangar Modal!
-  await page.click('#pause-btn');
-  await page.waitForTimeout(350);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_pause.png') });
+  // 3) Cockpit FPV with real Pitch Ladder + Velocity Vector!
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(450);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_cockpit.png') });
 
-  await page.click('#pause-hangar-btn');
-  await page.waitForTimeout(350);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_hangar.png') });
-  await page.click('#hangar-close-btn');
-  await page.waitForTimeout(200);
+  // 4) Switch back to Chase (cockpit -> lock -> chase), dive steeply until crash or screenshot mid-dive!
+  await page.keyboard.press('KeyC');
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(300);
+  await page.keyboard.down('KeyS');
+  await page.waitForTimeout(2200);
+  await page.keyboard.up('KeyS');
+  await page.waitForTimeout(1600);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_pullup_dive.png') });
+  const crashInfo = await page.evaluate(() => ({
+    hidden: document.getElementById('crash-modal')?.classList.contains('hidden'),
+    reason: document.getElementById('crash-reason-badge')?.textContent,
+    pauseHidden: document.getElementById('pause-modal')?.classList.contains('hidden'),
+    hudHidden: document.getElementById('hud-chrome')?.classList.contains('hidden'),
+  }));
+  console.log('CRASH_STATE_CHECK_1:', JSON.stringify(crashInfo));
+  await page.waitForSelector('#crash-modal:not(.hidden)', { state: 'visible', timeout: 30000 });
+  await page.waitForTimeout(500);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_crash_debrief.png') });
 
-  // 4) Switch cleanly to Sunset Canyon sortie, wait for modal auto-close, & verify F3 telemetry!
-  await page.click('#switch-sortie-btn');
-  await page.waitForSelector('#pause-modal.hidden', { state: 'attached', timeout: 25000 });
-  await page.waitForTimeout(900);
-  await page.keyboard.press('F3');
-  await page.waitForTimeout(600);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'canyon_sunset.png') });
+  // Verify Retry cleanly recovers!
+  await page.click('#retry-btn');
+  await page.waitForTimeout(450);
 
   console.log('RELATIVE_PATHS_OK: true');
   console.log('CONSOLE_ERRORS:', consoleErrors.length, JSON.stringify(consoleErrors));
