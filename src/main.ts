@@ -140,12 +140,6 @@ async function boot(): Promise<void> {
   let showDebug = false;
   let shardLoopbackActive = false;
 
-  // Mouse steering is opt-in (Tab) so it NEVER fights WASD / Arrow keyboard flight!
-  let mouseAimEnabled = false;
-  let mouseNormX = 0;
-  let mouseNormY = 0;
-  let mouseDownLeft = false;
-
   const keys = new Set<string>();
   let throttle = world.player.throttle;
   let afterburner = true;
@@ -161,12 +155,11 @@ async function boot(): Promise<void> {
   };
   playBtn?.addEventListener('click', startPlay);
 
-  const BLOCK_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
+  const BLOCK_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
   window.addEventListener('keydown', (e) => {
     if (BLOCK_KEYS.has(e.code)) e.preventDefault();
     audio.unlock();
     if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) { startPlay(); return; }
-    if (e.code === 'Tab' && !e.repeat) mouseAimEnabled = !mouseAimEnabled;
     if (e.code === 'KeyF' && !e.repeat) afterburner = !afterburner;
     if (e.code === 'KeyM' && !e.repeat) audio.muted = !audio.muted;
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
@@ -200,21 +193,6 @@ async function boot(): Promise<void> {
     keys.add(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
-
-  window.addEventListener('mousemove', (e) => {
-    if (!isPlaying || !mouseAimEnabled) return;
-    mouseNormX = Math.max(-1, Math.min(1, (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1));
-    mouseNormY = Math.max(-1, Math.min(1, (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1));
-  });
-  window.addEventListener('mouseleave', () => { mouseDownLeft = false; });
-  window.addEventListener('mousedown', (e) => {
-    if (!isPlaying) return;
-    audio.unlock();
-    if (e.button === 0) mouseDownLeft = true;
-    else if (e.button === 2) { if (world.fireMissile()) audio.playMissileLaunch(); }
-  });
-  window.addEventListener('mouseup', (e) => { if (e.button === 0) mouseDownLeft = false; });
-  window.addEventListener('contextmenu', (e) => { if (isPlaying) e.preventDefault(); });
 
   const resize = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -253,7 +231,7 @@ async function boot(): Promise<void> {
       if (keys.has('ShiftLeft') || keys.has('ShiftRight')) throttle = Math.min(1, throttle + 0.45 * clampedFrameDt);
       if (keys.has('ControlLeft') || keys.has('ControlRight')) throttle = Math.max(0.25, throttle - 0.45 * clampedFrameDt);
       if (keys.has('KeyT')) world.advanceTimeOfDay(clampedFrameDt * 2.5);
-      if (mouseDownLeft || keys.has('Space')) { if (world.fireCannon()) audio.playCannonShot(); }
+      if (keys.has('Space')) { if (world.fireCannon()) audio.playCannonShot(); }
     }
 
     // W / ArrowUp = +1 (CLIMB UP), S / ArrowDown = -1 (DIVE DOWN), A/D/Left/Right = BANK.
@@ -262,8 +240,6 @@ async function boot(): Promise<void> {
       pitchCmd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
       rollCmd = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
       yawCmd = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
-      if (mouseAimEnabled && pitchCmd === 0 && Math.abs(mouseNormY) > 0.08) pitchCmd = -mouseNormY;
-      if (mouseAimEnabled && rollCmd === 0 && Math.abs(mouseNormX) > 0.08) rollCmd = mouseNormX;
     } else {
       // Gentle scenic valley cruise during Title Screen flyover!
       pitchCmd = Math.sin(world.simTimeSec * 0.4) * 0.08;
@@ -337,8 +313,6 @@ async function boot(): Promise<void> {
       muted: audio.muted, showDebug, isPlaying,
       gates: world.gates, groundTargets: world.groundTargets,
       projectWorld: (pos) => renderer ? renderer.projectWorld(pos, hudCanvas.width, hudCanvas.height) : { x: 0, y: 0, visible: false },
-      mouseAimActive: isPlaying && mouseAimEnabled,
-      mouseNormX, mouseNormY,
     });
     requestAnimationFrame(frame);
   };

@@ -33,9 +33,6 @@ export interface HudRenderMeta {
   readonly gates: readonly SkyGate[];
   readonly groundTargets: readonly GroundTarget[];
   readonly projectWorld: (pos: Vec3Tuple) => ProjectedPoint;
-  readonly mouseAimActive: boolean;
-  readonly mouseNormX: number;
-  readonly mouseNormY: number;
 }
 
 /** Sleek Ace-Combat style diegetic HUD (debug telemetry tucked behind F3). */
@@ -172,14 +169,6 @@ export function renderHudOverlay(
     ctx.stroke();
   }
 
-  // Subtle mouse-aim indicator ring when actively steering with mouse.
-  if (meta.mouseAimActive) {
-    const mx = cx + meta.mouseNormX * (width * 0.36);
-    const my = cy + meta.mouseNormY * (height * 0.36);
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(mx, my, 9, 0, Math.PI * 2); ctx.stroke();
-  }
-
   // Top Compass Tape.
   ctx.save();
   ctx.fillStyle = 'rgba(6, 16, 26, 0.42)';
@@ -239,7 +228,7 @@ export function renderHudOverlay(
   ctx.fillRect(bx + 10, by + 26, Math.max(0, 220 * (entity.health / 100)), 8);
   ctx.fillStyle = 'rgba(216,255,244,0.75)';
   ctx.font = '10px ui-monospace, SFMono-Regular, Consolas, monospace';
-  ctx.fillText(`Tab Mouse  C Cam  N Shard  F3 Info`, bx + 10, by + 44);
+  ctx.fillText(`C Cam  N Shard  T Sun  M Mute  F3 Info`, bx + 10, by + 44);
 
   // Optional Developer Telemetry Panel (toggled via F3).
   if (meta.showDebug) {
