@@ -118,8 +118,8 @@ export function stepFighter6Dof(
   }
 
   let targetWx = pitchCmd * spec.pitchRateMaxRadPerSec * 0.92;
-  let targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.1;
-  let targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.82;
+  let targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.45;
+  let targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.72;
 
   // Gentle auto-level roll when pilot releases roll controls (Ace-Combat style comfort!).
   if (Math.abs(rollCmd) < 0.02 && _upWorld.y > 0.25) {

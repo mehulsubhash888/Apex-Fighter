@@ -1,15 +1,17 @@
 import { JetAudioEngine } from './audio/jetAudio';
 import { LoopbackShardTransport, PredictionClient } from './net/predictionClient';
 import { SpatialShardServer } from './net/shardServer';
+import { createPlatformAdapter } from './platform/index';
 import { createTerrainHeightSampler } from './render/clipmapMesh';
 import { renderHudOverlay } from './render/fallbackHud';
 import { ParticlePool } from './render/particlePool';
-import { tryCreateApexWebGpuRenderer, type CameraViewMode, type QualityTier } from './render/renderer';
+import { tryCreateApexWebGpuRenderer, type CameraViewMode } from './render/renderer';
 import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC } from './sim/constants';
 import type { PilotInput } from './sim/flight';
 import { SimulationWorld } from './sim/world';
 import { WorldBakeClient } from './workers/bakeClient';
+import type { QualityTier } from '../shared/QualityTier';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
@@ -113,6 +115,9 @@ async function boot(): Promise<void> {
   });
   const predictor = new PredictionClient('player-1', 0.85, terrainHeightAt);
 
+  const platform = createPlatformAdapter();
+  await platform.init();
+
   const renderer = await tryCreateApexWebGpuRenderer(
     gpuCanvas,
     terrain.heights,
@@ -133,8 +138,9 @@ async function boot(): Promise<void> {
   const particles = new ParticlePool();
   const audio = new JetAudioEngine();
 
-  let quality: QualityTier = renderer?.quality ?? 'high';
+  let quality: QualityTier = renderer?.quality ?? platform.recommendedQuality;
   let isPlaying = false;
+  let firstInputFired = false;
   let cameraMode: CameraViewMode = 'orbit';
   let preferredCam: CameraViewMode = 'chase';
   let showDebug = false;
@@ -160,6 +166,10 @@ async function boot(): Promise<void> {
     if (BLOCK_KEYS.has(e.code)) e.preventDefault();
     audio.unlock();
     if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) { startPlay(); return; }
+    if (isPlaying && !firstInputFired) {
+      firstInputFired = true;
+      platform.gameplayStart();
+    }
     if (e.code === 'KeyF' && !e.repeat) afterburner = !afterburner;
     if (e.code === 'KeyM' && !e.repeat) audio.muted = !audio.muted;
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
@@ -187,9 +197,9 @@ async function boot(): Promise<void> {
       afterburner = true;
       predictor.clear();
     }
-    if (e.code === 'Digit1') { quality = 'low'; if (renderer) renderer.quality = quality; }
-    else if (e.code === 'Digit2') { quality = 'medium'; if (renderer) renderer.quality = quality; }
-    else if (e.code === 'Digit3') { quality = 'high'; if (renderer) renderer.quality = quality; }
+    if (e.code === 'Digit1') { quality = 'portal-fast'; if (renderer) renderer.quality = quality; }
+    else if (e.code === 'Digit2') { quality = 'standard'; if (renderer) renderer.quality = quality; }
+    else if (e.code === 'Digit3') { quality = 'cinema'; if (renderer) renderer.quality = quality; }
     keys.add(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -204,7 +214,7 @@ async function boot(): Promise<void> {
   resize();
   window.addEventListener('resize', resize);
   window.addEventListener('beforeunload', () => {
-    renderer?.dispose(); baker.dispose(); loopback.dispose(); audio.dispose();
+    platform.dispose(); renderer?.dispose(); baker.dispose(); loopback.dispose(); audio.dispose();
   });
 
   // Pre-seed beautiful sweeping opening trails during boot!
@@ -234,12 +244,17 @@ async function boot(): Promise<void> {
       if (keys.has('Space')) { if (world.fireCannon()) audio.playCannonShot(); }
     }
 
-    // W / ArrowUp = +1 (CLIMB UP), S / ArrowDown = -1 (DIVE DOWN), A/D/Left/Right = BANK.
+    // W / ArrowUp = +1 (CLIMB UP), S / ArrowDown = -1 (DIVE DOWN).
+    // A / ArrowLeft = rudder turn LEFT (+yaw) + gentle left bank.
+    // D / ArrowRight = rudder turn RIGHT (-yaw) + gentle right bank.
     let pitchCmd = 0; let rollCmd = 0; let yawCmd = 0;
     if (isPlaying) {
+      const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft');
+      const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
+      const turnDir = (leftHeld ? 1 : 0) - (rightHeld ? 1 : 0);
       pitchCmd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      rollCmd = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      yawCmd = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
+      yawCmd = Math.max(-1, Math.min(1, turnDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
+      rollCmd = -turnDir * 0.42;
     } else {
       // Gentle scenic valley cruise during Title Screen flyover!
       pitchCmd = Math.sin(world.simTimeSec * 0.4) * 0.08;

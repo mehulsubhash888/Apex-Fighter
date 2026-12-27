@@ -27,3 +27,14 @@ trigger: always_on
 - Probe WebGPU limits/features at startup; fall back cleanly across quality tiers (and degrade optional post-FX/sample counts) before failing hard.
 - Verify pure simulation, quaternion math, erosion determinism, WFC solvability, and snapshot round-trips with Vitest.
 - Verify browser boot, WebGPU/fallback initialization, and frame health with Playwright smoke tests once a browser binary is approved and installed.
+
+## Portal Build Profile (Poki & CrazyGames)
+- **Rendering tiers (`QualityTier`):** `'portal-fast' | 'standard' | 'cinema'` (`shared/QualityTier.ts`).
+  - WebGPU primary; **WebGL2 first-class fallback** planned for Firefox/Safari/older mobile browsers (never hard-lock portal players out).
+  - Support offline-baked **Hydraulic Erosion** and **Image-Based Lighting** payloads to reduce mobile boot time when needed.
+  - Disable or simplify **Crepuscular Rays** and bloom on `'portal-fast'` tiers; scale shadow map resolution (`0 / 1024 / 2048`) and forest instances cleanly.
+- **Compliance & isolation:**
+  - 16:9 responsive scaling, fast initial entry (`< 50 MB` Basic Launch / `< 20 MB` mobile target), relative asset paths (`base: './'`).
+  - Guard all `localStorage` access with `try/catch` (`createSafeStorage`).
+  - No custom fullscreen buttons (let Poki/CrazyGames own fullscreen chrome).
+  - Zero unapproved external network calls; isolate all SDK lifecycle hooks (`gameplayStart` on first input with no double fires, `gameplayStop`, ad hooks) strictly inside `src/platform/` (`standalone`, `poki`, `crazygames`). Zero SDK imports inside `src/sim/` or `src/render/`.

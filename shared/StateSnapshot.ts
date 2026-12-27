@@ -1,3 +1,5 @@
+export type { QualityTier } from './QualityTier';
+
 export const STATE_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 
 /** Right-handed Y-up vector in meters (or m/s / rad/s per field name). */

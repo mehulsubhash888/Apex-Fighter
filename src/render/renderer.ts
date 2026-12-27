@@ -1,3 +1,4 @@
+import { QUALITY_TIER_BUDGETS, type QualityTier } from '../../shared/QualityTier';
 import type { StateSnapshot, Vec3Tuple } from '../../shared/StateSnapshot';
 import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
@@ -5,7 +6,6 @@ import { createSeededRng } from '../math/prng';
 import {
   quatMultiplyInto,
   quatRotateVec3Into,
-  quatSlerpInto,
   type MutableQuat,
   type MutableVec3,
 } from '../math/quat';
@@ -42,14 +42,8 @@ import {
   type NavigatorGpuLike,
 } from './webgpuTypes';
 
-export type QualityTier = 'low' | 'medium' | 'high';
+export type { QualityTier } from '../../shared/QualityTier';
 export type CameraViewMode = 'chase' | 'cockpit' | 'orbit';
-
-const QUALITY_CONFIG: Record<QualityTier, { readonly shaftSteps: number; readonly ringCount: number }> = {
-  low: { shaftSteps: 0, ringCount: 3 },
-  medium: { shaftSteps: 10, ringCount: 4 },
-  high: { shaftSteps: 18, ringCount: 4 },
-};
 
 const SCENE_UNIFORM_BYTES = 240; // 60 floats (includes shadowViewProj)
 const ENTITY_UNIFORM_BYTES = 64;
@@ -551,7 +545,7 @@ export async function tryCreateApexWebGpuRenderer(
 
     const renderer: ApexWebGpuRenderer = {
       backend: 'webgpu',
-      quality: 'high',
+      quality: 'cinema',
       lastIblBakeTod: null,
       projectWorld(pos, width, height) {
         return projectWorldPoint(pos, [lastCamPos.x, lastCamPos.y, lastCamPos.z], sceneData, width, height);
@@ -571,25 +565,25 @@ export async function tryCreateApexWebGpuRenderer(
 
         let camWorldPos: Vec3Tuple;
         let renderQT: [number, number, number, number];
-        const shakeX = extra.screenShake > 0.01 ? Math.sin(snapshot.simTimeSec * 91.0) * extra.screenShake * 0.8 : 0;
-        const shakeY = extra.screenShake > 0.01 ? Math.cos(snapshot.simTimeSec * 113.0) * extra.screenShake * 0.65 : 0;
 
         if (extra.cameraMode === 'orbit') {
-          // Poster-worthy golden-hour hero framing keeping the fighter crisp above APEX-HTML5!
-          const sway = Math.sin(snapshot.simTimeSec * 0.32) * 5.0;
-          camWorldPos = [player.positionMeters[0] + sway - 8.5, player.positionMeters[1] + 2.4, player.positionMeters[2] + 25];
-          const yaw = Math.atan2(sway - 8.5, 25) * 0.5;
+          // Steady hero view framed down the golden-hour alpine canyon (no camera wobble).
+          camWorldPos = [player.positionMeters[0] - 8.5, player.positionMeters[1] + 2.4, player.positionMeters[2] + 25];
+          const yaw = Math.atan2(-8.5, 25) * 0.5;
           const pitch = -0.10;
           const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
           const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
           renderQT = [cy * sp, sy * cp, -sy * sp, cy * cp];
         } else if (extra.cameraMode === 'cockpit') {
-          quatSlerpInto([camQuat.x, camQuat.y, camQuat.z, camQuat.w], player.orientationQuat, 0.5, camQuat);
-          renderQT = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
+          renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
           quatRotateVec3Into(renderQT, 0, 1.55, -2.0, tmpUp);
-          camWorldPos = [player.positionMeters[0] + tmpUp.x + shakeX * 0.2, player.positionMeters[1] + tmpUp.y + shakeY * 0.2, player.positionMeters[2] + tmpUp.z];
+          camWorldPos = [player.positionMeters[0] + tmpUp.x, player.positionMeters[1] + tmpUp.y, player.positionMeters[2] + tmpUp.z];
         } else {
-          quatSlerpInto([camQuat.x, camQuat.y, camQuat.z, camQuat.w], player.orientationQuat, 0.16, camQuat);
+          // Rock-steady chase camera locked cleanly behind the aircraft (zero shake, zero sway, fixed FOV).
+          camQuat.x = player.orientationQuat[0];
+          camQuat.y = player.orientationQuat[1];
+          camQuat.z = player.orientationQuat[2];
+          camQuat.w = player.orientationQuat[3];
           quatMultiplyInto(camQuat, camPitchDown, camRenderQuat);
           const camQT: [number, number, number, number] = [camQuat.x, camQuat.y, camQuat.z, camQuat.w];
           renderQT = [camRenderQuat.x, camRenderQuat.y, camRenderQuat.z, camRenderQuat.w];
@@ -597,21 +591,20 @@ export async function tryCreateApexWebGpuRenderer(
           quatRotateVec3Into(camQT, 0, 1, 0, tmpUp);
           quatRotateVec3Into(camQT, 1, 0, 0, tmpRight);
           camWorldPos = [
-            player.positionMeters[0] + tmpBack.x * 26 + tmpUp.x * 7.2 + shakeX,
-            player.positionMeters[1] + tmpBack.y * 26 + tmpUp.y * 7.2 + shakeY,
+            player.positionMeters[0] + tmpBack.x * 26 + tmpUp.x * 7.2,
+            player.positionMeters[1] + tmpBack.y * 26 + tmpUp.y * 7.2,
             player.positionMeters[2] + tmpBack.z * 26 + tmpUp.z * 7.2,
           ];
         }
 
         lastCamPos.x = camWorldPos[0]; lastCamPos.y = camWorldPos[1]; lastCamPos.z = camWorldPos[2];
-        const dynamicFovDeg = 60 + Math.max(0, player.vfx.mach - 0.72) * 20 + (player.vfx.afterburner ? 3.5 : 0);
         const aspect = width / Math.max(1, height);
 
-        // Camera viewProj [0..15] + Directional Sun Ortho Shadow viewProj [16..31].
-        writeCameraRelativeViewProj(renderQT, (dynamicFovDeg * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
+        // Fixed 60 deg FOV keeps the camera rock-still without disorienting pulsing.
+        writeCameraRelativeViewProj(renderQT, (60 * Math.PI) / 180, aspect, 0.5, 48000, sceneData, 0);
         writeSunOrthoViewProj(snapshot.atmosphere.sunDirection, 2100, 100, 5600, sceneData, 16);
         const sunNdc = projectDirectionToNdc(snapshot.atmosphere.sunDirection, sceneData);
-        const qCfg = QUALITY_CONFIG[renderer.quality];
+        const qCfg = QUALITY_TIER_BUDGETS[renderer.quality];
 
         sceneData[32] = camWorldPos[0]; sceneData[33] = camWorldPos[1]; sceneData[34] = camWorldPos[2]; sceneData[35] = snapshot.simTimeSec;
         sceneData[36] = snapshot.atmosphere.sunDirection[0]; sceneData[37] = snapshot.atmosphere.sunDirection[1]; sceneData[38] = snapshot.atmosphere.sunDirection[2]; sceneData[39] = snapshot.atmosphere.timeOfDayHours;

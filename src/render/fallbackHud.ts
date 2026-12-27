@@ -250,7 +250,7 @@ export function renderHudOverlay(
     ].forEach((l, i) => ctx.fillText(l, 26, 34 + i * 16));
   }
 
-  // Bottom-right sleek circular tactical radar & spatial shard grid.
+  // Bottom-right HEADING-UP rotating tactical radar (player arrow stays FIXED pointing straight UP!).
   const rSize = 142;
   const rx = width - rSize - 16;
   const ry = height - rSize - 16;
@@ -269,25 +269,37 @@ export function renderHudOverlay(
   ctx.beginPath(); ctx.arc(rcx, rcy, rSize * 0.25, 0, Math.PI * 2); ctx.stroke();
 
   const px = entity.positionMeters[0]; const pz = entity.positionMeters[2];
+  // Rotate entire world map around radar center by -headingRad so forward is ALWAYS straight UP.
+  ctx.save();
+  ctx.translate(rcx, rcy);
+  ctx.rotate(-headingRad);
+
   ctx.strokeStyle = 'rgba(92, 184, 255, 0.24)';
-  for (let c = Math.floor((px - rangeMeters) / SHARD_CELL_XZ_METERS); c <= Math.floor((px + rangeMeters) / SHARD_CELL_XZ_METERS); c++) {
-    const sx = rcx + (c * SHARD_CELL_XZ_METERS - px) * scale;
-    ctx.beginPath(); ctx.moveTo(sx, ry); ctx.lineTo(sx, ry + rSize); ctx.stroke();
+  const gridSpan = Math.ceil(rangeMeters * 1.45 / SHARD_CELL_XZ_METERS) * SHARD_CELL_XZ_METERS;
+  for (let c = Math.floor((px - gridSpan) / SHARD_CELL_XZ_METERS); c <= Math.floor((px + gridSpan) / SHARD_CELL_XZ_METERS); c++) {
+    const sx = (c * SHARD_CELL_XZ_METERS - px) * scale;
+    ctx.beginPath(); ctx.moveTo(sx, -rSize); ctx.lineTo(sx, rSize); ctx.stroke();
   }
-  for (let c = Math.floor((pz - rangeMeters) / SHARD_CELL_XZ_METERS); c <= Math.floor((pz + rangeMeters) / SHARD_CELL_XZ_METERS); c++) {
-    const sy = rcy + (c * SHARD_CELL_XZ_METERS - pz) * scale;
-    ctx.beginPath(); ctx.moveTo(rx, sy); ctx.lineTo(rx + rSize, sy); ctx.stroke();
+  for (let c = Math.floor((pz - gridSpan) / SHARD_CELL_XZ_METERS); c <= Math.floor((pz + gridSpan) / SHARD_CELL_XZ_METERS); c++) {
+    const sy = (c * SHARD_CELL_XZ_METERS - pz) * scale;
+    ctx.beginPath(); ctx.moveTo(-rSize, sy); ctx.lineTo(rSize, sy); ctx.stroke();
   }
 
+  // Rotating North marker ("N") on map edge so orientation is unmistakable.
+  ctx.fillStyle = '#ffdf80';
+  ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('N', 0, -rSize * 0.41);
+
   // Airbase square.
-  const bxBase = rcx + (meta.wfcManifest.worldOriginMeters[0] - px) * scale;
-  const bzBase = rcy + (meta.wfcManifest.worldOriginMeters[2] - pz) * scale;
+  const bxBase = (meta.wfcManifest.worldOriginMeters[0] - px) * scale;
+  const bzBase = (meta.wfcManifest.worldOriginMeters[2] - pz) * scale;
   ctx.strokeStyle = '#ffd166'; ctx.strokeRect(bxBase - 5, bzBase - 5, 10, 10);
 
   // Next sky gate diamond.
   if (nextGate) {
-    const gx = rcx + (nextGate.position[0] - px) * scale;
-    const gz = rcy + (nextGate.position[2] - pz) * scale;
+    const gx = (nextGate.position[0] - px) * scale;
+    const gz = (nextGate.position[2] - pz) * scale;
     ctx.fillStyle = '#38d9ff';
     ctx.fillRect(gx - 3, gz - 3, 6, 6);
   }
@@ -295,14 +307,14 @@ export function renderHudOverlay(
   for (const gt of meta.groundTargets) {
     if (!gt.alive) continue;
     ctx.fillStyle = '#ffb74d';
-    ctx.fillRect(rcx + (gt.position[0] - px) * scale - 2.5, rcy + (gt.position[2] - pz) * scale - 2.5, 5, 5);
+    ctx.fillRect((gt.position[0] - px) * scale - 2.5, (gt.position[2] - pz) * scale - 2.5, 5, 5);
   }
   // Remote jets / AI drones / missiles.
   for (let i = 1; i < snapshot.entities.length; i++) {
     const e = snapshot.entities[i];
     if (!e) continue;
-    const ex = rcx + (e.positionMeters[0] - px) * scale;
-    const ez = rcy + (e.positionMeters[2] - pz) * scale;
+    const ex = (e.positionMeters[0] - px) * scale;
+    const ez = (e.positionMeters[2] - pz) * scale;
     if (e.kind === 'missile') {
       ctx.fillStyle = '#ffffff'; ctx.fillRect(ex - 1.5, ez - 1.5, 3, 3);
     } else if (e.id === meta.lockedTargetId) {
@@ -313,8 +325,10 @@ export function renderHudOverlay(
       ctx.beginPath(); ctx.arc(ex, ez, 3, 0, Math.PI * 2); ctx.fill();
     }
   }
+  ctx.restore();
+
+  // Fixed player arrow ALWAYS pointing straight UP (-Y)!
   ctx.translate(rcx, rcy);
-  ctx.rotate(headingRad);
   ctx.fillStyle = hudCyan;
   ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(4, 5); ctx.lineTo(0, 2); ctx.lineTo(-4, 5); ctx.closePath(); ctx.fill();
   ctx.restore();

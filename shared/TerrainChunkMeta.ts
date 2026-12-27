@@ -1,3 +1,5 @@
+export type { QualityTier } from './QualityTier';
+
 export const TERRAIN_CHUNK_SCHEMA_VERSION = 1 as const;
 
 /** Right-handed Y-up position in meters. */
