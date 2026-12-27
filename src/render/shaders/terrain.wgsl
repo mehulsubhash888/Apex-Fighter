@@ -1,14 +1,14 @@
-// Geometry Clipmaps + Texture Splatting + Rayleigh aerial perspective + IBL ambient.
+// Geometry Clipmaps + smooth Texture Splatting + Rayleigh aerial perspective + IBL ambient.
 struct SceneUniforms {
   viewProj : mat4x4<f32>,
-  camWorldPos : vec4<f32>,   // xyz = world cam meters, w = simTimeSec
-  sunDir : vec4<f32>,        // xyz = normalized toward sun, w = timeOfDayHours
-  atmoParams : vec4<f32>,    // x = turbidity, y = humidity, z = aspect, w = shaftSteps
-  camQuat : vec4<f32>,       // camera world quaternion
-  terrainParams : vec4<f32>, // x = originX, y = originZ, z = extentMeters, w = texSize
-  sunScreen : vec4<f32>,     // x = ndcX, y = ndcY, z = inFront01, w = exposure
-  vfxParams : vec4<f32>,     // x = shockInt, y = shockFreq, z = vaporInt, w = vortexInt
-  clipParams : vec4<f32>,    // x = ringCount, y = gridN, z = baseSpacing, w = waterLevel
+  camWorldPos : vec4<f32>,
+  sunDir : vec4<f32>,
+  atmoParams : vec4<f32>,
+  camQuat : vec4<f32>,
+  terrainParams : vec4<f32>,
+  sunScreen : vec4<f32>,
+  vfxParams : vec4<f32>,
+  clipParams : vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
@@ -17,7 +17,7 @@ struct SceneUniforms {
 @group(0) @binding(3) var envSampler : sampler;
 
 struct VsIn {
-  @location(0) cellAndLevel : vec4<f32>, // xy = integer grid cell [-N/2..N/2], z = level, w = spacing
+  @location(0) cellAndLevel : vec4<f32>,
 };
 
 struct VsOut {
@@ -29,7 +29,6 @@ struct VsOut {
 };
 
 fn loadTerrainTexel(ix : i32, iz : i32, texSize : i32) -> vec4<f32> {
-  // Tile seamlessly with modulo wrap so supersonic flights stay over continuous terrain.
   let wx = ((ix % texSize) + texSize) % texSize;
   let wz = ((iz % texSize) + texSize) % texSize;
   return textureLoad(terrainField, vec2<i32>(wx, wz), 0);
@@ -59,7 +58,6 @@ fn sampleTerrainBilinear(worldXZ : vec2<f32>) -> vec4<f32> {
 fn vsMain(in : VsIn) -> VsOut {
   let spacing = max(in.cellAndLevel.w, 0.5);
   let snapStep = 2.0 * spacing;
-  // Snap ring center to coarse grid spacing so vertices never swim during movement.
   let snappedCenter = round(u.camWorldPos.xz / snapStep) * snapStep;
   let worldXZ = snappedCenter + in.cellAndLevel.xy * spacing;
 
@@ -71,7 +69,7 @@ fn vsMain(in : VsIn) -> VsOut {
   let ringDist = max(abs(worldXZ.x - snappedCenter.x), abs(worldXZ.y - snappedCenter.y));
   let morph = smoothstep(halfExtent * 0.72, halfExtent * 0.96, ringDist);
 
-  let height = mix(fineSample.x, coarseSample.x, morph);
+  let height = mix(fineSample.x, coarseSample.x, morph) - in.cellAndLevel.z * 0.12;
   let nx = mix(fineSample.y, coarseSample.y, morph);
   let nz = mix(fineSample.z, coarseSample.z, morph);
   let ny = sqrt(max(1.0 - nx * nx - nz * nz, 0.04));
@@ -95,12 +93,36 @@ fn hash21(p : vec2<f32>) -> f32 {
   return fract((q.x + q.y) * d);
 }
 
-fn triplanarNoise(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> f32 {
+/** Smooth bilinear value noise (eliminates blocky nearest-neighbor terrain squares). */
+fn smoothNoise2D(p : vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn smoothFbm2D(p : vec2<f32>) -> f32 {
+  var sum = 0.0;
+  var amp = 0.52;
+  var q = p;
+  for (var i = 0; i < 3; i = i + 1) {
+    sum += smoothNoise2D(q) * amp;
+    q = q * 2.07 + vec2<f32>(17.3, 9.2);
+    amp *= 0.48;
+  }
+  return sum;
+}
+
+fn triplanarDetail(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> f32 {
   let blend = pow(max(abs(nrm), vec3<f32>(1e-4)), vec3<f32>(4.0));
   let bNorm = blend / max(blend.x + blend.y + blend.z, 1e-4);
-  let nx = hash21(floor(wp.yz * scale));
-  let ny = hash21(floor(wp.xz * scale));
-  let nz = hash21(floor(wp.xy * scale));
+  let nx = smoothFbm2D(wp.yz * scale);
+  let ny = smoothFbm2D(wp.xz * scale);
+  let nz = smoothFbm2D(wp.xy * scale);
   return nx * bNorm.x + ny * bNorm.y + nz * bNorm.z;
 }
 
@@ -122,44 +144,47 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
 
   let alt = in.worldPos.y;
   let slopeRad = acos(clamp(nrm.y, 0.0, 1.0));
-  let detail = triplanarNoise(in.worldPos, nrm, 0.08) * 0.14 - 0.07;
+  let macroVar = smoothFbm2D(in.worldPos.xz * 0.008);
+  let microVar = triplanarDetail(in.worldPos, nrm, 0.045);
+  let strata = 0.5 + 0.5 * sin(alt * 0.22 + macroVar * 3.5);
 
-  // Texture Splatting weights driven by altitude, slope, and curvature (normalized to 1.0).
-  let wSand = (1.0 - smoothstep(18.0, 52.0, alt)) * (1.0 - smoothstep(0.28, 0.50, slopeRad));
-  let wGrass = smoothstep(10.0, 48.0, alt) * (1.0 - smoothstep(180.0, 265.0, alt)) * (1.0 - smoothstep(0.35, 0.65, slopeRad));
-  let wScree = smoothstep(0.35, 0.58, slopeRad) * (1.0 - smoothstep(0.75, 1.05, slopeRad)) * smoothstep(40.0, 120.0, alt);
-  let wRock = smoothstep(0.55, 0.88, slopeRad) + 0.08 * smoothstep(140.0, 320.0, alt) + max(in.curvature * 0.15, 0.0);
-  let wSnow = smoothstep(255.0, 340.0, alt) * (1.0 - smoothstep(0.50, 0.80, slopeRad));
+  let wSand = (1.0 - smoothstep(14.0, 44.0, alt)) * (1.0 - smoothstep(0.28, 0.50, slopeRad));
+  let wGrass = smoothstep(8.0, 42.0, alt) * (1.0 - smoothstep(170.0, 255.0, alt)) * (1.0 - smoothstep(0.32, 0.62, slopeRad));
+  let wScree = smoothstep(0.32, 0.56, slopeRad) * (1.0 - smoothstep(0.75, 1.08, slopeRad)) * smoothstep(32.0, 110.0, alt);
+  let wRock = smoothstep(0.52, 0.86, slopeRad) + 0.09 * smoothstep(130.0, 310.0, alt) + max(in.curvature * 0.16, 0.0);
+  let wSnow = smoothstep(235.0, 305.0, alt + (macroVar - 0.5) * 38.0) * (1.0 - smoothstep(0.52, 0.82, slopeRad));
   let wSum = max(wSand + wGrass + wScree + wRock + wSnow, 1e-4);
 
-  let cSand = vec3<f32>(0.48, 0.41, 0.29);
-  let cGrass = vec3<f32>(0.14, 0.24, 0.11);
-  let cScree = vec3<f32>(0.24, 0.23, 0.21);
-  let cRock = vec3<f32>(0.19, 0.18, 0.17);
-  let cSnow = vec3<f32>(0.78, 0.82, 0.88);
+  let cSand = mix(vec3<f32>(0.42, 0.35, 0.24), vec3<f32>(0.54, 0.45, 0.31), microVar);
+  let cGrass = mix(vec3<f32>(0.09, 0.19, 0.07), vec3<f32>(0.21, 0.29, 0.12), macroVar * 0.7 + microVar * 0.3);
+  let cScree = mix(vec3<f32>(0.18, 0.17, 0.15), vec3<f32>(0.30, 0.28, 0.25), microVar);
+  let cRock = mix(vec3<f32>(0.12, 0.12, 0.13), vec3<f32>(0.27, 0.24, 0.21), strata * 0.5 + microVar * 0.5);
+  let cSnow = mix(vec3<f32>(0.68, 0.74, 0.84), vec3<f32>(0.88, 0.91, 0.95), microVar);
 
   var albedo = (cSand * wSand + cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum;
-  albedo = clamp(albedo + vec3<f32>(detail * 0.6), vec3<f32>(0.02), vec3<f32>(0.95));
+  // Subtle ambient occlusion in eroded valley channels.
+  let cavityAo = clamp(1.0 + in.curvature * 0.18, 0.72, 1.08);
+  albedo *= cavityAo;
 
-  // Water tint below waterLevelMeters for coastal basins.
   let isWater = step(alt, u.clipParams.w);
-  let waterCol = vec3<f32>(0.03, 0.09, 0.16);
+  let shoreFoam = (1.0 - smoothstep(0.0, 4.5, abs(alt - u.clipParams.w))) * isWater * smoothFbm2D(in.worldPos.xz * 0.08);
+  let waterCol = mix(vec3<f32>(0.02, 0.07, 0.15), vec3<f32>(0.05, 0.16, 0.24), smoothstep(-30.0, 0.0, alt)) + vec3<f32>(0.42, 0.48, 0.52) * shoreFoam;
   let effNrm = normalize(mix(nrm, vec3<f32>(0.0, 1.0, 0.0), isWater));
-  albedo = mix(albedo, waterCol, isWater * 0.82);
+  albedo = mix(albedo, waterCol, isWater * 0.92);
 
   let ndotl = max(dot(effNrm, sunDir), 0.0);
-  let sunCol = mix(vec3<f32>(1.1, 0.5, 0.25), vec3<f32>(2.4, 2.25, 2.0), smoothstep(0.0, 0.35, sunElev)) * dayFactor;
-  let iblIrr = sampleEnv(effNrm) * 0.55;
+  let sunCol = mix(vec3<f32>(1.25, 0.54, 0.22), vec3<f32>(2.5, 2.32, 2.05), smoothstep(0.0, 0.35, sunElev)) * dayFactor;
+  let iblIrr = sampleEnv(effNrm) * 0.52;
   let halfVec = normalize(sunDir + viewDir);
-  let spec = pow(max(dot(effNrm, halfVec), 0.0), mix(18.0, 96.0, isWater)) * mix(0.04, 0.45, isWater) * dayFactor;
+  let spec = pow(max(dot(effNrm, halfVec), 0.0), mix(18.0, 140.0, isWater)) * mix(0.03, 0.65, isWater) * dayFactor;
+  let waterRefl = sampleEnv(reflect(-viewDir, effNrm)) * isWater * 0.38;
 
-  var lit = albedo * (iblIrr + sunCol * ndotl) + sunCol * spec;
+  var lit = albedo * (iblIrr + sunCol * ndotl) + sunCol * spec + waterRefl;
 
-  // Rayleigh aerial perspective haze driven by distance and humidity/turbidity.
-  let fogDensity = 0.00018 * (0.7 + 0.3 * u.atmoParams.x);
+  // Rayleigh aerial perspective haze fading cleanly into the sky dome.
+  let fogDensity = 0.00014 * (0.7 + 0.3 * u.atmoParams.x);
   let fogAmount = 1.0 - exp(-in.dist * fogDensity);
-  let hazeDir = normalize(in.worldPos - u.camWorldPos.xyz);
-  let hazeCol = sampleEnv(hazeDir);
-  lit = mix(lit, hazeCol, clamp(fogAmount, 0.0, 0.88));
+  let hazeCol = sampleEnv(normalize(in.worldPos - u.camWorldPos.xyz));
+  lit = mix(lit, hazeCol, clamp(fogAmount, 0.0, 0.90));
   return vec4<f32>(lit, 1.0);
 }

@@ -23,54 +23,12 @@ export const DEFAULT_EROSION_PARAMS: HydraulicErosionParams = {
 };
 
 export const DEFAULT_SPLAT_LAYERS: readonly SplatLayerMeta[] = [
-  {
-    channel: 'sand',
-    minAltitudeMeters: -20,
-    maxAltitudeMeters: 45,
-    minSlopeRad: 0,
-    maxSlopeRad: 0.45,
-    tilingScaleMeters: 16,
-  },
-  {
-    channel: 'grass',
-    minAltitudeMeters: 25,
-    maxAltitudeMeters: 240,
-    minSlopeRad: 0,
-    maxSlopeRad: 0.62,
-    tilingScaleMeters: 24,
-  },
-  {
-    channel: 'scree',
-    minAltitudeMeters: 80,
-    maxAltitudeMeters: 420,
-    minSlopeRad: 0.42,
-    maxSlopeRad: 1.05,
-    tilingScaleMeters: 18,
-  },
-  {
-    channel: 'rock',
-    minAltitudeMeters: 0,
-    maxAltitudeMeters: 1200,
-    minSlopeRad: 0.6,
-    maxSlopeRad: Math.PI * 0.5,
-    tilingScaleMeters: 20,
-  },
-  {
-    channel: 'snow',
-    minAltitudeMeters: 280,
-    maxAltitudeMeters: 1200,
-    minSlopeRad: 0,
-    maxSlopeRad: 0.72,
-    tilingScaleMeters: 30,
-  },
-  {
-    channel: 'runway',
-    minAltitudeMeters: -5,
-    maxAltitudeMeters: 5,
-    minSlopeRad: 0,
-    maxSlopeRad: 0.05,
-    tilingScaleMeters: 12,
-  },
+  { channel: 'sand', minAltitudeMeters: -20, maxAltitudeMeters: 45, minSlopeRad: 0, maxSlopeRad: 0.45, tilingScaleMeters: 16 },
+  { channel: 'grass', minAltitudeMeters: 25, maxAltitudeMeters: 240, minSlopeRad: 0, maxSlopeRad: 0.62, tilingScaleMeters: 24 },
+  { channel: 'scree', minAltitudeMeters: 80, maxAltitudeMeters: 420, minSlopeRad: 0.42, maxSlopeRad: 1.05, tilingScaleMeters: 18 },
+  { channel: 'rock', minAltitudeMeters: 0, maxAltitudeMeters: 1200, minSlopeRad: 0.6, maxSlopeRad: Math.PI * 0.5, tilingScaleMeters: 20 },
+  { channel: 'snow', minAltitudeMeters: 280, maxAltitudeMeters: 1200, minSlopeRad: 0, maxSlopeRad: 0.72, tilingScaleMeters: 30 },
+  { channel: 'runway', minAltitudeMeters: -5, maxAltitudeMeters: 5, minSlopeRad: 0, maxSlopeRad: 0.05, tilingScaleMeters: 12 },
 ];
 
 export interface ErodedTerrainResult {
@@ -80,39 +38,45 @@ export interface ErodedTerrainResult {
   sampleHeight(worldX: number, worldZ: number): number;
 }
 
-function hash2i(ix: number, iz: number, seed: number): number {
-  let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(seed, 1442695041)) | 0;
+function hash2iPeriodic(ix: number, iz: number, period: number, seed: number): number {
+  const px = ((ix % period) + period) % period;
+  const pz = ((iz % period) + period) % period;
+  let h = (Math.imul(px, 374761393) + Math.imul(pz, 668265263) + Math.imul(seed, 1442695041)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function valueNoise2D(x: number, z: number, seed: number): number {
+function periodicValueNoise2D(nx: number, nz: number, period: number, seed: number): number {
+  const x = nx * period;
+  const z = nz * period;
   const x0 = Math.floor(x);
   const z0 = Math.floor(z);
   const fx = x - x0;
   const fz = z - z0;
   const u = fx * fx * (3 - 2 * fx);
   const v = fz * fz * (3 - 2 * fz);
-  const a = hash2i(x0, z0, seed);
-  const b = hash2i(x0 + 1, z0, seed);
-  const c = hash2i(x0, z0 + 1, seed);
-  const d = hash2i(x0 + 1, z0 + 1, seed);
+  const a = hash2iPeriodic(x0, z0, period, seed);
+  const b = hash2iPeriodic(x0 + 1, z0, period, seed);
+  const c = hash2iPeriodic(x0, z0 + 1, period, seed);
+  const d = hash2iPeriodic(x0 + 1, z0 + 1, period, seed);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-function fbmHeight(nx: number, nz: number, seed: number): number {
-  let amp = 0.52;
-  let freq = 2.6;
+/** Seamless tileable multi-octave ridged fBM so infinite Geometry Clipmaps have zero seams. */
+function fbmHeightPeriodic(nx: number, nz: number, seed: number): number {
+  let amp = 0.54;
+  let period = 3;
   let sum = 0;
   let norm = 0;
   for (let oct = 0; oct < 5; oct++) {
-    sum += valueNoise2D(nx * freq, nz * freq, seed + oct * 97) * amp;
+    sum += periodicValueNoise2D(nx, nz, period, seed + oct * 97) * amp;
     norm += amp;
     amp *= 0.5;
-    freq *= 2.05;
+    period *= 2;
   }
-  const ridge = 1 - Math.abs(2 * (sum / Math.max(norm, 1e-5)) - 1);
-  return clamp((0.55 * (sum / Math.max(norm, 1e-5)) + 0.45 * ridge * ridge) * 460 - 15, -25, 620);
+  const n = sum / Math.max(norm, 1e-5);
+  const ridge = 1 - Math.abs(2 * n - 1);
+  return clamp((0.52 * n + 0.48 * ridge * ridge) * 440 - 30, -30, 560);
 }
 
 function sampleHeightAndGradient(
@@ -138,7 +102,39 @@ function sampleHeightAndGradient(
   return { h, gx, gz };
 }
 
-/** Deterministic droplet Hydraulic Erosion over a seeded fBM base heightfield. */
+/** Smoothly flattens an airbase plateau onto an eroded heightfield so WFC buildings sit flush. */
+export function flattenAirbasePlateau(
+  heights: Float32Array,
+  size: number,
+  worldExtentMeters: number,
+  originX: number,
+  originZ: number,
+  centerWorldX: number,
+  centerWorldZ: number,
+  halfWidthMeters: number,
+  halfDepthMeters: number,
+  blendMarginMeters: number,
+  plateauHeightMeters = 92,
+): void {
+  const cellScale = worldExtentMeters / Math.max(1, size - 1);
+  const margin = Math.max(blendMarginMeters, 1);
+  for (let z = 0; z < size; z++) {
+    const wz = originZ + z * cellScale;
+    const dz = Math.max(0, Math.abs(wz - centerWorldZ) - halfDepthMeters);
+    for (let x = 0; x < size; x++) {
+      const wx = originX + x * cellScale;
+      const dx = Math.max(0, Math.abs(wx - centerWorldX) - halfWidthMeters);
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      if (dist >= margin) continue;
+      const blend = 1 - smoothstep(0, margin, dist);
+      const idx = z * size + x;
+      const cur = heights[idx] ?? plateauHeightMeters;
+      heights[idx] = cur + (plateauHeightMeters - cur) * blend;
+    }
+  }
+}
+
+/** Deterministic droplet Hydraulic Erosion over a seamless periodic fBM base heightfield. */
 export function generateErodedTerrainChunk(options: {
   readonly id: string;
   readonly seed: number;
@@ -148,6 +144,14 @@ export function generateErodedTerrainChunk(options: {
   readonly chunkZ: number;
   readonly worldExtentMeters: number;
   readonly erosion?: HydraulicErosionParams | undefined;
+  readonly airbasePlateau?: {
+    readonly centerX: number;
+    readonly centerZ: number;
+    readonly halfWidthMeters: number;
+    readonly halfDepthMeters: number;
+    readonly blendMarginMeters: number;
+    readonly heightMeters: number;
+  } | undefined;
 }): ErodedTerrainResult {
   const size = Math.max(16, Math.min(256, Math.floor(options.size)));
   const erosion = options.erosion ?? DEFAULT_EROSION_PARAMS;
@@ -158,7 +162,7 @@ export function generateErodedTerrainChunk(options: {
     for (let x = 0; x < size; x++) {
       const nx = x / Math.max(1, size - 1) + options.chunkX;
       const nz = z / Math.max(1, size - 1) + options.chunkZ;
-      heights[z * size + x] = fbmHeight(nx, nz, options.seed);
+      heights[z * size + x] = fbmHeightPeriodic(nx, nz, options.seed);
     }
   }
 
@@ -170,7 +174,6 @@ export function generateErodedTerrainChunk(options: {
   const minHClamp = -60;
   const maxHClamp = 900;
 
-  // Precompute normalized brush offsets for sediment erosion.
   const brushOffsets: { dx: number; dz: number; w: number }[] = [];
   let wSum = 0;
   for (let dz = -radius; dz <= radius; dz++) {
@@ -237,31 +240,12 @@ export function generateErodedTerrainChunk(options: {
             : (sediment - capacity) * erosion.depositSpeed;
         sediment = Math.max(0, sediment - deposit);
         const i00 = nodeZ * size + nodeX;
-        heights[i00] = clamp(
-          (heights[i00] ?? 0) + deposit * (1 - cellOffsetX) * (1 - cellOffsetZ),
-          minHClamp,
-          maxHClamp,
-        );
-        heights[i00 + 1] = clamp(
-          (heights[i00 + 1] ?? 0) + deposit * cellOffsetX * (1 - cellOffsetZ),
-          minHClamp,
-          maxHClamp,
-        );
-        heights[i00 + size] = clamp(
-          (heights[i00 + size] ?? 0) + deposit * (1 - cellOffsetX) * cellOffsetZ,
-          minHClamp,
-          maxHClamp,
-        );
-        heights[i00 + size + 1] = clamp(
-          (heights[i00 + size + 1] ?? 0) + deposit * cellOffsetX * cellOffsetZ,
-          minHClamp,
-          maxHClamp,
-        );
+        heights[i00] = clamp((heights[i00] ?? 0) + deposit * (1 - cellOffsetX) * (1 - cellOffsetZ), minHClamp, maxHClamp);
+        heights[i00 + 1] = clamp((heights[i00 + 1] ?? 0) + deposit * cellOffsetX * (1 - cellOffsetZ), minHClamp, maxHClamp);
+        heights[i00 + size] = clamp((heights[i00 + size] ?? 0) + deposit * (1 - cellOffsetX) * cellOffsetZ, minHClamp, maxHClamp);
+        heights[i00 + size + 1] = clamp((heights[i00 + size + 1] ?? 0) + deposit * cellOffsetX * cellOffsetZ, minHClamp, maxHClamp);
       } else {
-        const amountToErode = Math.min(
-          (capacity - sediment) * erosion.erodeSpeed,
-          -deltaHeight,
-        );
+        const amountToErode = Math.min((capacity - sediment) * erosion.erodeSpeed, -deltaHeight);
         let erodedTotal = 0;
         for (const b of brushOffsets) {
           const bx = nodeX + b.dx;
@@ -283,6 +267,38 @@ export function generateErodedTerrainChunk(options: {
     }
   }
 
+  const originX = (options.chunkX - 0.5) * options.worldExtentMeters;
+  const originZ = (options.chunkZ - 0.5) * options.worldExtentMeters;
+
+  // Enforce exact edge equality on periodic borders after erosion so tile wraps stay seamless.
+  for (let i = 0; i < size; i++) {
+    const rowEdge = ((heights[i * size] ?? 0) + (heights[i * size + (size - 1)] ?? 0)) * 0.5;
+    heights[i * size] = rowEdge;
+    heights[i * size + (size - 1)] = rowEdge;
+  }
+  for (let i = 0; i < size; i++) {
+    const colEdge = ((heights[i] ?? 0) + (heights[(size - 1) * size + i] ?? 0)) * 0.5;
+    heights[i] = colEdge;
+    heights[(size - 1) * size + i] = colEdge;
+  }
+
+  if (options.airbasePlateau) {
+    const p = options.airbasePlateau;
+    flattenAirbasePlateau(
+      heights,
+      size,
+      options.worldExtentMeters,
+      originX,
+      originZ,
+      p.centerX,
+      p.centerZ,
+      p.halfWidthMeters,
+      p.halfDepthMeters,
+      p.blendMarginMeters,
+      p.heightMeters,
+    );
+  }
+
   let hMin = Infinity;
   let hMax = -Infinity;
   for (let i = 0; i < heights.length; i++) {
@@ -292,8 +308,6 @@ export function generateErodedTerrainChunk(options: {
     if (h > hMax) hMax = h;
   }
 
-  const originX = (options.chunkX - 0.5) * options.worldExtentMeters;
-  const originZ = (options.chunkZ - 0.5) * options.worldExtentMeters;
   const clipmap = computeClipmapLodInfo(0, size, options.worldExtentMeters);
   const meta: TerrainChunkMeta = {
     schemaVersion: TERRAIN_CHUNK_SCHEMA_VERSION,
@@ -328,7 +342,6 @@ export function generateErodedTerrainChunk(options: {
   };
 }
 
-/** Computes Geometry Clipmap LOD parameters for ring snapping and morph transitions. */
 export function computeClipmapLodInfo(
   level: number,
   gridSize: number,
@@ -349,24 +362,15 @@ export function computeClipmapLodInfo(
   };
 }
 
-/** Snaps a Geometry Clipmap ring center to multiples of its coarse grid spacing (2 * vertexSpacing). */
-export function snapClipmapCenter(
-  coordMeters: number,
-  vertexSpacingMeters: number,
-): number {
+export function snapClipmapCenter(coordMeters: number, vertexSpacingMeters: number): number {
   const snapStep = Math.max(2 * vertexSpacingMeters, 1e-4);
   return Math.round(coordMeters / snapStep) * snapStep;
 }
 
-/** Morph factor in [0, 1] between fine and coarse Geometry Clipmap heights. */
-export function computeClipmapMorphFactor(
-  distanceMeters: number,
-  lod: ClipmapLodInfo,
-): number {
+export function computeClipmapMorphFactor(distanceMeters: number, lod: ClipmapLodInfo): number {
   return smoothstep(lod.morphStartMeters, lod.morphEndMeters, distanceMeters);
 }
 
-/** Computes normalized Texture Splatting weights summing strictly to 1.0. */
 export function computeSplatWeights(
   altitudeMeters: number,
   slopeRad: number,
@@ -376,8 +380,7 @@ export function computeSplatWeights(
     return { sand: 0, grass: 0, scree: 0, rock: 0, snow: 0, runway: 1 };
   }
   const slope = clamp(slopeRad, 0, Math.PI * 0.5);
-  const sand =
-    (1 - smoothstep(18, 52, altitudeMeters)) * (1 - smoothstep(0.28, 0.5, slope));
+  const sand = (1 - smoothstep(18, 52, altitudeMeters)) * (1 - smoothstep(0.28, 0.5, slope));
   const grass =
     smoothstep(10, 48, altitudeMeters) *
     (1 - smoothstep(180, 265, altitudeMeters)) *
@@ -394,12 +397,5 @@ export function computeSplatWeights(
     return { sand: 0, grass: 0, scree: 0, rock: 1, snow: 0, runway: 0 };
   }
   const inv = 1 / total;
-  return {
-    sand: sand * inv,
-    grass: grass * inv,
-    scree: scree * inv,
-    rock: rock * inv,
-    snow: snow * inv,
-    runway: 0,
-  };
+  return { sand: sand * inv, grass: grass * inv, scree: scree * inv, rock: rock * inv, snow: snow * inv, runway: 0 };
 }

@@ -79,15 +79,47 @@ class MeshBuilder {
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
-  public addDoubleQuad(
-    a: readonly [number, number, number],
-    b: readonly [number, number, number],
-    c: readonly [number, number, number],
-    d: readonly [number, number, number],
+  /** Closed solid slab between top quad and bottom quad (guaranteeing visible thickness from all angles). */
+  public addSolidSlab(
+    t0: readonly [number, number, number],
+    t1: readonly [number, number, number],
+    t2: readonly [number, number, number],
+    t3: readonly [number, number, number],
+    b0: readonly [number, number, number],
+    b1: readonly [number, number, number],
+    b2: readonly [number, number, number],
+    b3: readonly [number, number, number],
     materialId: number,
   ): void {
-    this.addQuad(a, b, c, d, materialId);
-    this.addQuad(d, c, b, a, materialId);
+    this.addQuad(t0, t1, t2, t3, materialId); // top
+    this.addQuad(b3, b2, b1, b0, materialId); // bottom
+    this.addQuad(t0, b0, b1, t1, materialId); // side 0
+    this.addQuad(t1, b1, b2, t2, materialId); // side 1
+    this.addQuad(t2, b2, b3, t3, materialId); // side 2
+    this.addQuad(t3, b3, b0, t0, materialId); // side 3
+  }
+
+  public addCylinder(
+    cx: number,
+    cy: number,
+    z0: number,
+    z1: number,
+    r0: number,
+    r1: number,
+    segments: number,
+    materialId: number,
+  ): void {
+    for (let i = 0; i < segments; i++) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+      this.addQuad(
+        [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0, z0],
+        [cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0, z0],
+        [cx + Math.cos(a1) * r1, cy + Math.sin(a1) * r1, z1],
+        [cx + Math.cos(a0) * r1, cy + Math.sin(a0) * r1, z1],
+        materialId,
+      );
+    }
   }
 
   public build(): ProceduralMesh {
@@ -100,109 +132,87 @@ class MeshBuilder {
 }
 
 /**
- * Procedural fighter jet facing -Z (RH Y-up, meters).
- * materialId: 0 = titanium/slate airframe, 1 = glossy tinted canopy, 2 = dark exhaust nozzle.
+ * Volumetric twin-engine stealth fighter jet facing -Z (RH Y-up, meters).
+ * Thick solid airfoil wings, twin intakes, twin canted tails, twin nozzles, raised canopy.
+ * materialId: 0 = slate stealth airframe, 1 = glossy gold canopy (IBL), 2 = dark titanium nozzle.
  */
 export function buildFighterJetMesh(): ProceduralMesh {
   const m = new MeshBuilder();
-  const nose: [number, number, number] = [0, 0.05, -8.2];
-  const midTop: [number, number, number] = [0, 0.72, -1.6];
-  const midBot: [number, number, number] = [0, -0.58, -1.6];
-  const midL: [number, number, number] = [-1.45, 0.0, -1.4];
-  const midR: [number, number, number] = [1.45, 0.0, -1.4];
-  const aftTop: [number, number, number] = [0, 0.56, 5.4];
-  const aftBot: [number, number, number] = [0, -0.42, 5.4];
-  const aftL: [number, number, number] = [-1.25, 0.0, 5.6];
-  const aftR: [number, number, number] = [1.25, 0.0, 5.6];
+  const nose: [number, number, number] = [0, 0.08, -8.8];
+  const fTop: [number, number, number] = [0, 0.85, -1.6];
+  const fBot: [number, number, number] = [0, -0.62, -1.6];
+  const fL: [number, number, number] = [-2.05, 0.06, -1.5];
+  const fR: [number, number, number] = [2.05, 0.06, -1.5];
+  const aTop: [number, number, number] = [0, 0.72, 5.4];
+  const aBot: [number, number, number] = [0, -0.52, 5.4];
+  const aL: [number, number, number] = [-1.85, 0.08, 5.6];
+  const aR: [number, number, number] = [1.85, 0.08, 5.6];
 
-  // Forward fuselage cone.
-  m.addTri(nose, midR, midTop, 0);
-  m.addTri(nose, midTop, midL, 0);
-  m.addTri(nose, midL, midBot, 0);
-  m.addTri(nose, midBot, midR, 0);
+  // Forward chine fuselage.
+  m.addTri(nose, fR, fTop, 0);
+  m.addTri(nose, fTop, fL, 0);
+  m.addTri(nose, fL, fBot, 0);
+  m.addTri(nose, fBot, fR, 0);
 
-  // Mid-to-aft fuselage diamond.
-  m.addQuad(midTop, midR, aftR, aftTop, 0);
-  m.addQuad(midL, midTop, aftTop, aftL, 0);
-  m.addQuad(midBot, midL, aftL, aftBot, 0);
-  m.addQuad(midR, midBot, aftBot, aftR, 0);
-  m.addQuad(aftTop, aftR, aftBot, aftL, 2);
+  // Mid-to-aft twin-intake fuselage body.
+  m.addQuad(fTop, fR, aR, aTop, 0);
+  m.addQuad(fL, fTop, aTop, aL, 0);
+  m.addQuad(fBot, fL, aL, aBot, 0);
+  m.addQuad(fR, fBot, aBot, aR, 0);
+  m.addQuad(aTop, aR, aBot, aL, 2);
 
-  // Bubble canopy (materialId = 1 for reflective IBL glazing).
-  const cFront: [number, number, number] = [0, 0.55, -4.6];
-  const cTop: [number, number, number] = [0, 1.32, -2.0];
-  const cBack: [number, number, number] = [0, 0.65, 0.4];
-  const cL: [number, number, number] = [-0.62, 0.42, -2.0];
-  const cR: [number, number, number] = [0.62, 0.42, -2.0];
+  // Raised bubble canopy (materialId = 1 -> glossy gold-tinted IBL glazing).
+  const cFront: [number, number, number] = [0, 0.65, -5.0];
+  const cTop: [number, number, number] = [0, 1.56, -2.0];
+  const cBack: [number, number, number] = [0, 0.75, 0.9];
+  const cL: [number, number, number] = [-0.74, 0.48, -2.0];
+  const cR: [number, number, number] = [0.74, 0.48, -2.0];
   m.addTri(cFront, cR, cTop, 1);
   m.addTri(cFront, cTop, cL, 1);
   m.addTri(cBack, cTop, cR, 1);
   m.addTri(cBack, cL, cTop, 1);
 
-  // Swept main delta wings (wingtips sit at ±5.8 m, z=+3.8 m matching wingtip vortex anchors).
-  m.addDoubleQuad(
-    [-1.35, 0.0, -1.2],
-    [-5.8, -0.05, 3.8],
-    [-5.8, -0.05, 4.9],
-    [-1.2, 0.0, 4.6],
+  // Solid volumetric main swept delta wings (0.34 m root thickness -> 0.12 m tip thickness).
+  m.addSolidSlab(
+    [-1.75, 0.22, -1.5], [-6.25, 0.08, 3.6], [-6.25, 0.06, 4.95], [-1.65, 0.20, 4.8],
+    [-1.75, -0.14, -1.5], [-6.25, -0.06, 3.6], [-6.25, -0.06, 4.95], [-1.65, -0.14, 4.8],
     0,
   );
-  m.addDoubleQuad(
-    [1.35, 0.0, -1.2],
-    [1.2, 0.0, 4.6],
-    [5.8, -0.05, 4.9],
-    [5.8, -0.05, 3.8],
+  m.addSolidSlab(
+    [1.75, 0.22, -1.5], [1.65, 0.20, 4.8], [6.25, 0.06, 4.95], [6.25, 0.08, 3.6],
+    [1.75, -0.14, -1.5], [1.65, -0.14, 4.8], [6.25, -0.06, 4.95], [6.25, -0.06, 3.6],
     0,
   );
 
-  // Rear horizontal stabilizers.
-  m.addDoubleQuad(
-    [-1.15, 0.02, 4.3],
-    [-3.15, 0.0, 5.9],
-    [-3.15, 0.0, 6.6],
-    [-1.15, 0.02, 5.8],
+  // Solid rear horizontal stabilators.
+  m.addSolidSlab(
+    [-1.45, 0.16, 4.5], [-3.85, 0.06, 6.2], [-3.85, 0.04, 7.0], [-1.4, 0.14, 6.2],
+    [-1.45, -0.1, 4.5], [-3.85, -0.06, 6.2], [-3.85, -0.06, 7.0], [-1.4, -0.1, 6.2],
     0,
   );
-  m.addDoubleQuad(
-    [1.15, 0.02, 4.3],
-    [1.15, 0.02, 5.8],
-    [3.15, 0.0, 6.6],
-    [3.15, 0.0, 5.9],
+  m.addSolidSlab(
+    [1.45, 0.16, 4.5], [1.4, 0.14, 6.2], [3.85, 0.04, 7.0], [3.85, 0.06, 6.2],
+    [1.45, -0.1, 4.5], [1.4, -0.1, 6.2], [3.85, -0.06, 7.0], [3.85, -0.06, 6.2],
     0,
   );
 
-  // Twin canted vertical stabilizers.
-  m.addDoubleQuad(
-    [-0.95, 0.35, 2.8],
-    [-1.75, 2.55, 5.1],
-    [-1.75, 2.55, 6.2],
-    [-0.95, 0.35, 5.6],
+  // Solid twin canted vertical stabilizers (distinct stealth silhouette from behind!).
+  m.addSolidSlab(
+    [-1.25, 0.42, 2.7], [-2.2, 2.75, 5.2], [-2.2, 2.75, 6.45], [-1.25, 0.42, 5.8],
+    [-0.95, 0.42, 2.7], [-1.92, 2.75, 5.2], [-1.92, 2.75, 6.45], [-0.95, 0.42, 5.8],
     0,
   );
-  m.addDoubleQuad(
-    [0.95, 0.35, 2.8],
-    [0.95, 0.35, 5.6],
-    [1.75, 2.55, 6.2],
-    [1.75, 2.55, 5.1],
+  m.addSolidSlab(
+    [0.95, 0.42, 2.7], [1.92, 2.75, 5.2], [1.92, 2.75, 6.45], [0.95, 0.42, 5.8],
+    [1.25, 0.42, 2.7], [2.2, 2.75, 5.2], [2.2, 2.75, 6.45], [1.25, 0.42, 5.8],
     0,
   );
 
-  // Exhaust nozzle shroud ring.
-  const nSegs = 12;
-  const rOut = 0.68;
-  const z0 = 5.4;
-  const z1 = 6.35;
-  for (let i = 0; i < nSegs; i++) {
-    const a0 = (i / nSegs) * Math.PI * 2;
-    const a1 = ((i + 1) / nSegs) * Math.PI * 2;
-    m.addDoubleQuad(
-      [Math.cos(a0) * rOut, Math.sin(a0) * rOut, z0],
-      [Math.cos(a1) * rOut, Math.sin(a1) * rOut, z0],
-      [Math.cos(a1) * (rOut * 0.86), Math.sin(a1) * (rOut * 0.86), z1],
-      [Math.cos(a0) * (rOut * 0.86), Math.sin(a0) * (rOut * 0.86), z1],
-      2,
-    );
-  }
+  // Twin engine nacelles + dark exhaust nozzles (x = ±0.82 m).
+  m.addCylinder(-0.82, 0.0, 2.0, 5.5, 0.72, 0.68, 12, 0);
+  m.addCylinder(0.82, 0.0, 2.0, 5.5, 0.72, 0.68, 12, 0);
+  m.addCylinder(-0.82, 0.0, 5.4, 6.45, 0.62, 0.52, 12, 2);
+  m.addCylinder(0.82, 0.0, 5.4, 6.45, 0.62, 0.52, 12, 2);
 
   return m.build();
 }
@@ -216,20 +226,14 @@ export function buildUnitBuildingBox(): ProceduralMesh {
   const y1 = 1.0;
   const z0 = -0.5;
   const z1 = 0.5;
-  // Side facades (materialId = 0 -> Interior Mapping eligible).
-  m.addQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0); // +Z
-  m.addQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0); // -Z
-  m.addQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0); // +X
-  m.addQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0); // -X
-  // Roof (materialId = 1 -> solid roof, no windows).
-  m.addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], 1); // +Y
+  m.addQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0);
+  m.addQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0);
+  m.addQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0);
+  m.addQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0);
+  m.addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], 1);
   return m.build();
 }
 
-/**
- * Open cone mesh pointing back along +Z from nozzle (z=0..1, radius tapering).
- * Used for both Shock Diamonds exhaust plume and transonic Prandtl-Glauert Vapor Cone.
- */
 export function buildVfxConeMesh(
   segments = 24,
   zStart = 0,
@@ -269,5 +273,5 @@ export function buildVfxConeMesh(
   };
 }
 
-export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-5.8, -0.05, 4.35];
-export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [5.8, -0.05, 4.35];
+export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-6.25, 0.0, 4.85];
+export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [6.25, 0.0, 4.85];

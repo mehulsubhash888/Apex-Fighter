@@ -22,10 +22,11 @@ export function buildGeometryClipmapMesh(
   baseSpacingMeters: number,
 ): ClipmapMeshData {
   const safeRings = Math.max(1, Math.min(6, Math.floor(ringCount)));
-  // Force even cell count divisible by 4 so nested half-hole aligns identically with parent ring.
-  const evenN = Math.max(16, Math.floor(gridCellsPerSide / 4) * 4);
+  // Force even cell count divisible by 4 so nested half-hole aligns cleanly with parent ring.
+  const evenN = Math.max(24, Math.floor(gridCellsPerSide / 4) * 4);
   const half = evenN / 2;
-  const innerHoleHalf = evenN / 4;
+  // Overlap parent ring by 2 coarse cells so independent 2*spacing ring snapping never opens a crack.
+  const innerHoleHalf = Math.max(2, evenN / 4 - 2);
 
   const verts: number[] = [];
   const inds: number[] = [];

@@ -3,6 +3,15 @@ import type { WfcSeedManifest, WfcTileRule } from '../../shared/WfcSeedManifest'
 import { generateErodedTerrainChunk } from '../terrain/erosion';
 import { solveWfcAirbase } from '../wfc/solver';
 
+export interface AirbasePlateauSpec {
+  readonly centerX: number;
+  readonly centerZ: number;
+  readonly halfWidthMeters: number;
+  readonly halfDepthMeters: number;
+  readonly blendMarginMeters: number;
+  readonly heightMeters: number;
+}
+
 export interface TerrainBakeRequest {
   readonly kind: 'bake-terrain';
   readonly requestId: number;
@@ -14,6 +23,7 @@ export interface TerrainBakeRequest {
   readonly chunkZ: number;
   readonly worldExtentMeters: number;
   readonly erosion?: HydraulicErosionParams | undefined;
+  readonly airbasePlateau?: AirbasePlateauSpec | undefined;
 }
 
 export interface WfcBakeRequest {
@@ -68,6 +78,7 @@ workerScope.onmessage = (ev: MessageEvent<BakeWorkerRequest>) => {
       chunkZ: req.chunkZ,
       worldExtentMeters: req.worldExtentMeters,
       erosion: req.erosion,
+      airbasePlateau: req.airbasePlateau,
     });
     const response: TerrainBakeResponse = {
       kind: 'terrain-baked',

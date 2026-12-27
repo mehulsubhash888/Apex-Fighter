@@ -3,6 +3,7 @@ import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { generateErodedTerrainChunk } from '../terrain/erosion';
 import { solveWfcAirbase } from '../wfc/solver';
 import type {
+  AirbasePlateauSpec,
   BakeWorkerRequest,
   BakeWorkerResponse,
   TerrainBakeResponse,
@@ -59,6 +60,7 @@ export class WorldBakeClient {
     readonly chunkZ: number;
     readonly worldExtentMeters: number;
     readonly erosion?: HydraulicErosionParams | undefined;
+    readonly airbasePlateau?: AirbasePlateauSpec | undefined;
   }): Promise<TerrainBakeResult> {
     if (!this.worker) {
       const sync = generateErodedTerrainChunk(options);
@@ -76,6 +78,7 @@ export class WorldBakeClient {
       chunkZ: options.chunkZ,
       worldExtentMeters: options.worldExtentMeters,
       erosion: options.erosion,
+      airbasePlateau: options.airbasePlateau,
     };
     return new Promise((resolve) => {
       this.pending.set(requestId, (resp) => {

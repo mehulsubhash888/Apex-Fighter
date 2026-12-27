@@ -12,9 +12,13 @@ import {
   type MutableQuat,
 } from '../math/quat';
 
-const MAGIC = 0x41505831; // 'APX1'
-const HEADER_BYTES = 48;
-const ENTITY_BYTES = 64;
+const MAGIC = 0x41505832; // 'APX2' (multi-entity + lossless ASCII IDs + full sunDir)
+const HEADER_BYTES = 72;
+const ENTITY_BYTES = 84;
+const MAX_ENTITIES_PER_SNAPSHOT = 64;
+const SHARD_ID_BYTES = 16;
+const ENTITY_ID_BYTES = 12;
+const OWNER_ID_BYTES = 8;
 
 const KIND_TO_BYTE: Record<EntityKind, number> = {
   jet: 0,
@@ -22,7 +26,6 @@ const KIND_TO_BYTE: Record<EntityKind, number> = {
   countermeasure: 2,
   drone: 3,
 };
-
 const BYTE_TO_KIND: readonly EntityKind[] = ['jet', 'missile', 'countermeasure', 'drone'];
 
 export interface SnapshotDecodeValidation {
@@ -31,28 +34,54 @@ export interface SnapshotDecodeValidation {
 }
 
 export function getSnapshotByteSize(entityCount: number): number {
-  return HEADER_BYTES + entityCount * ENTITY_BYTES;
+  const clamped = Math.max(0, Math.min(MAX_ENTITIES_PER_SNAPSHOT, entityCount));
+  return HEADER_BYTES + clamped * ENTITY_BYTES;
+}
+
+function writeFixedAscii(
+  bytes: Uint8Array,
+  offset: number,
+  maxLen: number,
+  text: string,
+): void {
+  const len = Math.min(text.length, maxLen);
+  for (let i = 0; i < maxLen; i++) {
+    bytes[offset + i] = i < len ? text.charCodeAt(i) & 0x7f : 0;
+  }
+}
+
+function readFixedAscii(bytes: Uint8Array, offset: number, maxLen: number): string {
+  let out = '';
+  for (let i = 0; i < maxLen; i++) {
+    const ch = bytes[offset + i] ?? 0;
+    if (ch === 0) break;
+    out += String.fromCharCode(ch);
+  }
+  return out;
 }
 
 /**
- * Encodes a StateSnapshot into a compact little-endian binary packet with smallest-three
- * quantized quaternions. Pass a reusable ArrayBuffer to avoid per-tick heap allocations.
+ * Encodes a multi-entity StateSnapshot into a compact little-endian binary packet with
+ * smallest-three quantized quaternions, lossless ASCII IDs, and full sun direction.
+ * Pass a reusable ArrayBuffer to avoid per-tick heap allocations.
  */
 export function encodeStateSnapshot(
   snapshot: StateSnapshot,
   targetBuffer?: ArrayBuffer,
 ): Uint8Array {
-  const byteSize = getSnapshotByteSize(snapshot.entities.length);
+  const entityCount = Math.min(snapshot.entities.length, MAX_ENTITIES_PER_SNAPSHOT);
+  const byteSize = getSnapshotByteSize(entityCount);
   const buffer =
     targetBuffer && targetBuffer.byteLength >= byteSize
       ? targetBuffer
       : new ArrayBuffer(byteSize);
+  const bytes = new Uint8Array(buffer, 0, byteSize);
   const view = new DataView(buffer, 0, byteSize);
 
   view.setUint32(0, MAGIC, true);
   view.setUint16(4, snapshot.schemaVersion, true);
   view.setUint8(6, snapshot.mode === 'multiplayer-shard' ? 1 : 0);
-  view.setUint8(7, snapshot.entities.length & 0xff);
+  view.setUint8(7, entityCount);
   view.setUint32(8, snapshot.seed >>> 0, true);
   view.setUint32(12, snapshot.tick >>> 0, true);
   view.setFloat32(16, snapshot.simTimeSec, true);
@@ -63,34 +92,39 @@ export function encodeStateSnapshot(
   view.setFloat32(32, snapshot.atmosphere.timeOfDayHours, true);
   view.setFloat32(36, snapshot.atmosphere.turbidity, true);
   view.setFloat32(40, snapshot.atmosphere.humidity, true);
-  view.setFloat32(44, snapshot.atmosphere.sunDirection[1], true);
+  view.setFloat32(44, snapshot.atmosphere.sunDirection[0], true);
+  view.setFloat32(48, snapshot.atmosphere.sunDirection[1], true);
+  view.setFloat32(52, snapshot.atmosphere.sunDirection[2], true);
+  writeFixedAscii(bytes, 56, SHARD_ID_BYTES, snapshot.shardId ?? '');
 
   let offset = HEADER_BYTES;
-  for (let i = 0; i < snapshot.entities.length; i++) {
+  for (let i = 0; i < entityCount; i++) {
     const e = snapshot.entities[i];
     if (!e) continue;
-    view.setUint32(offset + 0, i >>> 0, true);
-    view.setUint8(offset + 4, KIND_TO_BYTE[e.kind]);
-    view.setUint8(offset + 5, (e.alive ? 1 : 0) | (e.vfx.afterburner ? 2 : 0));
-    view.setUint16(offset + 6, Math.round(e.health * 100), true);
-    view.setFloat32(offset + 8, e.positionMeters[0], true);
-    view.setFloat32(offset + 12, e.positionMeters[1], true);
-    view.setFloat32(offset + 16, e.positionMeters[2], true);
-    view.setFloat32(offset + 20, e.velocityMps[0], true);
-    view.setFloat32(offset + 24, e.velocityMps[1], true);
-    view.setFloat32(offset + 28, e.velocityMps[2], true);
-    view.setUint32(offset + 32, packQuatSmallestThree(e.orientationQuat), true);
-    view.setFloat32(offset + 36, e.angularVelocityRadPerSec[0], true);
-    view.setFloat32(offset + 40, e.angularVelocityRadPerSec[1], true);
-    view.setFloat32(offset + 44, e.angularVelocityRadPerSec[2], true);
-    view.setFloat32(offset + 48, e.throttle, true);
-    view.setFloat32(offset + 52, e.vfx.mach, true);
-    view.setFloat32(offset + 56, e.vfx.wingtipVortexIntensity, true);
-    view.setFloat32(offset + 60, e.vfx.vaporConeIntensity, true);
+    writeFixedAscii(bytes, offset + 0, ENTITY_ID_BYTES, e.id);
+    writeFixedAscii(bytes, offset + 12, OWNER_ID_BYTES, e.ownerId);
+    view.setUint8(offset + 20, KIND_TO_BYTE[e.kind]);
+    view.setUint8(offset + 21, (e.alive ? 1 : 0) | (e.vfx.afterburner ? 2 : 0));
+    view.setUint16(offset + 22, Math.max(0, Math.min(65535, Math.round(e.health * 100))), true);
+    view.setFloat32(offset + 24, e.positionMeters[0], true);
+    view.setFloat32(offset + 28, e.positionMeters[1], true);
+    view.setFloat32(offset + 32, e.positionMeters[2], true);
+    view.setFloat32(offset + 36, e.velocityMps[0], true);
+    view.setFloat32(offset + 40, e.velocityMps[1], true);
+    view.setFloat32(offset + 44, e.velocityMps[2], true);
+    view.setUint32(offset + 48, packQuatSmallestThree(e.orientationQuat), true);
+    view.setFloat32(offset + 52, e.angularVelocityRadPerSec[0], true);
+    view.setFloat32(offset + 56, e.angularVelocityRadPerSec[1], true);
+    view.setFloat32(offset + 60, e.angularVelocityRadPerSec[2], true);
+    view.setFloat32(offset + 64, e.throttle, true);
+    view.setFloat32(offset + 68, e.vfx.mach, true);
+    view.setFloat32(offset + 72, e.vfx.wingtipVortexIntensity, true);
+    view.setFloat32(offset + 76, e.vfx.vaporConeIntensity, true);
+    view.setFloat32(offset + 80, e.vfx.shockDiamondIntensity, true);
     offset += ENTITY_BYTES;
   }
 
-  return new Uint8Array(buffer, 0, byteSize);
+  return bytes;
 }
 
 const _qUnpack: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
@@ -109,6 +143,7 @@ export function decodeStateSnapshot(
   const modeByte = view.getUint8(6);
   const mode: SimulationMode = modeByte === 1 ? 'multiplayer-shard' : 'solo-offline';
   const entityCount = view.getUint8(7);
+  if (entityCount > MAX_ENTITIES_PER_SNAPSHOT) return null;
   if (bytes.byteLength < getSnapshotByteSize(entityCount)) return null;
 
   const terrainRevision = view.getUint16(28, true);
@@ -130,55 +165,71 @@ export function decodeStateSnapshot(
   const tick = view.getUint32(12, true);
   const simTimeSec = view.getFloat32(16, true);
   const fixedDtSec = view.getFloat32(20, true);
+  if (!Number.isFinite(simTimeSec) || !Number.isFinite(fixedDtSec) || fixedDtSec <= 0) {
+    return null;
+  }
   const seqRaw = view.getInt32(24, true);
   const timeOfDayHours = view.getFloat32(32, true);
   const turbidity = view.getFloat32(36, true);
   const humidity = view.getFloat32(40, true);
-  const sunY = view.getFloat32(44, true);
-  const sunHoriz = Math.sqrt(Math.max(0, 1 - sunY * sunY));
+  const sunX = view.getFloat32(44, true);
+  const sunY = view.getFloat32(48, true);
+  const sunZ = view.getFloat32(52, true);
+  if (!Number.isFinite(sunX) || !Number.isFinite(sunY) || !Number.isFinite(sunZ)) {
+    return null;
+  }
+  const shardIdStr = readFixedAscii(bytes, 56, SHARD_ID_BYTES);
 
   const entities: EntityState[] = [];
   let offset = HEADER_BYTES;
   for (let i = 0; i < entityCount; i++) {
-    const slot = view.getUint32(offset + 0, true);
-    const kindByte = view.getUint8(offset + 4);
-    const flags = view.getUint8(offset + 5);
-    const health = view.getUint16(offset + 6, true) / 100;
-    unpackQuatSmallestThreeInto(view.getUint32(offset + 32, true), _qUnpack);
+    const id = readFixedAscii(bytes, offset + 0, ENTITY_ID_BYTES) || `e-${i}`;
+    const ownerId = readFixedAscii(bytes, offset + 12, OWNER_ID_BYTES) || 'remote';
+    const kindByte = view.getUint8(offset + 20);
+    const kind = BYTE_TO_KIND[kindByte];
+    if (!kind) return null;
+    const flags = view.getUint8(offset + 21);
+    const health = view.getUint16(offset + 22, true) / 100;
+    const px = view.getFloat32(offset + 24, true);
+    const py = view.getFloat32(offset + 28, true);
+    const pz = view.getFloat32(offset + 32, true);
+    const vx = view.getFloat32(offset + 36, true);
+    const vy = view.getFloat32(offset + 40, true);
+    const vz = view.getFloat32(offset + 44, true);
+    if (
+      !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+      !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)
+    ) {
+      return null;
+    }
+    unpackQuatSmallestThreeInto(view.getUint32(offset + 48, true), _qUnpack);
 
     const afterburner = (flags & 2) !== 0;
-    const throttle = view.getFloat32(offset + 48, true);
-    const mach = view.getFloat32(offset + 52, true);
+    const throttle = view.getFloat32(offset + 64, true);
+    const mach = view.getFloat32(offset + 68, true);
+    const shockIntensity = view.getFloat32(offset + 80, true);
 
     entities.push({
-      id: `entity-${slot}`,
-      ownerId: 'remote',
-      kind: BYTE_TO_KIND[kindByte] ?? 'jet',
-      positionMeters: [
-        view.getFloat32(offset + 8, true),
-        view.getFloat32(offset + 12, true),
-        view.getFloat32(offset + 16, true),
-      ],
-      velocityMps: [
-        view.getFloat32(offset + 20, true),
-        view.getFloat32(offset + 24, true),
-        view.getFloat32(offset + 28, true),
-      ],
+      id,
+      ownerId,
+      kind,
+      positionMeters: [px, py, pz],
+      velocityMps: [vx, vy, vz],
       orientationQuat: [_qUnpack.x, _qUnpack.y, _qUnpack.z, _qUnpack.w],
       angularVelocityRadPerSec: [
-        view.getFloat32(offset + 36, true),
-        view.getFloat32(offset + 40, true),
-        view.getFloat32(offset + 44, true),
+        view.getFloat32(offset + 52, true),
+        view.getFloat32(offset + 56, true),
+        view.getFloat32(offset + 60, true),
       ],
       throttle,
       health,
       alive: (flags & 1) !== 0,
       vfx: {
-        wingtipVortexIntensity: view.getFloat32(offset + 56, true),
-        shockDiamondIntensity: afterburner ? Math.min(1, 0.35 + 0.65 * throttle) : 0,
+        wingtipVortexIntensity: view.getFloat32(offset + 72, true),
+        shockDiamondIntensity: shockIntensity,
         shockDiamondFrequency: afterburner ? 2.5 + mach * 1.4 : 0,
         afterburner,
-        vaporConeIntensity: view.getFloat32(offset + 60, true),
+        vaporConeIntensity: view.getFloat32(offset + 76, true),
         mach,
         angleOfAttackRad: 0,
       },
@@ -191,7 +242,7 @@ export function decodeStateSnapshot(
     id: `decoded:t${tick}`,
     seed,
     mode,
-    shardId: mode === 'multiplayer-shard' ? 'shard-0' : null,
+    shardId: shardIdStr.length > 0 ? shardIdStr : null,
     tick,
     simTimeSec,
     fixedDtSec,
@@ -199,7 +250,7 @@ export function decodeStateSnapshot(
     terrainRevision,
     wfcRevision,
     atmosphere: {
-      sunDirection: [sunHoriz, sunY, 0],
+      sunDirection: [sunX, sunY, sunZ],
       timeOfDayHours,
       turbidity,
       humidity,
