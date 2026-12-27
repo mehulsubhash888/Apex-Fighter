@@ -2,19 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <link rel="icon" href="data:," />
-    <title>APEX-HTML5 — Air Superiority</title>
+    <title>APEX-HTML5 — Ocean Strike</title>
     <style>
+      * { box-sizing: border-box; }
       html, body {
         margin: 0;
         padding: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #06101b;
-        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+        background: #061426;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
         user-select: none;
+        -webkit-user-select: none;
       }
       canvas {
         position: fixed;
@@ -23,7 +25,9 @@
         height: 100%;
         display: block;
       }
-      #hud-canvas { pointer-events: none; }
+      #hud-canvas { pointer-events: none; z-index: 2; }
+
+      /* -------- Title Screen -------- */
       #title-overlay {
         position: fixed;
         inset: 0;
@@ -32,91 +36,466 @@
         align-items: center;
         justify-content: flex-end;
         padding-bottom: 4.5vh;
-        background: linear-gradient(to top, rgba(4, 12, 24, 0.82) 0%, rgba(4, 12, 24, 0.25) 36%, transparent 62%);
-        color: #effaf7;
+        background: linear-gradient(to top, rgba(4, 18, 36, 0.78) 0%, rgba(4, 18, 36, 0.16) 36%, transparent 62%);
+        color: #f0fcff;
         z-index: 10;
-        transition: opacity 0.4s ease;
+        transition: opacity 0.35s ease;
       }
-      #title-overlay.hidden {
-        opacity: 0;
-        pointer-events: none;
-      }
+      #title-overlay.hidden { opacity: 0; pointer-events: none; }
       .title-badge {
         letter-spacing: 0.34em;
-        font-size: 12px;
+        font-size: 11px;
+        font-weight: 800;
         text-transform: uppercase;
-        color: #5ef2c8;
-        margin-bottom: 8px;
+        color: #7df6ff;
+        margin-bottom: 4px;
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 18px rgba(0, 0, 0, 0.7);
       }
       h1 {
         margin: 0;
-        font-size: clamp(36px, 6vw, 68px);
+        font-size: clamp(34px, 5.8vw, 66px);
         font-weight: 800;
         letter-spacing: 0.14em;
         text-shadow: 0 8px 32px rgba(0, 0, 0, 0.65);
       }
-      .subtitle {
-        margin: 8px 0 24px;
-        font-size: 13px;
-        letter-spacing: 0.08em;
-        color: rgba(235, 250, 246, 0.8);
+      .sortie-row {
+        display: flex;
+        gap: 10px;
+        margin: 14px 0 16px;
+      }
+      .sortie-pill {
+        cursor: pointer;
+        border: 1px solid rgba(125, 246, 255, 0.38);
+        background: rgba(8, 32, 54, 0.62);
+        color: rgba(235, 250, 255, 0.85);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        padding: 7px 18px;
+        border-radius: 999px;
+        backdrop-filter: blur(8px);
+        transition: all 0.15s ease;
+      }
+      .sortie-pill.active {
+        border-color: #7df6ff;
+        background: rgba(14, 116, 144, 0.78);
+        color: #ffffff;
+        box-shadow: 0 0 18px rgba(125, 246, 255, 0.35);
+      }
+      .action-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
       }
       #play-btn {
         cursor: pointer;
-        border: 1px solid rgba(94, 242, 200, 0.8);
-        background: linear-gradient(135deg, rgba(16, 185, 129, 0.9), rgba(14, 116, 144, 0.92));
+        border: 1px solid rgba(125, 246, 255, 0.9);
+        background: linear-gradient(135deg, rgba(14, 165, 233, 0.95), rgba(16, 185, 129, 0.92));
         color: #fff;
         font-size: 15px;
-        font-weight: 700;
-        letter-spacing: 0.2em;
-        padding: 14px 44px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        padding: 13px 40px;
         border-radius: 999px;
-        box-shadow: 0 12px 36px rgba(16, 185, 129, 0.35);
-        transition: transform 0.16s ease, box-shadow 0.16s ease;
+        box-shadow: 0 10px 30px rgba(14, 165, 233, 0.42);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
       }
-      #play-btn:hover {
-        transform: translateY(-2px) scale(1.03);
-        box-shadow: 0 16px 42px rgba(94, 242, 200, 0.5);
-      }
-      .controls-strip {
-        margin-top: 18px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px 18px;
-        justify-content: center;
-        font-size: 12px;
-        color: rgba(230, 248, 242, 0.82);
-        background: rgba(6, 16, 26, 0.55);
-        border: 1px solid rgba(94, 242, 200, 0.22);
-        padding: 8px 18px;
+      #play-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 36px rgba(125, 246, 255, 0.52); }
+      #hangar-open-btn {
+        cursor: pointer;
+        border: 1px solid rgba(255, 216, 77, 0.72);
+        background: rgba(14, 30, 48, 0.72);
+        color: #ffe484;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        padding: 12px 22px;
         border-radius: 999px;
         backdrop-filter: blur(8px);
       }
+      .controls-strip {
+        margin-top: 14px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        justify-content: center;
+        font-size: 11px;
+        color: rgba(235, 250, 255, 0.86);
+        background: rgba(6, 20, 34, 0.55);
+        border: 1px solid rgba(125, 246, 255, 0.24);
+        padding: 6px 16px;
+        border-radius: 999px;
+        backdrop-filter: blur(6px);
+      }
       kbd {
         display: inline-block;
-        padding: 1px 6px;
+        padding: 1px 5px;
         border-radius: 4px;
-        border: 1px solid rgba(255, 255, 255, 0.3);
-        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.32);
+        background: rgba(255, 255, 255, 0.12);
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        color: #7df6ff;
+      }
+
+      /* -------- In-Flight Interactive HUD Chrome -------- */
+      #hud-chrome {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 4;
+      }
+      #hud-chrome.hidden { display: none; }
+
+      /* Top-Left Chamfered Pause Button */
+      #pause-btn {
+        pointer-events: auto;
+        cursor: pointer;
+        position: fixed;
+        top: 10px;
+        left: 12px;
+        width: 58px;
+        height: 46px;
+        border: 1px solid rgba(180, 240, 255, 0.45);
+        background: rgba(24, 34, 48, 0.56);
+        clip-path: polygon(0 0, 100% 0, 68% 100%, 0 100%);
+        color: #e8ffff;
+        font-size: 18px;
+        font-weight: 900;
+        letter-spacing: 2px;
+        padding-right: 14px;
+        backdrop-filter: blur(6px);
+      }
+      #pause-btn:hover { background: rgba(14, 116, 144, 0.72); }
+
+      /* Slanted Glass Weapon Slots along Curved Arcs */
+      .hud-slot {
+        pointer-events: auto;
+        cursor: pointer;
+        position: fixed;
+        width: 82px;
+        height: 58px;
+        border: 1px solid rgba(125, 246, 255, 0.45);
+        background: linear-gradient(135deg, rgba(16, 48, 72, 0.68), rgba(8, 22, 36, 0.72));
+        border-radius: 10px;
+        color: #f0fcff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        backdrop-filter: blur(6px);
+        transition: transform 0.1s ease, border-color 0.12s ease;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      }
+      .hud-slot:hover { border-color: #7df6ff; transform: scale(1.04); }
+      .hud-slot:active { transform: scale(0.96); }
+      .hud-slot.empty { opacity: 0.48; border-color: rgba(255, 160, 80, 0.5); }
+      .hud-slot svg { width: 42px; height: 26px; }
+      .slot-count {
+        position: absolute;
+        top: 3px;
+        right: 7px;
+        font-family: ui-monospace, monospace;
+        font-size: 13px;
+        font-weight: 800;
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+      }
+      .slot-key {
+        font-family: ui-monospace, monospace;
+        font-size: 9px;
+        letter-spacing: 0.08em;
+        color: #7df6ff;
+      }
+      #slot-flare { left: 16px; top: 50%; transform: translateY(-50%); }
+      #slot-flare:hover { transform: translateY(-50%) scale(1.04); }
+      #slot-aim { right: 16px; top: calc(50% - 102px); }
+      #slot-agm { right: 16px; top: calc(50% - 28px); }
+      #slot-cannon { right: 16px; top: calc(50% + 46px); }
+
+      /* Bottom-Left Virtual Flight D-Pad (touch/click + lights up on W/S/A/D/Arrows!) */
+      #dpad {
+        pointer-events: auto;
+        position: fixed;
+        left: 26px;
+        bottom: 20px;
+        width: 126px;
+        height: 126px;
+        border-radius: 50%;
+        border: 2px solid rgba(125, 246, 255, 0.62);
+        background: radial-gradient(circle, rgba(16, 130, 175, 0.14) 0%, rgba(12, 82, 118, 0.28) 65%, rgba(8, 38, 62, 0.45) 100%);
+        box-shadow: inset 0 0 18px rgba(125, 246, 255, 0.22);
+      }
+      #dpad::after {
+        content: '';
+        position: absolute;
+        inset: 30px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(125, 246, 255, 0.4);
+        pointer-events: none;
+      }
+      .dpad-btn {
+        cursor: pointer;
+        position: absolute;
+        background: transparent;
+        border: none;
+        color: rgba(175, 248, 255, 0.72);
+        font-size: 19px;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        transition: color 0.08s ease, transform 0.08s ease;
+      }
+      .dpad-btn.lit, .dpad-btn:active {
+        color: #ffffff;
+        text-shadow: 0 0 12px #7df6ff, 0 0 22px #38bdf8;
+        transform: scale(1.16);
+      }
+      #dpad-up { top: 2px; left: 41px; }
+      #dpad-down { bottom: 2px; left: 41px; }
+      #dpad-left { left: 2px; top: 41px; }
+      #dpad-right { right: 2px; top: 41px; }
+
+      /* Bottom-Right Boost / Airbrake Double-Chevron Buttons */
+      #throttle-stack {
+        pointer-events: auto;
+        position: fixed;
+        right: 120px;
+        bottom: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .chev-btn {
+        cursor: pointer;
+        border: none;
+        background: rgba(10, 44, 70, 0.32);
+        border-radius: 10px;
+        width: 52px;
+        height: 48px;
+        color: rgba(105, 210, 255, 0.85);
+        font-size: 18px;
+        line-height: 0.72;
+        font-weight: 900;
+        text-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .chev-btn.lit, .chev-btn:active {
+        color: #ffffff;
+        background: rgba(14, 165, 233, 0.45);
+        text-shadow: 0 0 14px #7df6ff;
+      }
+
+      /* -------- Modals (Pause & Hangar) -------- */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(4, 14, 28, 0.66);
+        backdrop-filter: blur(8px);
+        z-index: 20;
+      }
+      .modal-backdrop.hidden { display: none; }
+      .modal-card {
+        width: min(92vw, 480px);
+        background: linear-gradient(160deg, rgba(10, 34, 56, 0.94), rgba(6, 18, 34, 0.96));
+        border: 1px solid rgba(125, 246, 255, 0.45);
+        border-radius: 18px;
+        padding: 22px 24px;
+        color: #f0fcff;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      }
+      .modal-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+      }
+      .modal-head h2 { margin: 0; font-size: 19px; letter-spacing: 0.14em; }
+      .credits-pill {
+        background: rgba(255, 216, 77, 0.16);
+        border: 1px solid rgba(255, 216, 77, 0.55);
+        color: #ffe484;
+        font-family: ui-monospace, monospace;
+        font-weight: 800;
+        font-size: 12px;
+        padding: 4px 12px;
+        border-radius: 999px;
+      }
+      .menu-list { display: grid; gap: 9px; }
+      .menu-btn {
+        cursor: pointer;
+        border: 1px solid rgba(125, 246, 255, 0.35);
+        background: rgba(16, 52, 80, 0.68);
+        color: #e8ffff;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        padding: 10px 16px;
+        border-radius: 10px;
+      }
+      .menu-btn:hover { background: rgba(14, 116, 144, 0.85); border-color: #7df6ff; }
+      .menu-btn.primary {
+        background: linear-gradient(135deg, rgba(14, 165, 233, 0.92), rgba(16, 185, 129, 0.9));
+        border-color: #7df6ff;
+      }
+      .upg-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        border-radius: 10px;
+        background: rgba(14, 42, 66, 0.6);
+        border: 1px solid rgba(125, 246, 255, 0.22);
+      }
+      .upg-title { font-weight: 700; font-size: 13px; }
+      .upg-sub { font-size: 11px; color: rgba(200, 238, 255, 0.72); }
+      .upg-buy {
+        cursor: pointer;
+        border: 1px solid rgba(255, 216, 77, 0.7);
+        background: rgba(255, 216, 77, 0.16);
+        color: #ffe484;
         font-family: ui-monospace, monospace;
         font-size: 11px;
-        color: #5ef2c8;
+        font-weight: 800;
+        padding: 6px 12px;
+        border-radius: 8px;
       }
+      .upg-buy:disabled { opacity: 0.4; cursor: default; }
+      .livery-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
+      .livery-btn {
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        background: rgba(12, 34, 54, 0.7);
+        color: #e8ffff;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 8px 6px;
+        border-radius: 8px;
+        text-align: center;
+      }
+      .livery-btn.active { border-color: #7df6ff; box-shadow: 0 0 12px rgba(125, 246, 255, 0.35); }
+      .swatch { display: block; width: 22px; height: 8px; border-radius: 4px; margin: 0 auto 4px; }
     </style>
   </head>
   <body>
     <canvas id="gpu-canvas"></canvas>
     <canvas id="hud-canvas"></canvas>
+
+    <!-- In-Flight Interactive Ergonomic HUD Controls -->
+    <div id="hud-chrome" class="hidden">
+      <button id="pause-btn" type="button" aria-label="Pause">||</button>
+
+      <button id="slot-flare" class="hud-slot" type="button" aria-label="Deploy Flares">
+        <span class="slot-count" id="cnt-flare">2</span>
+        <svg viewBox="0 0 44 26" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="6" y="10" width="22" height="6" rx="2" fill="rgba(220,248,255,0.28)" />
+          <path d="M28 11 L37 7 M28 15 L37 19 M22 10 L18 3 M22 16 L18 23" stroke="#ffd84d" stroke-width="2" />
+        </svg>
+        <span class="slot-key">FLR [X]</span>
+      </button>
+
+      <button id="slot-aim" class="hud-slot" type="button" aria-label="Fire AIM-9 Missile">
+        <span class="slot-count" id="cnt-aim">4</span>
+        <svg viewBox="0 0 44 26" fill="none" stroke="#e2faff" stroke-width="1.6">
+          <path d="M5 17 L34 6 L39 7 L36 10 L7 21 Z" fill="rgba(180,238,255,0.35)" />
+          <path d="M12 14 L10 9 M15 18 L20 22 M29 8 L26 4" stroke="#7df6ff" />
+        </svg>
+        <span class="slot-key">AIM [J]</span>
+      </button>
+
+      <button id="slot-agm" class="hud-slot" type="button" aria-label="Fire AGM-65 Strike">
+        <span class="slot-count" id="cnt-agm">2</span>
+        <svg viewBox="0 0 44 26" fill="none" stroke="#ffe484" stroke-width="1.7">
+          <path d="M6 13 C6 9 12 8 28 8 L38 13 L28 18 C12 18 6 17 6 13 Z" fill="rgba(255,216,77,0.32)" />
+          <path d="M12 8 L8 3 M12 18 L8 23 M22 8 L20 4 M22 18 L20 22" stroke="#ffd84d" />
+        </svg>
+        <span class="slot-key">AGM [K]</span>
+      </button>
+
+      <button id="slot-cannon" class="hud-slot" type="button" aria-label="Fire 30mm Cannon">
+        <span class="slot-count" id="cnt-cannon">120</span>
+        <svg viewBox="0 0 44 26" fill="none" stroke="#e8ffff" stroke-width="1.6">
+          <path d="M8 19 L14 8 L16 8 L12 19 Z M15 19 L21 8 L23 8 L19 19 Z M22 19 L28 8 L30 8 L26 19 Z M29 19 L35 8 L37 8 L33 19 Z" fill="rgba(255,220,120,0.6)" stroke="#ffd84d" />
+        </svg>
+        <span class="slot-key">30mm [SPC]</span>
+      </button>
+
+      <div id="dpad" aria-label="Flight Controls">
+        <button id="dpad-up" class="dpad-btn" type="button" aria-label="Climb">▲</button>
+        <button id="dpad-down" class="dpad-btn" type="button" aria-label="Dive">▼</button>
+        <button id="dpad-left" class="dpad-btn" type="button" aria-label="Turn Left">◀</button>
+        <button id="dpad-right" class="dpad-btn" type="button" aria-label="Turn Right">▶</button>
+      </div>
+
+      <div id="throttle-stack">
+        <button id="btn-boost" class="chev-btn" type="button" aria-label="Afterburner Boost"><span>▲</span><span>▲</span></button>
+        <button id="btn-brake" class="chev-btn" type="button" aria-label="Airbrake"><span>▼</span><span>▼</span></button>
+      </div>
+    </div>
+
+    <!-- Title / Sortie Selector -->
     <div id="title-overlay">
       <div class="title-badge">Project Contrail</div>
       <h1>APEX-HTML5</h1>
-      <div class="subtitle">WebGPU Air Superiority · Free Flight &amp; Combat</div>
-      <button id="play-btn" type="button">LAUNCH SORTIE</button>
+      <div class="sortie-row">
+        <button id="sortie-ocean" class="sortie-pill active" type="button">OCEAN STRIKE</button>
+        <button id="sortie-canyon" class="sortie-pill" type="button">SUNSET CANYON</button>
+      </div>
+      <div class="action-row">
+        <button id="play-btn" type="button">LAUNCH SORTIE</button>
+        <button id="hangar-open-btn" type="button">HANGAR · $<span id="title-credits">0</span></button>
+      </div>
       <div class="controls-strip">
-        <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn (Rudder)</span>
-        <span><kbd>Space</kbd> Cannon · <kbd>J</kbd> Missile · <kbd>F</kbd> Afterburner · <kbd>X</kbd> Flares</span>
+        <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Rudder Turn</span>
+        <span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>X</kbd> Flares</span>
       </div>
     </div>
+
+    <!-- Pause Modal (NO custom fullscreen button per portal compliance) -->
+    <div id="pause-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>SORTIE PAUSED</h2>
+          <span class="credits-pill">$<span id="pause-credits">0</span></span>
+        </div>
+        <div class="menu-list">
+          <button id="resume-btn" class="menu-btn primary" type="button">RESUME FLIGHT</button>
+          <button id="restart-btn" class="menu-btn" type="button">RESTART SORTIE</button>
+          <button id="pause-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+          <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
+          <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
+          <button id="shard-btn" class="menu-btn" type="button">MODE: SOLO OFFLINE</button>
+          <button id="switch-sortie-btn" class="menu-btn" type="button">SWITCH TO SUNSET CANYON</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hangar Upgrades & Liveries Modal -->
+    <div id="hangar-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>HANGAR</h2>
+          <span class="credits-pill">$<span id="hangar-credits">0</span></span>
+        </div>
+        <div id="hangar-upgrades"></div>
+        <div class="upg-sub" style="margin-top:6px;">AIRCRAFT LIVERY</div>
+        <div id="hangar-liveries" class="livery-row"></div>
+        <button id="hangar-close-btn" class="menu-btn primary" style="width:100%;" type="button">DONE</button>
+      </div>
+    </div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

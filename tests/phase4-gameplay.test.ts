@@ -136,7 +136,7 @@ describe('Phase 4 plateau flattening, AI patrol, missiles, volumetric jet, and a
     expect(world.fireCannon()).toBe(true);
     expect(world.tracers.length).toBe(1);
     expect(world.deployFlares()).toBe(true);
-    expect(world.ammoFlares).toBe(11);
+    expect(world.ammoFlares).toBe(1);
     expect(world.gates.length).toBeGreaterThanOrEqual(4);
   });
 });

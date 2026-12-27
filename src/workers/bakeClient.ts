@@ -1,5 +1,6 @@
 import type { HydraulicErosionParams, TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
+import type { WorldBiome } from '../sim/worldEvents';
 import { generateErodedTerrainChunk } from '../terrain/erosion';
 import { solveWfcAirbase } from '../wfc/solver';
 import type {
@@ -59,6 +60,7 @@ export class WorldBakeClient {
     readonly chunkX: number;
     readonly chunkZ: number;
     readonly worldExtentMeters: number;
+    readonly biome?: WorldBiome | undefined;
     readonly erosion?: HydraulicErosionParams | undefined;
     readonly airbasePlateau?: AirbasePlateauSpec | undefined;
   }): Promise<TerrainBakeResult> {
@@ -77,6 +79,7 @@ export class WorldBakeClient {
       chunkX: options.chunkX,
       chunkZ: options.chunkZ,
       worldExtentMeters: options.worldExtentMeters,
+      biome: options.biome,
       erosion: options.erosion,
       airbasePlateau: options.airbasePlateau,
     };

@@ -43,10 +43,15 @@ fn sampleShadowSimple(relPos : vec3<f32>) -> f32 {
   return select(0.22, 1.0, ndc.z - 0.0022 <= depth);
 }
 
-fn applyGoldenMist(color : vec3<f32>, relPos : vec3<f32>, alt : f32) -> vec3<f32> {
+fn applyAtmosphereFog(color : vec3<f32>, relPos : vec3<f32>, alt : f32) -> vec3<f32> {
   let sunDir = normalize(u.sunDir.xyz);
   let dist = length(relPos);
   let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
+  if (u.clipParams.w > 0.0) {
+    let fogDist = 1.0 - exp(-max(dist - 680.0, 0.0) * 0.00014);
+    let skyHorizon = vec3<f32>(0.48, 0.72, 1.02) * dayFactor;
+    return mix(color, skyHorizon, clamp(fogDist, 0.0, 0.84));
+  }
   let goldenFactor = smoothstep(-0.08, 0.14, sunDir.y) * (1.0 - smoothstep(0.28, 0.62, sunDir.y));
   let cosTheta = max(dot(normalize(relPos), sunDir), 0.0);
   let valleyFactor = exp(-max(alt - 80.0, 0.0) * 0.0022);
@@ -124,13 +129,15 @@ fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
   let envDiff = sampleEnv(nrm) + vec3<f32>(0.16, 0.20, 0.28);
   let brdf = textureSampleLevel(brdfLut, linSampler, vec2<f32>(ndotv, roughness), 0.0).rg;
   let f0 = mix(vec3<f32>(0.04), baseColor, metalness);
-  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y));
-  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.42) * 0.52;
+  let oceanScale = select(1.0, 0.42, u.clipParams.w > 0.0);
+  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale;
+  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.42) * select(0.52, 0.28, u.clipParams.w > 0.0);
   let h = normalize(sunDir + viewDir);
-  let directSpec = pow(max(dot(nrm, h), 0.0), mix(180.0, 14.0, roughness)) * f0 * dayFactor * 3.4;
-  let directDiff = baseColor * (1.0 - metalness * 0.38) * ndotl * dayFactor * 2.4;
-  // Subtle golden atmospheric rim highlight wrapping around silhouette!
-  let rim = pow(max(1.0 - ndotv, 0.0), 3.0) * vec3<f32>(1.3, 0.95, 0.55) * dayFactor * 0.55;
+  let directSpec = pow(max(dot(nrm, h), 0.0), mix(180.0, 14.0, roughness)) * f0 * dayFactor * select(3.4, 2.1, u.clipParams.w > 0.0);
+  let directDiff = baseColor * (1.0 - metalness * 0.38) * ndotl * dayFactor * select(2.4, 1.45, u.clipParams.w > 0.0);
+  // Crisp atmospheric rim highlight wrapping around silhouette!
+  let rimCol = select(vec3<f32>(1.3, 0.95, 0.55), vec3<f32>(0.62, 0.86, 1.18), u.clipParams.w > 0.0);
+  let rim = pow(max(1.0 - ndotv, 0.0), 3.2) * rimCol * dayFactor * select(0.55, 0.32, u.clipParams.w > 0.0);
   return vec4<f32>(diffIbl + specIbl + directDiff + directSpec + rim, 1.0);
 }
 
@@ -217,7 +224,82 @@ fn fsBuilding(in : BldgOut) -> @location(0) vec4<f32> {
       color = mix(color, backCol * (0.3 + 0.7 * dayFactor) + warmLamp + sampleEnv(reflect(-viewDir, nrm)) * 0.35, 0.94);
     }
   }
-  return vec4<f32>(applyGoldenMist(color, relPos, in.worldPos.y), 1.0);
+  return vec4<f32>(applyAtmosphereFog(color, relPos, in.worldPos.y), 1.0);
+}
+
+// ---------- Naval Fleet: Carrier, Destroyers, Oil Rigs + White V-Foam Wakes ----------
+@vertex
+fn vsShip(in : BldgIn) -> BldgOut {
+  let scaled = in.pos * in.instSizeKind.xyz;
+  let c = cos(in.instPosScale.w); let s = sin(in.instPosScale.w);
+  let rotPos = vec3<f32>(scaled.x * c + scaled.z * s, scaled.y, -scaled.x * s + scaled.z * c);
+  let rotNrm = normalize(vec3<f32>(in.nrm.x * c + in.nrm.z * s, in.nrm.y, -in.nrm.x * s + in.nrm.z * c));
+  let wp = in.instPosScale.xyz + rotPos;
+  var out : BldgOut;
+  out.clipPos = u.viewProj * vec4<f32>(wp - u.camWorldPos.xyz, 1.0);
+  out.worldPos = wp; out.worldNrm = rotNrm; out.uv = in.uv; out.matId = in.matId;
+  out.interiorFlag = in.instSizeKind.w; out.tint = in.instTint;
+  return out;
+}
+
+@fragment
+fn fsShip(in : BldgOut) -> @location(0) vec4<f32> {
+  let nrm = normalize(in.worldNrm);
+  let relPos = in.worldPos - u.camWorldPos.xyz;
+  let sunDir = normalize(u.sunDir.xyz);
+  let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
+  let ndotl = max(dot(nrm, sunDir), 0.0);
+  let shadow = sampleShadowSimple(relPos);
+  let tex = textureSampleLevel(surfaceTex, linSampler, in.uv * 2.0, 0.0).rgb;
+
+  var albedo = vec3<f32>(0.18, 0.21, 0.26) * (0.65 + 0.55 * tex);
+  if (in.matId > 0.5 && in.matId < 1.5) {
+    if (in.interiorFlag > 1.5) {
+      // Oil-rig steel derrick spire.
+      albedo = vec3<f32>(0.58, 0.28, 0.16) * (0.7 + 0.5 * tex);
+    } else {
+      // Aircraft carrier painted flight deck.
+      albedo = textureSampleLevel(surfaceTex2, linSampler, in.uv, 0.0).rgb * 1.15;
+    }
+  } else if (in.matId >= 1.5) {
+    albedo = vec3<f32>(0.38, 0.42, 0.47) * (0.7 + 0.5 * tex);
+  }
+  // Subtle hull darkening & warm ember bounce if damaged/burning.
+  let health01 = clamp(in.tint.w, 0.0, 1.0);
+  let burnGlow = (1.0 - health01) * vec3<f32>(1.15, 0.36, 0.08) * (0.65 + 0.35 * sin(u.camWorldPos.w * 7.0));
+  albedo *= mix(0.45, 1.0, health01);
+  let viewDir = normalize(-relPos);
+  let envRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.14 * dayFactor;
+  let lit = albedo * (vec3<f32>(0.22, 0.28, 0.38) + vec3<f32>(2.4, 2.32, 2.15) * ndotl * shadow * dayFactor) + envRefl + burnGlow * 0.42;
+  return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
+}
+
+@vertex
+fn vsWake(in : InstSimpleIn) -> SimpleOut {
+  let c = cos(in.instPosScale.w); let s = sin(in.instPosScale.w);
+  let sp = vec3<f32>(in.pos.x * in.instTint.x, in.pos.y, in.pos.z * in.instTint.y);
+  let wp = in.instPosScale.xyz + vec3<f32>(sp.x * c + sp.z * s, sp.y, -sp.x * s + sp.z * c);
+  var out : SimpleOut;
+  out.clipPos = u.viewProj * vec4<f32>(wp - u.camWorldPos.xyz, 1.0);
+  out.worldPos = wp; out.worldNrm = vec3<f32>(0.0, 1.0, 0.0);
+  out.tint = vec3<f32>(in.uv.x, in.uv.y, in.instTint.z);
+  out.matId = in.instTint.w;
+  return out;
+}
+
+@fragment
+fn fsWake(in : SimpleOut) -> @location(0) vec4<f32> {
+  let uCoord = in.tint.x;
+  let vCoord = in.tint.y;
+  let edgeDist = abs(uCoord - 0.5) * 2.0;
+  let bowMask = smoothstep(0.0, 0.08, vCoord);
+  let tailFade = pow(max(1.0 - vCoord, 0.0), 1.35);
+  let vArms = exp(-pow((edgeDist - (0.28 + 0.58 * vCoord)) * 7.5, 2.0));
+  let centerWash = (1.0 - smoothstep(0.0, 0.42, edgeDist)) * 0.58;
+  let churn = 0.65 + 0.35 * sin(vCoord * 36.0 - u.camWorldPos.w * 7.2 + uCoord * 12.0);
+  let alpha = clamp((vArms * 0.85 + centerWash) * bowMask * tailFade * churn * in.matId, 0.0, 0.85);
+  if (alpha < 0.02) { discard; }
+  return vec4<f32>(vec3<f32>(0.90, 0.96, 1.0) * alpha * 1.15, alpha);
 }
 
 // ---------- Dense Instanced Alpine Conifer Forest (with Real Mountain Shadows!) ----------
@@ -265,7 +347,7 @@ fn fsTree(in : SimpleOut) -> @location(0) vec4<f32> {
   }
   let ndotl = max(dot(nrm, sunDir), 0.12);
   let lit = col * (vec3<f32>(0.08, 0.12, 0.19) + vec3<f32>(2.4, 1.85, 1.25) * ndotl * shadow * dayFactor);
-  return vec4<f32>(applyGoldenMist(lit, relPos, in.worldPos.y), 1.0);
+  return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
 }
 
 // ---------- Soft Volumetric-Feel Cumulus Clouds ----------
@@ -304,8 +386,12 @@ fn fsCloud(in : CloudOut) -> @location(0) vec4<f32> {
   if (density < 0.02) { discard; }
   let sunDir = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.18, 0.22, sunDir.y);
-  let col = mix(vec3<f32>(0.38, 0.44, 0.56), vec3<f32>(1.75, 1.18, 0.66), clamp(in.uv.y * 0.65 + wisp * 0.45, 0.2, 1.0)) * (0.14 + 0.86 * dayFactor);
-  let alpha = clamp(density * (1.0 - smoothstep(2800.0, 5800.0, length(u.camWorldPos.xyz - in.worldPos))) * 0.58, 0.0, 0.65);
+  let isOcean = u.clipParams.w > 0.0;
+  let cDark = select(vec3<f32>(0.38, 0.44, 0.56), vec3<f32>(0.68, 0.78, 0.92), isOcean);
+  let cLight = select(vec3<f32>(1.75, 1.18, 0.66), vec3<f32>(1.38, 1.44, 1.52), isOcean);
+  let col = mix(cDark, cLight, clamp(in.uv.y * 0.65 + wisp * 0.45, 0.2, 1.0)) * (0.14 + 0.86 * dayFactor);
+  let alphaMul = select(0.58, 0.72, isOcean);
+  let alpha = clamp(density * (1.0 - smoothstep(2800.0, 5800.0, length(u.camWorldPos.xyz - in.worldPos))) * alphaMul, 0.0, 0.78);
   return vec4<f32>(col * alpha, alpha);
 }
 
@@ -363,9 +449,11 @@ struct ConeOut {
 @vertex
 fn vsShockDiamonds(in : MeshIn) -> ConeOut {
   let intensity = ent.tintAndFx.w;
-  let plumeLen = mix(0.2, 22.0, intensity);
+  let isOcean = u.clipParams.w > 0.0;
+  let plumeLen = mix(0.2, select(16.0, 8.2, isOcean), intensity);
+  let radScale = select(0.46, 0.36, isOcean);
   let offsetX = select(0.0, select(-0.84, 0.84, ent.vfxMeta.w > 0.5), ent.vfxMeta.z < 0.5);
-  let local = vec3<f32>(offsetX + in.pos.x * 0.56, in.pos.y * 0.56, 6.3 + in.pos.z * plumeLen) * max(ent.relPos.w, 0.1);
+  let local = vec3<f32>(offsetX + in.pos.x * radScale, in.pos.y * radScale, 6.2 + in.pos.z * plumeLen) * max(ent.relPos.w, 0.1);
   let rel = ent.relPos.xyz + rotateByQuat(ent.quat, local);
   var out : ConeOut;
   out.clipPos = u.viewProj * vec4<f32>(rel, 1.0);
@@ -376,17 +464,25 @@ fn vsShockDiamonds(in : MeshIn) -> ConeOut {
 fn fsShockDiamonds(in : ConeOut) -> @location(0) vec4<f32> {
   let intensity = ent.tintAndFx.w;
   if (intensity < 0.02) { discard; }
+  let isOcean = u.clipParams.w > 0.0;
   let freq = max(ent.vfxMeta.x, 6.5);
-  let pulse = 0.90 + 0.10 * sin(u.camWorldPos.w * 56.0);
-  // Crisp glowing diamond shock-wave beads inside translucent violet-blue exhaust sheath!
+  let pulse = 0.88 + 0.12 * sin(u.camWorldPos.w * 56.0);
+  let tailFade = pow(max(1.0 - in.uv.y, 0.0), 1.45) * smoothstep(0.0, 0.05, in.uv.y);
+  if (isOcean) {
+    // Sleek realistic twin electric cyan-blue afterburner flames with solid white-hot core!
+    let radial = abs(sin(in.uv.x * 3.14159265 * 2.0));
+    let coreGlow = pow(max(1.0 - in.uv.y * 0.85, 0.0), 1.8) * (0.55 + 0.45 * cos(in.uv.y * 28.0 - u.camWorldPos.w * 65.0));
+    let col = mix(vec3<f32>(0.06, 0.52, 2.8), vec3<f32>(2.4, 3.8, 4.8), clamp(coreGlow * (0.55 + 0.45 * (1.0 - radial)), 0.0, 1.0));
+    let alpha = clamp(tailFade * intensity * pulse * 0.92, 0.0, 1.0);
+    return vec4<f32>(col * alpha * 1.4, alpha);
+  }
+  // Signature violet-white Mach shock diamond beads on Sunset Canyon!
   let cellWave = pow(max(0.5 + 0.5 * cos(in.uv.y * freq * 6.2831853), 0.0), 7.5);
   let viewDir = normalize(-in.relPos);
   let coreFocus = pow(max(abs(dot(normalize(in.viewNrm), viewDir)), 0.0), 1.4);
-  let tailFade = (1.0 - smoothstep(0.08, 1.0, in.uv.y)) * smoothstep(0.0, 0.03, in.uv.y);
-
-  let violetSheath = vec3<f32>(0.68, 0.28, 2.15) * 0.85;
+  let sheath = vec3<f32>(0.68, 0.28, 2.15) * 0.85;
   let diamondBead = vec3<f32>(3.8, 3.2, 5.2) * cellWave * (0.45 + 0.95 * coreFocus);
-  let col = violetSheath + diamondBead;
+  let col = sheath + diamondBead;
   let alpha = clamp((0.28 + 0.72 * cellWave) * tailFade * intensity * pulse, 0.0, 1.0);
   return vec4<f32>(col * alpha * 1.9, alpha);
 }
@@ -432,7 +528,8 @@ fn vsVortex(in : VortexIn) -> VortexOut {
 @fragment
 fn fsVortex(in : VortexOut) -> @location(0) vec4<f32> {
   let edge = pow(max(sin(clamp(in.uv.x, 0.0, 1.0) * 3.14159265), 0.0), 1.25);
-  let alpha = clamp(in.alpha * edge * 0.82, 0.0, 0.88);
-  let col = vec3<f32>(1.35, 1.28, 1.16);
+  let isOcean = u.clipParams.w > 0.0;
+  let alpha = clamp(in.alpha * edge * select(0.82, 0.90, isOcean), 0.0, 0.92);
+  let col = select(vec3<f32>(1.35, 1.28, 1.16), vec3<f32>(1.42, 1.48, 1.56), isOcean);
   return vec4<f32>(col * alpha, alpha);
 }

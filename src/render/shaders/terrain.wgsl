@@ -27,6 +27,7 @@ struct VsOut {
   @location(1) normal : vec3<f32>,
   @location(2) curvature : f32,
   @location(3) dist : f32,
+  @location(4) rawAlt : f32,
 };
 
 fn loadTerrainTexel(ix : i32, iz : i32, texSize : i32) -> vec4<f32> {
@@ -71,7 +72,8 @@ fn sampleClipVertex(in : VsIn) -> vec4<f32> {
 @vertex
 fn vsShadow(in : VsIn) -> @builtin(position) vec4<f32> {
   let wp = sampleClipVertex(in);
-  return u.shadowViewProj * vec4<f32>(wp.xyz - u.camWorldPos.xyz, 1.0);
+  let y = select(wp.y, max(wp.y, u.clipParams.w), u.clipParams.w > 0.0);
+  return u.shadowViewProj * vec4<f32>(wp.x - u.camWorldPos.x, y - u.camWorldPos.y, wp.z - u.camWorldPos.z, 1.0);
 }
 
 @vertex
@@ -84,14 +86,18 @@ fn vsMain(in : VsIn) -> VsOut {
   let nx = mix(fineSample.y, coarseSample.y, wpM.w);
   let nz = mix(fineSample.z, coarseSample.z, wpM.w);
   let ny = sqrt(max(1.0 - nx * nx - nz * nz, 0.04));
-  let relPos = wpM.xyz - u.camWorldPos.xyz;
+  let waterLevel = u.clipParams.w;
+  let clampedY = select(wpM.y, max(wpM.y, waterLevel), waterLevel > 0.0);
+  let worldPos = vec3<f32>(wpM.x, clampedY, wpM.z);
+  let relPos = worldPos - u.camWorldPos.xyz;
 
   var out : VsOut;
   out.clipPos = u.viewProj * vec4<f32>(relPos, 1.0);
-  out.worldPos = wpM.xyz;
+  out.worldPos = worldPos;
   out.normal = normalize(vec3<f32>(nx, ny, nz));
   out.curvature = fineSample.w;
   out.dist = length(relPos);
+  out.rawAlt = wpM.y;
   return out;
 }
 
@@ -142,7 +148,78 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let sunElev = clamp(sunDir.y, -1.0, 1.0);
   let dayFactor = smoothstep(-0.15, 0.22, sunElev);
   let goldenFactor = smoothstep(-0.08, 0.14, sunElev) * (1.0 - smoothstep(0.28, 0.62, sunElev));
+  let waterLevel = u.clipParams.w;
+  let t = u.camWorldPos.w;
 
+  // ---------- Ocean Strike Mode: Shimmering Cerulean Sea + Volcanic Archipelago ----------
+  if (waterLevel > 0.0) {
+    let skyHorizon = vec3<f32>(0.48, 0.72, 1.02) * dayFactor;
+    let skyZenith = vec3<f32>(0.04, 0.22, 0.78) * dayFactor;
+    let fogDist = 1.0 - exp(-max(in.dist - 680.0, 0.0) * 0.00014);
+
+    if (in.rawAlt <= waterLevel + 0.4) {
+      let depth = max(waterLevel - in.rawAlt, 0.0);
+      let xz = in.worldPos.xz;
+      let d1 = textureSampleLevel(detailTex, envSampler, xz * 0.011 + vec2<f32>(t * 0.016, t * 0.010), 0.0);
+      let d2 = textureSampleLevel(detailTex, envSampler, xz * 0.028 + vec2<f32>(-t * 0.022, t * 0.014), 0.0);
+      let d3 = textureSampleLevel(detailTex, envSampler, xz * 0.0028 + vec2<f32>(t * 0.005, -t * 0.004), 0.0);
+      let waveFade = 1.0 - smoothstep(1400.0, 4800.0, in.dist);
+      let wX = ((d1.r - 0.5) * 0.16 + (d2.g - 0.5) * 0.12 + (d3.b - 0.5) * 0.09) * (0.28 + 0.72 * waveFade);
+      let wZ = ((d1.g - 0.5) * 0.16 + (d2.r - 0.5) * 0.12 - (d3.r - 0.5) * 0.09) * (0.28 + 0.72 * waveFade);
+      let swell = sin(xz.x * 0.032 + xz.y * 0.022 + t * 1.25) * 0.03 * waveFade;
+      let wNrm = normalize(vec3<f32>(wX + swell, 1.0, wZ - swell * 0.7));
+
+      let ndotv = clamp(dot(wNrm, viewDir), 0.001, 1.0);
+      let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0), 4.2);
+      let shallow = 1.0 - smoothstep(0.0, 18.0, depth);
+      let deepCol = vec3<f32>(0.005, 0.052, 0.21);
+      let midCol = vec3<f32>(0.010, 0.135, 0.36);
+      let shallowCol = vec3<f32>(0.025, 0.36, 0.48);
+      var waterBase = mix(deepCol, midCol, smoothstep(0.0, 0.65, d3.r) * 0.55 + 0.22);
+      waterBase = mix(waterBase, shallowCol, shallow * 0.85);
+
+      let reflDir = reflect(-viewDir, wNrm);
+      let skyRefl = mix(skyHorizon, skyZenith, clamp(reflDir.y * 1.8, 0.0, 1.0));
+      var col = mix(waterBase * (0.58 + 0.82 * max(dot(wNrm, sunDir), 0.0)), skyRefl * 0.68, fresnel * 0.44);
+
+      // Crisp diamond sun glitter sparkles over deep blue waves!
+      let hVec = normalize(sunDir + viewDir);
+      let ndoth = max(dot(wNrm, hVec), 0.0);
+      col += vec3<f32>(2.8, 2.9, 3.0) * pow(ndoth, 520.0) * 1.65 * dayFactor;
+      col += vec3<f32>(0.55, 0.72, 0.95) * pow(ndoth, 48.0) * 0.22 * dayFactor;
+
+      // Subtle whitecaps + animated shoreline surf foam around volcanic islands.
+      let cap = smoothstep(0.80, 0.95, d1.r * 0.6 + d2.b * 0.4) * waveFade * 0.22;
+      let surfPulse = 0.55 + 0.45 * sin(depth * 0.85 - t * 2.8 + d1.g * 4.0);
+      let shoreFoam = (1.0 - smoothstep(0.0, 9.0, depth)) * surfPulse * 0.88;
+      col = mix(col, vec3<f32>(0.88, 0.95, 1.0) * dayFactor, clamp(cap + shoreFoam, 0.0, 0.90));
+
+      let shadow = sampleShadowPcf(relPos, max(dot(wNrm, sunDir), 0.0));
+      col *= mix(0.62, 1.0, shadow);
+      return vec4<f32>(mix(col, skyHorizon, clamp(fogDist, 0.0, 0.86)), 1.0);
+    }
+
+    // Volcanic rocky archipelago islands rising above waterLevel.
+    let altI = in.rawAlt - waterLevel;
+    let slopeI = acos(clamp(nrm.y, 0.0, 1.0));
+    let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.022);
+    let dFar = sampleDetailTriplanar(in.worldPos, nrm, 0.004);
+    let det = mix(dNear, dFar, smoothstep(420.0, 2200.0, in.dist));
+    let wSand = (1.0 - smoothstep(2.0, 12.0, altI)) * (1.0 - smoothstep(0.30, 0.52, slopeI));
+    let wFlora = smoothstep(6.0, 20.0, altI) * (1.0 - smoothstep(130.0, 210.0, altI)) * (1.0 - smoothstep(0.34, 0.64, slopeI));
+    let wBasalt = smoothstep(0.36, 0.68, slopeI) + smoothstep(115.0, 230.0, altI) * 0.5;
+    let wSumI = max(wSand + wFlora + wBasalt, 1e-4);
+    let cSand = mix(vec3<f32>(0.42, 0.38, 0.27), vec3<f32>(0.58, 0.52, 0.38), det.b);
+    let cFlora = mix(vec3<f32>(0.05, 0.13, 0.03), vec3<f32>(0.15, 0.23, 0.07), det.g);
+    let cBasalt = mix(vec3<f32>(0.07, 0.07, 0.08), vec3<f32>(0.19, 0.17, 0.15), det.r);
+    let albedoI = (cSand * wSand + cFlora * wFlora + cBasalt * wBasalt) / wSumI;
+    let ndotlI = max(dot(nrm, sunDir), 0.0);
+    let shadowI = sampleShadowPcf(relPos, ndotlI);
+    let litI = albedoI * (vec3<f32>(0.12, 0.18, 0.28) + vec3<f32>(2.15, 2.08, 1.95) * ndotlI * shadowI * dayFactor);
+    return vec4<f32>(mix(litI, skyHorizon, clamp(fogDist, 0.0, 0.84)), 1.0);
+  }
+
+  // ---------- Sunset Canyon Mode: Golden-Hour Alpine Valley ----------
   let alt = in.worldPos.y;
   let slopeRad = acos(clamp(nrm.y, 0.0, 1.0));
   let dNear = sampleDetailTriplanar(in.worldPos, nrm, 0.018);

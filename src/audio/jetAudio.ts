@@ -194,6 +194,39 @@ export class JetAudioEngine {
     this.playBeep(440, 0.07, 0.06);
   }
 
+  public playAgmLaunch(): void {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.48);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.52);
+    this.playBoomThump();
+  }
+
+  public playPlayerHit(): void {
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(900, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.18);
+    this.playBeep(260, 0.09, 0.08);
+  }
+
   public dispose(): void {
     void this.ctx?.close();
     this.ctx = null;

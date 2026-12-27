@@ -72,10 +72,44 @@ export class ParticlePool {
 
   public spawnSmokePuff(pos: Vec3Tuple): void {
     this.push(
-      pos[0] + this.rng.range(-4, 4), pos[1] + 4, pos[2] + this.rng.range(-4, 4),
-      this.rng.range(-5, 5), this.rng.range(18, 32), this.rng.range(-5, 5),
-      9, 14, this.rng.range(1.8, 3.2),
-      0.14, 0.13, 0.13, 0.65,
+      pos[0] + this.rng.range(-6, 6), pos[1] + 8, pos[2] + this.rng.range(-6, 6),
+      this.rng.range(-8, 8), this.rng.range(24, 46), this.rng.range(-8, 8),
+      18, 22, this.rng.range(2.6, 4.8),
+      0.08, 0.08, 0.09, 0.78,
+    );
+  }
+
+  /** Dramatic towering HDR orange-gold fire + billowing dark black smoke column for burning ships/rigs! */
+  public spawnShipFirePlume(pos: Vec3Tuple, scale = 1.0): void {
+    this.push(
+      pos[0] + this.rng.range(-14, 14) * scale,
+      pos[1] + this.rng.range(10, 26) * scale,
+      pos[2] + this.rng.range(-14, 14) * scale,
+      this.rng.range(-6, 6),
+      this.rng.range(28, 56) * scale,
+      this.rng.range(-6, 6),
+      this.rng.range(30, 46) * scale,
+      34 * scale,
+      this.rng.range(0.85, 1.45),
+      this.rng.range(3.8, 5.8),
+      this.rng.range(1.1, 1.7),
+      this.rng.range(0.08, 0.18),
+      0.98,
+    );
+    this.push(
+      pos[0] + this.rng.range(-18, 18) * scale,
+      pos[1] + this.rng.range(34, 58) * scale,
+      pos[2] + this.rng.range(-18, 18) * scale,
+      this.rng.range(-14, 8),
+      this.rng.range(42, 74) * scale,
+      this.rng.range(-14, 8),
+      this.rng.range(40, 62) * scale,
+      44 * scale,
+      this.rng.range(3.6, 6.2),
+      0.025,
+      0.025,
+      0.03,
+      0.94,
     );
   }
 
@@ -144,9 +178,13 @@ export class ParticlePool {
       );
     }
 
-    // Blazing cannon tracer bolts.
+    // Blazing cannon tracer bolts (gold-white for player, fiery red-orange for enemy AA flak).
     for (const tr of tracers) {
-      write(tr.x, tr.y, tr.z, 3.2, 3.4, 2.5, 0.9, 1.0);
+      if (tr.fromPlayer) {
+        write(tr.x, tr.y, tr.z, 3.4, 3.6, 2.7, 0.9, 1.0);
+      } else {
+        write(tr.x, tr.y, tr.z, 5.2, 4.2, 0.85, 0.3, 1.0);
+      }
     }
 
     // Blinking glowing runway edge beacons guiding approach line-up.

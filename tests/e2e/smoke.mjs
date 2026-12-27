@@ -10,10 +10,10 @@ const distDir = path.resolve('dist');
 const shotDir = process.env.E2E_SHOT_DIR || '';
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 
-// Confirm dist/index.html uses relative asset paths (CrazyGames requirement).
+// Confirm dist/index.html uses relative asset paths (CrazyGames / Poki requirement).
 const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
 if (/src="\//.test(indexHtml) || /href="\/(?!\/)/.test(indexHtml)) {
-  throw new Error('dist/index.html contains non-relative root path; CrazyGames requires base: "./"');
+  throw new Error('dist/index.html contains non-relative root path; portal builds require base: "./"');
 }
 
 const MIME = {
@@ -64,44 +64,45 @@ try {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2400);
+  await page.waitForTimeout(2600);
 
-  // 1) Title / Launch Screen live cinematic orbit flyover!
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_title.png') });
+  // 1) Ocean Strike Title Screen over live fleet battle + burning rig!
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_title.png') });
 
-  // Launch Sortie!
+  // 2) Launch Sortie -> curved glass HUD, sweeping radar, firing weapons!
   await page.click('#play-btn');
-  await page.waitForTimeout(600);
-
-  // Climb slightly with W (verifying reversed Y-axis), bank, fire cannon/missile/flares!
-  await page.keyboard.down('KeyW');
-  await page.waitForTimeout(340);
-  await page.keyboard.up('KeyW');
-  await page.keyboard.down('ArrowRight');
-  await page.waitForTimeout(250);
-  await page.keyboard.up('ArrowRight');
+  await page.waitForTimeout(700);
+  await page.keyboard.down('KeyS');
+  await page.waitForTimeout(220);
+  await page.keyboard.up('KeyS');
+  await page.keyboard.down('KeyD');
+  await page.waitForTimeout(180);
   await page.keyboard.down('Space');
-  await page.waitForTimeout(320);
-  await page.keyboard.press('KeyJ');
-  await page.keyboard.press('KeyX');
-  await page.waitForTimeout(450);
+  await page.keyboard.press('KeyK'); // Launch AGM-65 anti-ship!
+  await page.keyboard.press('KeyJ'); // Launch AIM-9!
+  await page.waitForTimeout(600);
   await page.keyboard.up('Space');
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_combat.png') });
+  await page.keyboard.up('KeyD');
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_combat.png') });
 
-  // 3) Cockpit view + debug telemetry off vs sunset shard view.
-  await page.keyboard.press('KeyC');
-  await page.waitForTimeout(450);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_cockpit.png') });
+  // 3) Pause Modal + Hangar Modal!
+  await page.click('#pause-btn');
+  await page.waitForTimeout(350);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_pause.png') });
 
-  // 4) Switch back to Chase + Shard Loopback + fast-forward sunset + F3 Debug!
-  await page.keyboard.press('KeyC');
-  await page.keyboard.press('KeyN');
+  await page.click('#pause-hangar-btn');
+  await page.waitForTimeout(350);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'ocean_hangar.png') });
+  await page.click('#hangar-close-btn');
+  await page.waitForTimeout(200);
+
+  // 4) Switch cleanly to Sunset Canyon sortie, wait for modal auto-close, & verify F3 telemetry!
+  await page.click('#switch-sortie-btn');
+  await page.waitForSelector('#pause-modal.hidden', { state: 'attached', timeout: 25000 });
+  await page.waitForTimeout(900);
   await page.keyboard.press('F3');
-  await page.keyboard.down('KeyT');
-  await page.waitForTimeout(1400);
-  await page.keyboard.up('KeyT');
-  await page.waitForTimeout(650);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'overhaul_sunset_shard.png') });
+  await page.waitForTimeout(600);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'canyon_sunset.png') });
 
   console.log('RELATIVE_PATHS_OK: true');
   console.log('CONSOLE_ERRORS:', consoleErrors.length, JSON.stringify(consoleErrors));

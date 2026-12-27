@@ -64,28 +64,35 @@ fn fsSkyHdr(in : VsOut) -> @location(0) vec4<f32> {
   let mieDenom = pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5);
   let miePhase = ((1.0 - g2) / (4.0 * 3.14159265)) / mieDenom;
 
+  let isOcean = u.clipParams.w > 0.0;
   let dayFactor = smoothstep(-0.18, 0.22, sunElev);
-  let horizonOpt = exp(-max(elev, 0.0) * 4.2);
+  let horizonOpt = exp(-max(elev, 0.0) * select(4.2, 3.8, isOcean));
 
-  // Rich golden-hour alpine sky gradient: slate-blue zenith -> apricot/gold horizon -> blazing sun aureole!
-  let zenithCol = vec3<f32>(0.18, 0.30, 0.56);
-  let horizonCol = vec3<f32>(1.45, 0.98, 0.52);
-  var sky = mix(zenithCol * (0.65 + rayleighPhase * 2.6), horizonCol, horizonOpt * 0.88) * dayFactor;
-  sky += vec3<f32>(1.65, 1.08, 0.48) * miePhase * 0.16 * (0.4 + 0.6 * horizonOpt) * dayFactor;
+  // Ocean Strike: vivid azure daylight sky + crisp horizon + blazing upper-right sun!
+  // Sunset Canyon: golden-hour alpine sky gradient!
+  let zenithCol = select(vec3<f32>(0.18, 0.30, 0.56), vec3<f32>(0.03, 0.20, 0.78), isOcean);
+  let horizonCol = select(vec3<f32>(1.45, 0.98, 0.52), vec3<f32>(0.50, 0.76, 1.06), isOcean);
+  var sky = mix(zenithCol * (0.65 + rayleighPhase * 2.6), horizonCol, horizonOpt * 0.86) * dayFactor;
+  let mieCol = select(vec3<f32>(1.65, 1.08, 0.48), vec3<f32>(1.35, 1.42, 1.54), isOcean);
+  sky += mieCol * miePhase * 0.14 * (0.4 + 0.6 * horizonOpt) * dayFactor;
   let sunDisc = smoothstep(0.9980, 0.9997, cosTheta) * step(-0.02, sunElev);
-  let sunHalo = pow(max(cosTheta, 0.0), 14.0) * 2.4 * dayFactor;
-  sky += vec3<f32>(18.0, 13.0, 7.5) * sunDisc + vec3<f32>(1.6, 1.05, 0.42) * sunHalo;
+  let sunHalo = pow(max(cosTheta, 0.0), 18.0) * select(2.4, 1.65, isOcean) * dayFactor;
+  let discCol = select(vec3<f32>(18.0, 13.0, 7.5), vec3<f32>(16.0, 15.8, 14.8), isOcean);
+  let haloCol = select(vec3<f32>(1.6, 1.05, 0.42), vec3<f32>(1.25, 1.36, 1.48), isOcean);
+  sky += discCol * sunDisc + haloCol * sunHalo;
 
-  if (elev > 0.04) {
-    let cloudUv = ray.xz / max(elev + 0.15, 0.16) * 1.15 + vec2<f32>(u.camWorldPos.w * 0.003, 0.0);
+  if (elev > 0.02) {
+    let cloudUv = ray.xz / max(elev + 0.16, 0.16) * 1.15 + vec2<f32>(u.camWorldPos.w * 0.003, 0.0);
     let c = cloudNoise(cloudUv) * 0.62 + cloudNoise(cloudUv * 2.3 + vec2<f32>(4.1, 1.7)) * 0.38;
-    let density = smoothstep(0.46, 0.82, c) * smoothstep(0.04, 0.22, elev) * (1.0 - smoothstep(0.60, 0.96, elev));
-    let cloudCol = mix(vec3<f32>(0.36, 0.40, 0.48), vec3<f32>(1.95, 1.38, 0.78), clamp(pow(max(cosTheta, 0.0), 2.5) + 0.2, 0.0, 1.0)) * dayFactor;
-    sky = mix(sky, cloudCol, density * 0.48);
+    let density = smoothstep(select(0.46, 0.44, isOcean), 0.78, c) * smoothstep(0.02, 0.18, elev) * (1.0 - smoothstep(0.65, 0.98, elev));
+    let cShad = select(vec3<f32>(0.36, 0.40, 0.48), vec3<f32>(0.38, 0.54, 0.76), isOcean);
+    let cLit = select(vec3<f32>(1.95, 1.38, 0.78), vec3<f32>(1.45, 1.50, 1.56), isOcean);
+    let cloudCol = mix(cShad, cLit, clamp(pow(max(cosTheta, 0.0), 2.2) + 0.34, 0.0, 1.0)) * dayFactor;
+    sky = mix(sky, cloudCol, density * select(0.48, 0.64, isOcean));
   }
 
   let groundMask = smoothstep(0.02, -0.05, elev);
-  let groundCol = vec3<f32>(0.09, 0.11, 0.14) * (0.14 + 0.86 * dayFactor);
+  let groundCol = select(vec3<f32>(0.09, 0.11, 0.14), vec3<f32>(0.08, 0.24, 0.48), isOcean) * (0.14 + 0.86 * dayFactor);
   let colorHdr = mix(sky, groundCol, groundMask) + vec3<f32>(0.008, 0.015, 0.032) * (1.0 - dayFactor);
   return vec4<f32>(colorHdr, 1.0);
 }
@@ -105,17 +112,18 @@ fn fsCompositePost(in : VsOut) -> @location(0) vec4<f32> {
   var hdr = textureSampleLevel(hdrScene, hdrSampler, in.uv, 0.0).rgb;
   let texDims = vec2<f32>(textureDimensions(sceneDepth));
 
-  // Fast 12-tap radial HDR bloom around blazing sun, violet shock diamonds, explosions & gates!
+  // Fast 12-tap radial HDR bloom around blazing sun, shock diamonds, explosions & gates!
   let invDims = vec2<f32>(1.0) / max(texDims, vec2<f32>(1.0));
+  let bThresh = select(1.15, 1.75, u.clipParams.w > 0.0);
   var bloom = vec3<f32>(0.0);
   for (var i = 0; i < 8; i = i + 1) {
     let ang = f32(i) * 0.785398;
     let dir = vec2<f32>(cos(ang), sin(ang));
     let s1 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 6.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
     let s2 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 16.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
-    bloom += max(s1 - vec3<f32>(1.15), vec3<f32>(0.0)) * 0.7 + max(s2 - vec3<f32>(1.45), vec3<f32>(0.0)) * 0.4;
+    bloom += max(s1 - vec3<f32>(bThresh), vec3<f32>(0.0)) * 0.7 + max(s2 - vec3<f32>(bThresh + 0.35), vec3<f32>(0.0)) * 0.4;
   }
-  hdr += (bloom / 8.0) * 0.36;
+  hdr += (bloom / 8.0) * select(0.36, 0.26, u.clipParams.w > 0.0);
 
   // Depth-masked Crepuscular Rays glowing from behind jagged mountain peaks!
   let steps = i32(clamp(u.atmoParams.w, 0.0, 24.0));

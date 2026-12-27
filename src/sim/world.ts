@@ -16,7 +16,7 @@ import {
   type MutableEntityState,
   type PilotInput,
 } from './flight';
-import type { GroundTarget, SkyGate, TracerBolt, WorldEvent } from './worldEvents';
+import type { GroundTarget, HangarProgress, SkyGate, SortieId, TracerBolt, WorldEvent } from './worldEvents';
 
 export interface SimulationTransport {
   readonly mode: SimulationMode;
@@ -29,6 +29,7 @@ export interface WorldConfig {
   readonly seed: number;
   readonly mode: SimulationMode;
   readonly shardId: string | null;
+  readonly sortie?: SortieId | undefined;
   readonly terrainRevision: number;
   readonly wfcRevision: number;
   readonly timeOfDayHours: number;
@@ -54,6 +55,7 @@ interface MissileSlot {
   lifeSec: number;
   targetId: string | null;
   fromPlayer: boolean;
+  readonly isAgm: boolean;
 }
 
 const _sunTmp: MutableVec3 = { x: 0, y: 0.4, z: -0.9 };
@@ -74,6 +76,7 @@ export function computeSunDirection(timeOfDayHours: number): Vec3Tuple {
 export class SimulationWorld {
   public readonly id: string;
   public readonly seed: number;
+  public readonly sortie: SortieId;
   public mode: SimulationMode;
   public shardId: string | null;
   public readonly terrainRevision: number;
@@ -87,20 +90,36 @@ export class SimulationWorld {
   public readonly pendingEvents: WorldEvent[] = [];
 
   public score = 0;
+  public creditsEarned = 0;
   public hits = 0;
   public wave = 1;
   public combo = 1;
   public comboTimerSec = 0;
-  public ammoMissiles = 8;
-  public ammoFlares = 12;
+  public ammoMissiles = 4;
+  public maxAmmoMissiles = 4;
+  public ammoAgm = 2;
+  public maxAmmoAgm = 2;
+  public ammoCannon = 120;
+  public maxAmmoCannon = 120;
+  public ammoFlares = 2;
+  public maxAmmoFlares = 2;
+  public aimReloadRatio = 1;
+  public agmReloadRatio = 1;
+  public cannonReloadRatio = 1;
+  public flareReloadRatio = 1;
   public lockedTargetId: string | null = null;
   public lockStrength = 0;
   public screenShake = 0;
   public hitMarkerTimerSec = 0;
+  public playerHitTimerSec = 0;
   public pullUpWarning = false;
   public incomingWarning = false;
   public gatesClearedCount = 0;
+  public liveryIndex: 0 | 1 | 2 = 0;
 
+  private engineMult = 1;
+  private armorMult = 1;
+  private weaponDmgMult = 1;
   private readonly terrainHeightAt: (x: number, z: number) => number;
   private accumulatorSec = 0;
   public tick = 0;
@@ -111,16 +130,22 @@ export class SimulationWorld {
   private readonly turbidity: number;
   private missileSeq = 0;
   private fireCooldownSec = 0;
+  private agmCooldownSec = 0;
   private cannonCooldownSec = 0;
   private cannonBarrelToggle = 0;
   private flareCooldownSec = 0;
   private flareActiveSec = 0;
+  private aimRechargeSec = 0;
+  private agmRechargeSec = 0;
+  private flareRechargeSec = 0;
+  private cannonRechargeDelaySec = 0;
   private wasSupersonic = false;
   private boostTimerSec = 0;
 
   constructor(config: WorldConfig) {
     this.id = config.id;
     this.seed = config.seed;
+    this.sortie = config.sortie ?? 'sunset-canyon';
     this.mode = config.mode;
     this.shardId = config.shardId;
     this.terrainRevision = config.terrainRevision;
@@ -130,7 +155,7 @@ export class SimulationWorld {
     this.turbidity = clamp(config.turbidity, 1, 10);
     this.terrainHeightAt = config.terrainHeightAt ?? (() => 0);
     this.player = createInitialFighter('player-1', 'local');
-    this.player.position = { x: 0, y: 310, z: 620 };
+    this.player.position = this.sortie === 'ocean-strike' ? { x: 0, y: 270, z: 540 } : { x: 0, y: 310, z: 620 };
     this.player.velocity = { x: 0, y: 0, z: -285 };
 
     const aiCount = config.spawnAiCount ?? 0;
@@ -138,12 +163,124 @@ export class SimulationWorld {
       this.spawnAiDrone(`drone-${i + 1}`, i);
     }
 
-    if (aiCount > 0) {
+    if (this.sortie === 'ocean-strike') {
+      this.spawnNavalFleet();
+    } else if (aiCount > 0) {
       this.buildSkyGateCourse();
     }
   }
 
+  public applyHangarProgress(progress: HangarProgress): void {
+    this.engineMult = 1 + Math.max(0, progress.engineLevel) * 0.08;
+    this.armorMult = 1 + Math.max(0, progress.armorLevel) * 0.18;
+    this.weaponDmgMult = 1 + Math.max(0, progress.weaponsLevel) * 0.22;
+    this.maxAmmoMissiles = 4 + Math.min(4, Math.max(0, progress.weaponsLevel));
+    this.maxAmmoAgm = 2 + Math.min(2, Math.floor(Math.max(0, progress.weaponsLevel) / 2));
+    this.maxAmmoCannon = 120 + Math.max(0, progress.weaponsLevel) * 30;
+    this.ammoMissiles = this.maxAmmoMissiles;
+    this.ammoAgm = this.maxAmmoAgm;
+    this.ammoCannon = this.maxAmmoCannon;
+    this.liveryIndex = progress.liveryIndex;
+  }
+
+  private spawnNavalFleet(): void {
+    this.groundTargets.length = 0;
+    const sea = 90;
+    const rig1Y = Math.max(sea, this.terrainHeightAt(-360, -1180) - 4);
+    const rig2Y = Math.max(sea, this.terrainHeightAt(510, -1310) - 4);
+    this.groundTargets.push(
+      {
+        id: 'carrier-1',
+        kind: 'carrier',
+        position: [15, sea, -255],
+        headingRad: 1.05,
+        speedMps: 6.5,
+        hitRadiusMeters: 92,
+        health: 220,
+        maxHealth: 220,
+        alive: true,
+        burning: false,
+        smokeTimer: 0,
+        aaCooldownSec: 3.8,
+      },
+      {
+        id: 'ddg-1',
+        kind: 'destroyer',
+        position: [285, sea, -20],
+        headingRad: 1.15,
+        speedMps: 9.0,
+        hitRadiusMeters: 58,
+        health: 120,
+        maxHealth: 120,
+        alive: true,
+        burning: false,
+        smokeTimer: 0,
+        aaCooldownSec: 2.6,
+      },
+      {
+        id: 'ddg-2',
+        kind: 'destroyer',
+        position: [-250, sea, -125],
+        headingRad: 1.35,
+        speedMps: 8.5,
+        hitRadiusMeters: 58,
+        health: 120,
+        maxHealth: 120,
+        alive: true,
+        burning: false,
+        smokeTimer: 0,
+        aaCooldownSec: 4.5,
+      },
+      {
+        id: 'ddg-3',
+        kind: 'destroyer',
+        position: [265, sea, -520],
+        headingRad: -1.18,
+        speedMps: 5.0,
+        hitRadiusMeters: 58,
+        health: 70,
+        maxHealth: 120,
+        alive: true,
+        burning: true,
+        smokeTimer: 0,
+        aaCooldownSec: 5.2,
+      },
+      {
+        id: 'rig-1',
+        kind: 'oilrig',
+        position: [-360, rig1Y, -1180],
+        headingRad: 0,
+        speedMps: 0,
+        hitRadiusMeters: 58,
+        health: 90,
+        maxHealth: 120,
+        alive: true,
+        burning: true,
+        smokeTimer: 0,
+        aaCooldownSec: 6.0,
+      },
+      {
+        id: 'rig-2',
+        kind: 'oilrig',
+        position: [510, rig2Y, -1310],
+        headingRad: 0.4,
+        speedMps: 0,
+        hitRadiusMeters: 58,
+        health: 120,
+        maxHealth: 120,
+        alive: true,
+        burning: false,
+        smokeTimer: 0,
+        aaCooldownSec: 6.5,
+      },
+    );
+  }
+
   public syncGroundTargetsFromManifest(manifest: WfcSeedManifest): void {
+    if (this.sortie === 'ocean-strike') {
+      if (this.groundTargets.length === 0) this.spawnNavalFleet();
+      return;
+    }
     this.groundTargets.length = 0;
     let idx = 0;
     for (const m of manifest.modules) {
@@ -153,9 +290,15 @@ export class SimulationWorld {
           id: `gnd-${++idx}`,
           kind: m.category === 'fuel' ? 'fuel' : 'radar',
           position: [m.worldPositionMeters[0], y + 6, m.worldPositionMeters[2]],
+          headingRad: 0,
+          speedMps: 0,
+          hitRadiusMeters: 34,
           health: 100,
+          maxHealth: 100,
           alive: true,
+          burning: false,
           smokeTimer: 0,
+          aaCooldownSec: 99,
         });
       }
     }
@@ -166,8 +309,14 @@ export class SimulationWorld {
       const y1 = this.terrainHeightAt(bx + 110, bz - 40);
       const y2 = this.terrainHeightAt(bx - 120, bz + 50);
       this.groundTargets.push(
-        { id: 'gnd-1', kind: 'fuel', position: [bx + 110, y1 + 6, bz - 40], health: 100, alive: true, smokeTimer: 0 },
-        { id: 'gnd-2', kind: 'radar', position: [bx - 120, y2 + 6, bz + 50], health: 100, alive: true, smokeTimer: 0 },
+        {
+          id: 'gnd-1', kind: 'fuel', position: [bx + 110, y1 + 6, bz - 40],
+          headingRad: 0, speedMps: 0, hitRadiusMeters: 34, health: 100, maxHealth: 100, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99,
+        },
+        {
+          id: 'gnd-2', kind: 'radar', position: [bx - 120, y2 + 6, bz + 50],
+          headingRad: 0, speedMps: 0, hitRadiusMeters: 34, health: 100, maxHealth: 100, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99,
+        },
       );
     }
   }
@@ -231,37 +380,48 @@ export class SimulationWorld {
 
   public resetPlayer(): void {
     const fresh = createInitialFighter('player-1', 'local');
-    this.player.position = { x: 0, y: 310, z: 620 };
+    this.player.position = this.sortie === 'ocean-strike' ? { x: 0, y: 270, z: 540 } : { x: 0, y: 310, z: 620 };
     this.player.velocity = { x: 0, y: 0, z: -285 };
     this.player.orientation = fresh.orientation;
     this.player.angularVelocity = fresh.angularVelocity;
-    this.player.throttle = 0.78;
+    this.player.throttle = 0.82;
     this.player.health = 100;
     this.player.alive = true;
     this.player.vfx = fresh.vfx;
     this.missiles.length = 0;
     this.tracers.length = 0;
-    this.ammoMissiles = 8;
-    this.ammoFlares = 12;
+    this.ammoMissiles = this.maxAmmoMissiles;
+    this.ammoAgm = this.maxAmmoAgm;
+    this.ammoCannon = this.maxAmmoCannon;
+    this.ammoFlares = this.maxAmmoFlares;
+    this.aimRechargeSec = 0;
+    this.agmRechargeSec = 0;
+    this.flareRechargeSec = 0;
+    this.playerHitTimerSec = 0;
     this.screenShake = 0;
     this.incomingWarning = false;
     this.pullUpWarning = false;
+    if (this.sortie === 'ocean-strike') {
+      this.spawnNavalFleet();
+    }
   }
 
   public fireCannon(): boolean {
-    if (this.cannonCooldownSec > 0 || !this.player.alive) return false;
-    this.cannonCooldownSec = 0.085;
+    if (this.cannonCooldownSec > 0 || this.ammoCannon <= 0 || !this.player.alive) return false;
+    this.cannonCooldownSec = 0.08;
+    this.cannonRechargeDelaySec = 0.45;
+    this.ammoCannon = Math.max(0, this.ammoCannon - 1);
     quatRotateVec3Into(this.player.orientation, 0, 0, -1, _fwdTmp);
     quatRotateVec3Into(this.player.orientation, 1, 0, 0, _rightTmp);
     const side = this.cannonBarrelToggle % 2 === 0 ? -1.4 : 1.4;
     this.cannonBarrelToggle += 1;
 
-    const muzzleSpeed = 920;
+    const muzzleSpeed = 940;
     const x = this.player.position.x + _rightTmp.x * side + _fwdTmp.x * 8;
     const y = this.player.position.y + _rightTmp.y * side + _fwdTmp.y * 8;
     const z = this.player.position.z + _rightTmp.z * side + _fwdTmp.z * 8;
 
-    if (this.tracers.length > 64) this.tracers.shift();
+    if (this.tracers.length > 72) this.tracers.shift();
     this.tracers.push({
       x,
       y,
@@ -279,9 +439,10 @@ export class SimulationWorld {
 
   public deployFlares(): boolean {
     if (this.flareCooldownSec > 0 || this.ammoFlares <= 0 || !this.player.alive) return false;
-    this.flareCooldownSec = 0.7;
-    this.flareActiveSec = 2.5;
+    this.flareCooldownSec = 0.65;
+    this.flareActiveSec = 2.8;
     this.ammoFlares -= 1;
+    if (this.flareRechargeSec <= 0) this.flareRechargeSec = 7.0;
     this.pendingEvents.push({
       kind: 'flare-pop',
       position: [this.player.position.x, this.player.position.y, this.player.position.z],
@@ -291,13 +452,11 @@ export class SimulationWorld {
   }
 
   public fireMissile(): boolean {
-    if (this.fireCooldownSec > 0 || this.missiles.length >= 8 || !this.player.alive) return false;
-    if (this.ammoMissiles <= 0) {
-      // Auto-reload slowly after a pause so arcade dogfighting stays lively.
-      this.ammoMissiles = 8;
-    }
-    this.fireCooldownSec = 0.4;
+    if (this.fireCooldownSec > 0 || this.missiles.length >= 10 || !this.player.alive) return false;
+    if (this.ammoMissiles <= 0) return false;
+    this.fireCooldownSec = 0.38;
     this.ammoMissiles -= 1;
+    if (this.aimRechargeSec <= 0) this.aimRechargeSec = 5.0;
     const m = createInitialFighter(`msl-${++this.missileSeq}`, 'local');
     m.kind = 'missile';
     m.orientation = { ...this.player.orientation };
@@ -317,7 +476,7 @@ export class SimulationWorld {
     m.vfx.afterburner = true;
     m.vfx.shockDiamondIntensity = 1;
     m.vfx.shockDiamondFrequency = 5.5;
-    this.missiles.push({ entity: m, lifeSec: 5.5, targetId: this.lockedTargetId, fromPlayer: true });
+    this.missiles.push({ entity: m, lifeSec: 5.5, targetId: this.lockedTargetId, fromPlayer: true, isAgm: false });
     this.screenShake = Math.min(1, this.screenShake + 0.18);
     this.pendingEvents.push({
       kind: 'missile-launch',
@@ -327,16 +486,107 @@ export class SimulationWorld {
     return true;
   }
 
+  public fireAgm(): boolean {
+    if (this.agmCooldownSec > 0 || this.missiles.length >= 10 || !this.player.alive) return false;
+    if (this.ammoAgm <= 0) return false;
+    this.agmCooldownSec = 0.6;
+    this.ammoAgm -= 1;
+    if (this.agmRechargeSec <= 0) this.agmRechargeSec = 8.5;
+
+    // Prefer nearest alive ship / oilrig / ground target ahead of the aircraft.
+    let targetId: string | null = null;
+    let bestD = Infinity;
+    quatRotateVec3Into(this.player.orientation, 0, 0, -1, _fwdTmp);
+    for (const gt of this.groundTargets) {
+      if (!gt.alive) continue;
+      const rx = gt.position[0] - this.player.position.x;
+      const ry = gt.position[1] - this.player.position.y;
+      const rz = gt.position[2] - this.player.position.z;
+      const d = vec3Length(rx, ry, rz);
+      if (d < bestD && (rx * _fwdTmp.x + ry * _fwdTmp.y + rz * _fwdTmp.z) / Math.max(d, 1) > 0.35) {
+        bestD = d;
+        targetId = gt.id;
+      }
+    }
+    if (!targetId) targetId = this.lockedTargetId;
+
+    const m = createInitialFighter(`agm-${++this.missileSeq}`, 'local');
+    m.kind = 'missile';
+    m.orientation = { ...this.player.orientation };
+    const speed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z) + 210;
+    m.position = {
+      x: this.player.position.x + _fwdTmp.x * 9.0,
+      y: this.player.position.y + _fwdTmp.y * 9.0 - 1.6,
+      z: this.player.position.z + _fwdTmp.z * 9.0,
+    };
+    m.velocity = {
+      x: _fwdTmp.x * speed,
+      y: _fwdTmp.y * speed - 18,
+      z: _fwdTmp.z * speed,
+    };
+    m.throttle = 1;
+    m.vfx.afterburner = true;
+    m.vfx.shockDiamondIntensity = 1;
+    m.vfx.shockDiamondFrequency = 4.2;
+    this.missiles.push({ entity: m, lifeSec: 7.0, targetId, fromPlayer: true, isAgm: true });
+    this.screenShake = Math.min(1, this.screenShake + 0.25);
+    this.pendingEvents.push({
+      kind: 'agm-launch',
+      position: [m.position.x, m.position.y, m.position.z],
+      intensity: 1.2,
+    });
+    return true;
+  }
+
   public stepFixed(input: PilotInput, dtSec: number = FIXED_DT_SEC): void {
     const clampedDt = clamp(dtSec, 1e-5, MAX_FIXED_DT_SEC);
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - clampedDt);
+    this.agmCooldownSec = Math.max(0, this.agmCooldownSec - clampedDt);
     this.cannonCooldownSec = Math.max(0, this.cannonCooldownSec - clampedDt);
     this.flareCooldownSec = Math.max(0, this.flareCooldownSec - clampedDt);
     this.flareActiveSec = Math.max(0, this.flareActiveSec - clampedDt);
     this.hitMarkerTimerSec = Math.max(0, this.hitMarkerTimerSec - clampedDt);
+    this.playerHitTimerSec = Math.max(0, this.playerHitTimerSec - clampedDt);
     this.comboTimerSec = Math.max(0, this.comboTimerSec - clampedDt);
     if (this.comboTimerSec <= 0) this.combo = 1;
     this.screenShake = Math.max(0, this.screenShake - clampedDt * 2.4);
+
+    // Smooth auto-reloading timers driving curved HUD ammo gauges.
+    if (this.ammoMissiles < this.maxAmmoMissiles) {
+      this.aimRechargeSec -= clampedDt;
+      this.aimReloadRatio = clamp(1 - this.aimRechargeSec / 5.0, 0, 1);
+      if (this.aimRechargeSec <= 0) {
+        this.ammoMissiles += 1;
+        this.aimRechargeSec = this.ammoMissiles < this.maxAmmoMissiles ? 5.0 : 0;
+      }
+    } else {
+      this.aimReloadRatio = 1;
+    }
+    if (this.ammoAgm < this.maxAmmoAgm) {
+      this.agmRechargeSec -= clampedDt;
+      this.agmReloadRatio = clamp(1 - this.agmRechargeSec / 8.5, 0, 1);
+      if (this.agmRechargeSec <= 0) {
+        this.ammoAgm += 1;
+        this.agmRechargeSec = this.ammoAgm < this.maxAmmoAgm ? 8.5 : 0;
+      }
+    } else {
+      this.agmReloadRatio = 1;
+    }
+    if (this.ammoFlares < this.maxAmmoFlares) {
+      this.flareRechargeSec -= clampedDt;
+      this.flareReloadRatio = clamp(1 - this.flareRechargeSec / 7.0, 0, 1);
+      if (this.flareRechargeSec <= 0) {
+        this.ammoFlares += 1;
+        this.flareRechargeSec = this.ammoFlares < this.maxAmmoFlares ? 7.0 : 0;
+      }
+    } else {
+      this.flareReloadRatio = 1;
+    }
+    this.cannonRechargeDelaySec = Math.max(0, this.cannonRechargeDelaySec - clampedDt);
+    if (this.cannonRechargeDelaySec <= 0 && this.ammoCannon < this.maxAmmoCannon) {
+      this.ammoCannon = Math.min(this.maxAmmoCannon, this.ammoCannon + clampedDt * 35);
+    }
+    this.cannonReloadRatio = clamp(this.ammoCannon / Math.max(1, this.maxAmmoCannon), 0, 1);
 
     if (this.boostTimerSec > 0) {
       this.boostTimerSec -= clampedDt;
@@ -346,7 +596,14 @@ export class SimulationWorld {
       this.player.velocity.z += _fwdTmp.z * 38 * clampedDt;
     }
 
-    stepFighter6Dof(this.player, input, clampedDt, this.humidity, this.terrainHeightAt);
+    const scaledThrottle = clamp(input.throttle * this.engineMult, 0.25, 1.0);
+    stepFighter6Dof(
+      this.player,
+      scaledThrottle !== input.throttle ? { ...input, throttle: scaledThrottle } : input,
+      clampedDt,
+      this.humidity,
+      this.terrainHeightAt,
+    );
 
     // Sonic boom trigger when crossing Mach 1.0 upward!
     const isSupersonic = this.player.vfx.mach >= 1.0;
@@ -376,14 +633,51 @@ export class SimulationWorld {
         this.combo = Math.min(8, this.combo + 1);
         this.comboTimerSec = 9;
         this.score += 150 * this.combo;
+        this.creditsEarned += 75;
         this.boostTimerSec = 1.6;
-        this.ammoMissiles = Math.min(8, this.ammoMissiles + 2);
+        this.ammoMissiles = Math.min(this.maxAmmoMissiles, this.ammoMissiles + 1);
         this.pendingEvents.push({ kind: 'gate-pass', position: g.position, intensity: 1 });
       }
     }
     if (this.gates.length > 0 && this.gates.every((g) => g.cleared)) {
       this.wave += 1;
       for (const g of this.gates) g.cleared = false;
+    }
+
+    // Move warships across the sea basin & fire naval anti-air flak at low-flying player.
+    for (const gt of this.groundTargets) {
+      if (gt.alive && gt.speedMps > 0) {
+        const fwdX = -Math.sin(gt.headingRad);
+        const fwdZ = -Math.cos(gt.headingRad);
+        gt.position[0] += fwdX * gt.speedMps * clampedDt;
+        gt.position[2] += fwdZ * gt.speedMps * clampedDt;
+        if (gt.kind === 'destroyer') gt.headingRad += 0.012 * clampedDt;
+        if (Math.abs(gt.position[0]) > 1400) gt.headingRad = -gt.headingRad;
+        if (Math.abs(gt.position[2] + 350) > 1300) gt.headingRad += Math.PI * 0.5;
+      }
+      if (gt.alive && (gt.kind === 'carrier' || gt.kind === 'destroyer' || gt.kind === 'oilrig')) {
+        gt.aaCooldownSec -= clampedDt;
+        const dx = this.player.position.x - gt.position[0];
+        const dy = this.player.position.y - (gt.position[1] + 22);
+        const dz = this.player.position.z - gt.position[2];
+        const d = vec3Length(dx, dy, dz);
+        if (gt.aaCooldownSec <= 0 && d < 1450 && d > 160) {
+          gt.aaCooldownSec = (gt.kind === 'carrier' ? 2.8 : 4.2) + ((this.tick % 17) * 0.08);
+          const inv = 1 / d;
+          const flakSpd = 680;
+          if (this.tracers.length > 72) this.tracers.shift();
+          this.tracers.push({
+            x: gt.position[0],
+            y: gt.position[1] + 26,
+            z: gt.position[2],
+            vx: dx * inv * flakSpd,
+            vy: dy * inv * flakSpd,
+            vz: dz * inv * flakSpd,
+            lifeSec: 2.0,
+            fromPlayer: false,
+          });
+        }
+      }
     }
 
     // Update AI bandits (active flight + intermittent fire against player).
@@ -440,7 +734,7 @@ export class SimulationWorld {
         m.vfx.afterburner = true;
         m.vfx.shockDiamondIntensity = 1;
         m.vfx.shockDiamondFrequency = 5;
-        this.missiles.push({ entity: m, lifeSec: 3.4, targetId: 'player-1', fromPlayer: false });
+        this.missiles.push({ entity: m, lifeSec: 3.4, targetId: 'player-1', fromPlayer: false, isAgm: false });
         this.pendingEvents.push({
           kind: 'warning-missile',
           position: [this.player.position.x, this.player.position.y, this.player.position.z],
@@ -492,13 +786,26 @@ export class SimulationWorld {
         this.tracers.splice(i, 1);
         continue;
       }
-      if (!b.fromPlayer) continue;
+      if (!b.fromPlayer) {
+        const pd = vec3Length(b.x - this.player.position.x, b.y - this.player.position.y, b.z - this.player.position.z);
+        if (pd < 24) {
+          this.player.health = Math.max(12, this.player.health - 9 / this.armorMult);
+          this.playerHitTimerSec = 1.6;
+          this.pendingEvents.push({
+            kind: 'player-hit',
+            position: [this.player.position.x, this.player.position.y, this.player.position.z],
+            intensity: 0.75,
+          });
+          this.tracers.splice(i, 1);
+        }
+        continue;
+      }
       let hit = false;
       for (const a of this.aiAgents) {
         if (!a.entity.alive) continue;
         const d = vec3Length(b.x - a.entity.position.x, b.y - a.entity.position.y, b.z - a.entity.position.z);
         if (d < 28) {
-          a.entity.health -= 34;
+          a.entity.health -= 34 * this.weaponDmgMult;
           this.hitMarkerTimerSec = 0.22;
           this.pendingEvents.push({ kind: 'hit', position: [b.x, b.y, b.z], intensity: 0.7 });
           if (a.entity.health <= 0) {
@@ -511,19 +818,10 @@ export class SimulationWorld {
       if (!hit) {
         for (const gt of this.groundTargets) {
           if (!gt.alive) continue;
-          const d = vec3Length(b.x - gt.position[0], b.y - gt.position[1], b.z - gt.position[2]);
-          if (d < 34) {
-            gt.health -= 40;
+          const d = vec3Length(b.x - gt.position[0], b.y - (gt.position[1] + 12), b.z - gt.position[2]);
+          if (d < gt.hitRadiusMeters) {
+            this.damageGroundTarget(gt, 24 * this.weaponDmgMult);
             this.hitMarkerTimerSec = 0.22;
-            if (gt.health <= 0) {
-              gt.alive = false;
-              this.hits += 1;
-              this.combo = Math.min(8, this.combo + 1);
-              this.comboTimerSec = 9;
-              this.score += 300 * this.combo;
-              this.screenShake = Math.min(1, this.screenShake + 0.35);
-              this.pendingEvents.push({ kind: 'explosion', position: gt.position, intensity: 1.4 });
-            }
             hit = true;
             break;
           }
@@ -576,21 +874,20 @@ export class SimulationWorld {
         const ty = tPos[1] - m.entity.position.y;
         const tz = tPos[2] - m.entity.position.z;
         const d = Math.max(vec3Length(tx, ty, tz), 1e-4);
-        if (d < 38) {
+        const hitDist = hitGnd ? hitGnd.hitRadiusMeters + 16 : 38;
+        if (d < hitDist) {
           if (hitAi) {
             this.destroyAiAgent(hitAi);
           } else if (hitGnd) {
-            hitGnd.alive = false;
-            hitGnd.health = 0;
-            this.hits += 1;
-            this.score += 350 * this.combo;
-            this.screenShake = Math.min(1, this.screenShake + 0.45);
-            this.pendingEvents.push({ kind: 'explosion', position: hitGnd.position, intensity: 1.5 });
+            const dmg = (m.isAgm ? 135 : 65) * this.weaponDmgMult;
+            this.damageGroundTarget(hitGnd, dmg);
+            this.hitMarkerTimerSec = 0.32;
           } else if (m.targetId === 'player-1') {
-            this.player.health = Math.max(10, this.player.health - 22);
+            this.player.health = Math.max(10, this.player.health - 22 / this.armorMult);
+            this.playerHitTimerSec = 1.8;
             this.screenShake = Math.min(1, this.screenShake + 0.7);
             this.pendingEvents.push({
-              kind: 'explosion',
+              kind: 'player-hit',
               position: [this.player.position.x, this.player.position.y, this.player.position.z],
               intensity: 1,
             });
@@ -624,6 +921,36 @@ export class SimulationWorld {
     this.timeOfDayHours = (this.timeOfDayHours + clampedDt * (24 / 7200)) % 24;
   }
 
+  private damageGroundTarget(gt: GroundTarget, damage: number): void {
+    gt.health -= damage;
+    if (gt.health < gt.maxHealth * 0.65) gt.burning = true;
+    if (gt.health <= 0) {
+      gt.health = 0;
+      gt.alive = false;
+      gt.burning = true;
+      this.hits += 1;
+      this.combo = Math.min(8, this.combo + 1);
+      this.comboTimerSec = 9;
+      const isShip = gt.kind === 'carrier' || gt.kind === 'destroyer' || gt.kind === 'oilrig';
+      const pts = gt.kind === 'carrier' ? 1200 : gt.kind === 'destroyer' ? 600 : 350;
+      const creds = gt.kind === 'carrier' ? 800 : gt.kind === 'destroyer' ? 400 : 200;
+      this.score += pts * this.combo;
+      this.creditsEarned += creds;
+      this.screenShake = Math.min(1, this.screenShake + (isShip ? 0.55 : 0.35));
+      this.pendingEvents.push({
+        kind: isShip ? 'ship-explosion' : 'explosion',
+        position: [gt.position[0], gt.position[1] + (isShip ? 18 : 4), gt.position[2]],
+        intensity: gt.kind === 'carrier' ? 2.4 : isShip ? 1.85 : 1.4,
+      });
+    } else {
+      this.pendingEvents.push({
+        kind: 'hit',
+        position: [gt.position[0], gt.position[1] + 12, gt.position[2]],
+        intensity: 0.85,
+      });
+    }
+  }
+
   private destroyAiAgent(a: AiAgentSlot): void {
     a.entity.alive = false;
     a.entity.health = 0;
@@ -632,6 +959,7 @@ export class SimulationWorld {
     this.combo = Math.min(8, this.combo + 1);
     this.comboTimerSec = 9;
     this.score += 250 * this.combo;
+    this.creditsEarned += 150;
     this.hitMarkerTimerSec = 0.35;
     this.screenShake = Math.min(1, this.screenShake + 0.35);
     this.pendingEvents.push({

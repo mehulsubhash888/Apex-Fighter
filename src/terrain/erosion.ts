@@ -62,6 +62,41 @@ function periodicValueNoise2D(nx: number, nz: number, period: number, seed: numb
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
+/** Dramatic rocky archipelago islands rising out of a wide cerulean ocean (waterLevel = 90 m). */
+function fbmOceanArchipelago(nx: number, nz: number, seed: number): number {
+  let amp = 0.52;
+  let period = 3;
+  let sum = 0;
+  let norm = 0;
+  for (let oct = 0; oct < 5; oct++) {
+    const n = periodicValueNoise2D(nx, nz, period, seed + oct * 103);
+    const ridge = 1.0 - Math.abs(2.0 * n - 1.0);
+    sum += (0.55 * n + 0.45 * ridge * ridge) * amp;
+    norm += amp;
+    amp *= 0.5;
+    period *= 2;
+  }
+  const f = sum / Math.max(norm, 1e-5);
+  // Hand-placed volcanic island silhouettes framing the naval sea basin straight ahead.
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const islandBump = (cx: number, cz: number, rad: number, height: number): number => {
+    const dx = px - cx;
+    const dz = pz - cz;
+    const d = Math.sqrt(dx * dx + dz * dz) / rad;
+    if (d >= 1.0) return 0;
+    return Math.pow(1 - d * d, 1.8) * height;
+  };
+  const i1 = islandBump(-420, -1350, 520, 310);
+  const i2 = islandBump(560, -1480, 440, 240);
+  const i3 = islandBump(-1280, -680, 560, 340);
+  const i4 = islandBump(1360, -480, 480, 260);
+  const i5 = islandBump(60, -1620, 360, 175);
+  const seaFloor = 45 + f * 36;
+  const peaks = Math.max(i1, i2, i3, i4, i5) * (0.68 + 0.55 * f);
+  return clamp(seaFloor + peaks, 28, 480);
+}
+
 /**
  * Dramatic seamless Alpine ridged multifractal heightfield with carved U-shaped central
  * glacial valley (running north-south along x=0) framed by towering 900m+ jagged granite peaks!
@@ -163,6 +198,7 @@ export function generateErodedTerrainChunk(options: {
   readonly chunkX: number;
   readonly chunkZ: number;
   readonly worldExtentMeters: number;
+  readonly biome?: 'ocean' | 'canyon' | undefined;
   readonly erosion?: HydraulicErosionParams | undefined;
   readonly airbasePlateau?: {
     readonly centerX: number;
@@ -173,6 +209,7 @@ export function generateErodedTerrainChunk(options: {
     readonly heightMeters: number;
   } | undefined;
 }): ErodedTerrainResult {
+  const biome = options.biome ?? 'canyon';
   const size = Math.max(16, Math.min(512, Math.floor(options.size)));
   const erosion = options.erosion ?? DEFAULT_EROSION_PARAMS;
   const heights = new Float32Array(size * size);
@@ -182,7 +219,9 @@ export function generateErodedTerrainChunk(options: {
     for (let x = 0; x < size; x++) {
       const nx = x / Math.max(1, size - 1) + options.chunkX;
       const nz = z / Math.max(1, size - 1) + options.chunkZ;
-      heights[z * size + x] = fbmAlpineValley(nx, nz, options.seed);
+      heights[z * size + x] = biome === 'ocean'
+        ? fbmOceanArchipelago(nx, nz, options.seed)
+        : fbmAlpineValley(nx, nz, options.seed);
     }
   }
 
@@ -308,8 +347,8 @@ export function generateErodedTerrainChunk(options: {
     heightMinMeters: hMin,
     heightMaxMeters: hMax,
     heightfieldHash: hashFloat32Array(heights),
-    hasWater: false,
-    waterLevelMeters: null,
+    hasWater: biome === 'ocean',
+    waterLevelMeters: biome === 'ocean' ? 90 : null,
   };
 
   return {

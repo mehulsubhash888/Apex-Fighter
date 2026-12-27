@@ -336,3 +336,107 @@ export function buildVfxConeMesh(
 
 export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-6.5, 0.0, 4.95];
 export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [6.5, 0.0, 4.95];
+
+/**
+ * Detailed procedural Aircraft Carrier (~240 m long, facing -Z, waterline Y=0).
+ * materialId: 0 = dark steel hull, 1 = flight deck asphalt + stripe tint, 2 = island superstructure.
+ */
+export function buildCarrierMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  // Main lower armored hull (flared bow to broad stern).
+  m.addSolidSlab(
+    [-22, 14, -105], [22, 14, -105], [26, 14, 105], [-26, 14, 105],
+    [-10, -2, -118], [10, -2, -118], [20, -2, 102], [-20, -2, 102],
+    0,
+  );
+  // Broad angled flight deck overhang.
+  m.addSolidSlab(
+    [-31, 16, -112], [29, 16, -112], [32, 16, 112], [-30, 16, 112],
+    [-24, 13.8, -106], [24, 13.8, -106], [26, 13.8, 106], [-24, 13.8, 106],
+    1,
+  );
+  // Starboard command island superstructure + radar tower.
+  m.addSolidSlab(
+    [18, 32, -26], [26, 32, -26], [26, 32, 24], [18, 32, 24],
+    [17, 16, -28], [27, 16, -28], [27, 16, 28], [17, 16, 28],
+    2,
+  );
+  m.addSolidSlab(
+    [20, 45, -8], [24, 45, -8], [24, 45, 4], [20, 45, 4],
+    [19, 32, -10], [25, 32, -10], [25, 32, 6], [19, 32, 6],
+    2,
+  );
+  // Radar mast spire.
+  m.addCylinder(22, 52, -2, 2, 1.2, 0.4, 8, 2);
+  return m.build();
+}
+
+/** Sleek naval Destroyer/Cruiser (~145 m long, facing -Z, waterline Y=0). */
+export function buildDestroyerMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  // Razor-sharp bow hull.
+  m.addSolidSlab(
+    [-9, 8.5, -52], [9, 8.5, -52], [11.5, 8.5, 62], [-11.5, 8.5, 62],
+    [0, -2, -74], [0, -2, -74], [9, -2, 60], [-9, -2, 60],
+    0,
+  );
+  // Stepped main bridge superstructure.
+  m.addSolidSlab(
+    [-6.5, 19, -24], [6.5, 19, -24], [7.5, 19, 18], [-7.5, 19, 18],
+    [-8, 8.5, -28], [8, 8.5, -28], [9, 8.5, 22], [-9, 8.5, 22],
+    2,
+  );
+  // Forward radar mast & aft smokestack funnel.
+  m.addSolidSlab(
+    [-3.5, 30, -14], [3.5, 30, -14], [4, 30, -4], [-4, 30, -4],
+    [-5, 19, -16], [5, 19, -16], [5.5, 19, -2], [-5.5, 19, -2],
+    2,
+  );
+  m.addSolidSlab(
+    [-4.5, 25, 10], [4.5, 25, 10], [5, 25, 26], [-5, 25, 26],
+    [-5.5, 8.5, 8], [5.5, 8.5, 8], [6, 8.5, 28], [-6, 8.5, 28],
+    2,
+  );
+  // Bow main gun turret.
+  m.addSolidSlab(
+    [-3.2, 12.2, -40], [3.2, 12.2, -40], [3.6, 12.2, -32], [-3.6, 12.2, -32],
+    [-3.8, 8.5, -42], [3.8, 8.5, -42], [4.2, 8.5, -30], [-4.2, 8.5, -30],
+    2,
+  );
+  return m.build();
+}
+
+/** Offshore island / sea Oil-Rig & Radar Platform (~60 m wide, waterline Y=0). */
+export function buildOilRigMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  // 4 steel support legs.
+  for (const lx of [-20, 20]) {
+    for (const lz of [-20, 20]) {
+      m.addSolidSlab(
+        [lx - 3, 28, lz - 3], [lx + 3, 28, lz - 3], [lx + 3, 28, lz + 3], [lx - 3, 28, lz + 3],
+        [lx - 4, -2, lz - 4], [lx + 4, -2, lz - 4], [lx + 4, -2, lz + 4], [lx - 4, -2, lz + 4],
+        0,
+      );
+    }
+  }
+  // Main deck platform.
+  m.addSolidSlab(
+    [-28, 34, -28], [28, 34, -28], [28, 34, 28], [-28, 34, 28],
+    [-28, 26, -28], [28, 26, -28], [28, 26, 28], [-28, 26, 28],
+    2,
+  );
+  // Derrick tower spire.
+  m.addSolidSlab(
+    [-4, 78, -4], [4, 78, -4], [4, 78, 4], [-4, 78, 4],
+    [-11, 34, -11], [11, 34, -11], [11, 34, 11], [-11, 34, 11],
+    1,
+  );
+  return m.build();
+}
+
+/** Flat V-shaped white foam wake behind moving warships (in XZ plane, trailing +Z). */
+export function buildShipWakeMesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+  m.addQuad([-16, 0.8, 0], [16, 0.8, 0], [44, 0.8, 260], [-44, 0.8, 260], 0);
+  return m.build();
+}
