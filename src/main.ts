@@ -1,11 +1,13 @@
+import { createTerrainHeightSampler } from './render/clipmapMesh';
 import { renderHudOverlay } from './render/fallbackHud';
-import { tryCreateWebGpuSkyRenderer } from './render/webgpuSky';
+import { tryCreateApexWebGpuRenderer, type QualityTier } from './render/renderer';
+import { WingtipVortexPool } from './render/vfxBuffers';
 import type { PilotInput } from './sim/flight';
 import { SimulationWorld } from './sim/world';
-import { generateErodedTerrainChunk } from './terrain/erosion';
-import { solveWfcAirbase } from './wfc/solver';
+import { WorldBakeClient } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
+const WORLD_EXTENT_METERS = 4096;
 
 async function boot(): Promise<void> {
   const gpuCanvas = document.getElementById('gpu-canvas') as HTMLCanvasElement | null;
@@ -15,40 +17,44 @@ async function boot(): Promise<void> {
   const hudCtx = hudCanvas.getContext('2d');
   if (!hudCtx) return;
 
-  // Phase 1 startup bakes deterministic terrain erosion + WFC airbase manifest.
-  // Phase 2 moves these bakes into dedicated Web Workers for full-resolution worlds.
-  const terrain = generateErodedTerrainChunk({
-    id: 'chunk-0-0',
-    seed: WORLD_SEED,
-    revision: 1,
-    size: 64,
-    chunkX: 0,
-    chunkZ: 0,
-    worldExtentMeters: 4096,
-    erosion: {
-      iterations: 2500,
-      inertia: 0.08,
-      sedimentCapacityFactor: 4.0,
-      minSedimentCapacity: 0.01,
-      erodeSpeed: 0.3,
-      depositSpeed: 0.3,
-      evaporateSpeed: 0.02,
-      gravityMps2: 9.80665,
-      dropletRadius: 3,
-      maxLifetimeSteps: 32,
-    },
-  });
-
-  const wfcManifest = solveWfcAirbase({
-    id: 'base-alpha',
-    seed: WORLD_SEED,
-    revision: 1,
-    baseName: 'APEX-ALPHA',
-    gridWidth: 6,
-    gridDepth: 6,
-    cellSizeMeters: 48,
-    worldOriginMeters: [0, 0, -600],
-  });
+  // Bake eroded heightfield (128x128, 16k droplets) and WFC airbase manifest in a Web Worker
+  // with automatic synchronous fallback if Workers are unavailable.
+  const baker = new WorldBakeClient();
+  const [terrain, wfcManifest] = await Promise.all([
+    baker.bakeTerrain({
+      id: 'chunk-0-0',
+      seed: WORLD_SEED,
+      revision: 1,
+      size: 128,
+      chunkX: 0,
+      chunkZ: 0,
+      worldExtentMeters: WORLD_EXTENT_METERS,
+      erosion: {
+        iterations: 16000,
+        inertia: 0.08,
+        sedimentCapacityFactor: 4.0,
+        minSedimentCapacity: 0.01,
+        erodeSpeed: 0.3,
+        depositSpeed: 0.3,
+        evaporateSpeed: 0.02,
+        gravityMps2: 9.80665,
+        dropletRadius: 3,
+        maxLifetimeSteps: 40,
+      },
+    }),
+    baker.bakeWfc({
+      id: 'base-alpha',
+      seed: WORLD_SEED,
+      revision: 1,
+      baseName: 'APEX-ALPHA',
+      gridWidth: 8,
+      gridDepth: 8,
+      cellSizeMeters: 48,
+      worldOriginMeters: [0, 0, -680],
+    }),
+  ]);
+  const bakeMode = baker.usingWorker ? 'WORKER' : 'SYNC';
+  const terrainHeightAt = createTerrainHeightSampler(terrain.heights, terrain.size, terrain.meta);
 
   const world = new SimulationWorld({
     id: 'apex-solo',
@@ -60,11 +66,20 @@ async function boot(): Promise<void> {
     timeOfDayHours: 16.5,
     humidity: 0.72,
     turbidity: 2.8,
-    terrainHeightAt: terrain.sampleHeight,
+    terrainHeightAt,
   });
 
-  const skyRenderer = await tryCreateWebGpuSkyRenderer(gpuCanvas);
-  const backend: 'webgpu' | 'canvas2d-fallback' = skyRenderer ? 'webgpu' : 'canvas2d-fallback';
+  const renderer = await tryCreateApexWebGpuRenderer(
+    gpuCanvas,
+    terrain.heights,
+    terrain.size,
+    terrain.meta,
+    wfcManifest,
+    terrainHeightAt,
+  );
+  const backend: 'webgpu' | 'canvas2d-fallback' = renderer ? 'webgpu' : 'canvas2d-fallback';
+  const vortices = new WingtipVortexPool();
+  let quality: QualityTier = renderer?.quality ?? 'high';
 
   const keys = new Set<string>();
   let throttle = world.player.throttle;
@@ -77,8 +92,19 @@ async function boot(): Promise<void> {
     }
     if (e.code === 'Space' && !e.repeat) {
       world.resetPlayer();
+      vortices.clear();
       throttle = world.player.throttle;
       afterburner = false;
+    }
+    if (e.code === 'Digit1') {
+      quality = 'low';
+      if (renderer) renderer.quality = quality;
+    } else if (e.code === 'Digit2') {
+      quality = 'medium';
+      if (renderer) renderer.quality = quality;
+    } else if (e.code === 'Digit3') {
+      quality = 'high';
+      if (renderer) renderer.quality = quality;
     }
     keys.add(e.code);
   });
@@ -102,6 +128,11 @@ async function boot(): Promise<void> {
   resize();
   window.addEventListener('resize', resize);
 
+  window.addEventListener('beforeunload', () => {
+    renderer?.dispose();
+    baker.dispose();
+  });
+
   let prevMs = performance.now();
   let smoothedFps = 60;
 
@@ -117,6 +148,9 @@ async function boot(): Promise<void> {
     if (keys.has('ControlLeft') || keys.has('ControlRight')) {
       throttle = Math.max(0, throttle - 0.45 * clampedFrameDt);
     }
+    if (keys.has('KeyT')) {
+      world.advanceTimeOfDay(clampedFrameDt * 2.5);
+    }
 
     const input: PilotInput = {
       seq: ++seq,
@@ -130,19 +164,24 @@ async function boot(): Promise<void> {
     world.advanceFrame(rawDt, input);
     const snapshot = world.createSnapshot();
     const playerSnap = snapshot.entities[0];
-    if (skyRenderer && playerSnap) {
-      skyRenderer.render(
+    if (playerSnap) {
+      vortices.update(
+        playerSnap.positionMeters,
         playerSnap.orientationQuat,
-        snapshot.atmosphere,
-        gpuCanvas.width,
-        gpuCanvas.height,
+        playerSnap.vfx.wingtipVortexIntensity,
+        clampedFrameDt,
       );
+    }
+    if (renderer) {
+      renderer.render(snapshot, terrain.meta, vortices, gpuCanvas.width, gpuCanvas.height);
     }
     renderHudOverlay(hudCtx, hudCanvas.width, hudCanvas.height, snapshot, {
       backend,
       terrainMeta: terrain.meta,
       wfcManifest,
       fps: smoothedFps,
+      quality,
+      bakeMode,
     });
 
     requestAnimationFrame(frame);

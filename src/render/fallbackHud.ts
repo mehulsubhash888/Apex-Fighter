@@ -8,6 +8,8 @@ export interface HudRenderMeta {
   readonly terrainMeta: TerrainChunkMeta;
   readonly wfcManifest: WfcSeedManifest;
   readonly fps: number;
+  readonly quality: string;
+  readonly bakeMode: string;
 }
 
 /** Renders a crisp fighter HUD overlay (and full Rayleigh-inspired fallback sky when WebGPU is absent). */
@@ -129,13 +131,14 @@ export function renderHudOverlay(
 
   drawPanel(width - 308, 16, [
     `TICK / DT: ${snapshot.tick} / ${(snapshot.fixedDtSec * 1000).toFixed(2)}ms`,
-    `SUN TOD  : ${snapshot.atmosphere.timeOfDayHours.toFixed(2)}h`,
+    `QUAL/BAKE: ${meta.quality.toUpperCase()} / ${meta.bakeMode}`,
+    `SUN TOD  : ${snapshot.atmosphere.timeOfDayHours.toFixed(2)}h  (T fast-fwd)`,
     `TERRAIN  : hash=${meta.terrainMeta.heightfieldHash}`,
     `EROSION  : ${meta.terrainMeta.erosion.iterations} drops`,
     `HEIGHT   : ${meta.terrainMeta.heightMinMeters.toFixed(0)}..${meta.terrainMeta.heightMaxMeters.toFixed(0)}m`,
     `WFC BASE : ${meta.wfcManifest.baseName} (${meta.wfcManifest.solved ? 'SOLVED' : 'FAIL'})`,
     `WFC HASH : ${meta.wfcManifest.manifestHash} (${meta.wfcManifest.modules.length} cells)`,
-    `CONTROLS : W/S Pitch  A/D Roll  Q/E Yaw`,
-    `           Shift/Ctrl Thr  F AB  Space Reset`,
+    `CONTROLS : W/S Pitch A/D Roll Q/E Yaw`,
+    `           Shift/Ctrl Thr F AB 1/2/3 Q`,
   ]);
 }

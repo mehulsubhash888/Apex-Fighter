@@ -125,6 +125,10 @@ export class SimulationWorld {
     return steps;
   }
 
+  public advanceTimeOfDay(deltaHours: number): void {
+    this.timeOfDayHours = (((this.timeOfDayHours + deltaHours) % 24) + 24) % 24;
+  }
+
   public getAtmosphere(): AtmosphereState {
     return {
       sunDirection: computeSunDirection(this.timeOfDayHours),
