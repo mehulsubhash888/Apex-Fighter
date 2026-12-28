@@ -259,54 +259,7 @@
       #slot-agm { right: 16px; top: calc(50% - 28px); }
       #slot-cannon { right: 16px; top: calc(50% + 46px); }
 
-      /* Bottom-Left Virtual Flight D-Pad (touch/click + lights up on W/S/A/D/Arrows!) */
-      #dpad {
-        pointer-events: auto;
-        position: fixed;
-        left: 26px;
-        bottom: 20px;
-        width: 126px;
-        height: 126px;
-        border-radius: 50%;
-        border: 2px solid rgba(125, 246, 255, 0.62);
-        background: radial-gradient(circle, rgba(16, 130, 175, 0.14) 0%, rgba(12, 82, 118, 0.28) 65%, rgba(8, 38, 62, 0.45) 100%);
-        box-shadow: inset 0 0 18px rgba(125, 246, 255, 0.22);
-      }
-      #dpad::after {
-        content: '';
-        position: absolute;
-        inset: 30px;
-        border-radius: 50%;
-        border: 1.5px solid rgba(125, 246, 255, 0.4);
-        pointer-events: none;
-      }
-      .dpad-btn {
-        cursor: pointer;
-        position: absolute;
-        background: transparent;
-        border: none;
-        color: rgba(175, 248, 255, 0.72);
-        font-size: 19px;
-        font-weight: 900;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 44px;
-        height: 44px;
-        padding: 0;
-        transition: color 0.08s ease, transform 0.08s ease;
-      }
-      .dpad-btn.lit, .dpad-btn:active {
-        color: #ffffff;
-        text-shadow: 0 0 12px #7df6ff, 0 0 22px #38bdf8;
-        transform: scale(1.16);
-      }
-      #dpad-up { top: 2px; left: 41px; }
-      #dpad-down { bottom: 2px; left: 41px; }
-      #dpad-left { left: 2px; top: 41px; }
-      #dpad-right { right: 2px; top: 41px; }
-
-      /* Bottom-Right Boost / Airbrake Double-Chevron Buttons */
+      /* Bottom-Right Dedicated Speed Up / Slow Down Controls */
       #throttle-stack {
         pointer-events: auto;
         position: fixed;
@@ -314,29 +267,37 @@
         bottom: 24px;
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 10px;
       }
       .chev-btn {
         cursor: pointer;
-        border: none;
-        background: rgba(10, 44, 70, 0.32);
+        border: 1px solid rgba(125, 246, 255, 0.45);
+        background: rgba(10, 44, 70, 0.62);
         border-radius: 10px;
-        width: 52px;
-        height: 48px;
-        color: rgba(105, 210, 255, 0.85);
-        font-size: 18px;
-        line-height: 0.72;
-        font-weight: 900;
-        text-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+        min-width: 78px;
+        height: 46px;
+        padding: 4px 10px;
+        color: rgba(215, 248, 255, 0.92);
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        line-height: 1.15;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        backdrop-filter: blur(6px);
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
       }
+      .chev-btn span:last-child {
+        font-size: 9px;
+        color: #7df6ff;
+      }
       .chev-btn.lit, .chev-btn:active {
         color: #ffffff;
-        background: rgba(14, 165, 233, 0.45);
-        text-shadow: 0 0 14px #7df6ff;
+        background: rgba(14, 165, 233, 0.62);
+        border-color: #7df6ff;
+        box-shadow: 0 0 14px rgba(125, 246, 255, 0.5);
       }
 
       /* -------- Modals (Pause & Hangar) -------- */
@@ -663,16 +624,9 @@
         <span class="slot-key">30mm [SPC]</span>
       </button>
 
-      <div id="dpad" aria-label="Flight Controls">
-        <button id="dpad-up" class="dpad-btn" type="button" aria-label="Climb">▲</button>
-        <button id="dpad-down" class="dpad-btn" type="button" aria-label="Dive">▼</button>
-        <button id="dpad-left" class="dpad-btn" type="button" aria-label="Turn Left">◀</button>
-        <button id="dpad-right" class="dpad-btn" type="button" aria-label="Turn Right">▶</button>
-      </div>
-
       <div id="throttle-stack">
-        <button id="btn-boost" class="chev-btn" type="button" aria-label="Afterburner Boost"><span>▲</span><span>▲</span></button>
-        <button id="btn-brake" class="chev-btn" type="button" aria-label="Airbrake"><span>▼</span><span>▼</span></button>
+        <button id="btn-boost" class="chev-btn" type="button" aria-label="Speed Up"><span>SPEED +</span><span>SHIFT / +</span></button>
+        <button id="btn-brake" class="chev-btn" type="button" aria-label="Speed Down"><span>SPEED −</span><span>CTRL / −</span></button>
       </div>
     </div>
 
@@ -685,6 +639,7 @@
         <button id="mission-m2" class="sortie-pill" type="button">M2: VALLEY INTERCEPT</button>
         <button id="mission-m3" class="sortie-pill" type="button">M3: IRON ARMADA</button>
         <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
+        <button id="title-auto-accel-btn" class="sortie-pill active" type="button">AUTO-ACCEL: ON</button>
       </div>
       <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs</div>
       <div class="action-row" style="flex-wrap:wrap; justify-content:center;">
@@ -709,7 +664,9 @@
         <div class="menu-list">
           <button id="resume-btn" class="menu-btn primary" type="button">RESUME FLIGHT</button>
           <button id="restart-btn" class="menu-btn" type="button">RESTART SORTIE</button>
+          <button id="home-btn" class="menu-btn" type="button">HOME PAGE</button>
           <button id="pause-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+          <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: ON</button>
           <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
           <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
           <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>

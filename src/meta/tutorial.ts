@@ -15,9 +15,9 @@ export const TUTORIAL_STEPS: readonly TutorialStepSpec[] = [
   {
     id: 'throttle',
     shortLabel: 'BOOST',
-    keyHint: 'SHIFT / ▲▲',
-    prompt: 'Hold SHIFT for afterburner boost',
-    tip: 'Faster speed widens your view and lights the exhaust plume.',
+    keyHint: 'SHIFT / +',
+    prompt: 'Hold SHIFT or + (or SPD +) to speed up',
+    tip: 'Ctrl / − slows down. Toggle Auto-Accel anytime in Pause.',
     spotlightIds: ['btn-boost'],
   },
   {
@@ -26,7 +26,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepSpec[] = [
     keyHint: 'W A S D / ARROWS',
     prompt: 'Climb (W/↑), dive (S/↓), turn (A/D or ←/→)',
     tip: 'Release turning keys and the jet auto-levels straight.',
-    spotlightIds: ['dpad'],
+    spotlightIds: [],
   },
   {
     id: 'cannon',

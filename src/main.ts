@@ -41,6 +41,7 @@ import { WorldBakeClient } from './workers/bakeClient';
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
 const STORAGE_KEY_CTRL = 'apex_ctrl_v1';
+const STORAGE_KEY_AUTO_ACCEL = 'apex_auto_accel_v1';
 
 interface LoadedSortie {
   readonly mission: MissionSpec;
@@ -191,6 +192,7 @@ async function boot(): Promise<void> {
   const m3Btn = document.getElementById('mission-m3');
   const missionBriefEl = document.getElementById('mission-brief');
   const titleCtrlBtn = document.getElementById('title-ctrl-toggle');
+  const titleAutoAccelBtn = document.getElementById('title-auto-accel-btn');
   const titleCtrlHint = document.getElementById('title-ctrl-hint');
   const hangarOpenBtn = document.getElementById('hangar-open-btn');
   const hangarCloseBtn = document.getElementById('hangar-close-btn');
@@ -224,7 +226,9 @@ async function boot(): Promise<void> {
   const camChip = document.getElementById('cam-chip');
   const resumeBtn = document.getElementById('resume-btn');
   const restartBtn = document.getElementById('restart-btn');
+  const homeBtn = document.getElementById('home-btn');
   const pauseHangarBtn = document.getElementById('pause-hangar-btn');
+  const autoAccelBtn = document.getElementById('auto-accel-btn');
   const muteBtn = document.getElementById('mute-btn');
   const qualityBtn = document.getElementById('quality-btn');
   const ctrlBtn = document.getElementById('ctrl-btn');
@@ -245,10 +249,6 @@ async function boot(): Promise<void> {
   const slotAgm = document.getElementById('slot-agm');
   const slotCannon = document.getElementById('slot-cannon');
 
-  const dpadUp = document.getElementById('dpad-up');
-  const dpadDown = document.getElementById('dpad-down');
-  const dpadLeft = document.getElementById('dpad-left');
-  const dpadRight = document.getElementById('dpad-right');
   const btnBoost = document.getElementById('btn-boost');
   const btnBrake = document.getElementById('btn-brake');
 
@@ -323,6 +323,7 @@ async function boot(): Promise<void> {
   let activeHangarTab: 'aircraft' | 'upgrades' | 'livery' = 'aircraft';
   let firstInputFired = false;
   let controlScheme: ControlScheme = platform.storage.getItem(STORAGE_KEY_CTRL) === 'sim-inverted' ? 'sim-inverted' : 'arcade';
+  let autoAccel = platform.storage.getItem(STORAGE_KEY_AUTO_ACCEL) !== 'off';
   active.world.controlScheme = controlScheme;
   let cameraMode: CameraViewMode = 'orbit';
   let preferredCam: CameraViewMode = 'chase';
@@ -331,7 +332,7 @@ async function boot(): Promise<void> {
   let loadingSortie = false;
 
   const keys = new Set<string>();
-  const touchFlags = { up: false, down: false, left: false, right: false, boost: false, brake: false, cannon: false };
+  const touchFlags = { boost: false, brake: false, cannon: false };
   let throttle = active.world.player.throttle;
   let afterburner = true;
   let seq = 0;
@@ -353,10 +354,15 @@ async function boot(): Promise<void> {
       titleCtrlBtn.classList.toggle('active', isSim);
     }
     if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM INVERTED (S=CLIMB)' : 'CONTROLS: ARCADE (W=CLIMB)';
+    if (titleAutoAccelBtn) {
+      titleAutoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
+      titleAutoAccelBtn.classList.toggle('active', autoAccel);
+    }
+    if (autoAccelBtn) autoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
     if (titleCtrlHint) {
       titleCtrlHint.innerHTML = isSim
-        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AAM · <kbd>K</kbd> ASM · <kbd>C</kbd> Cam</span>'
-        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AAM · <kbd>K</kbd> ASM · <kbd>C</kbd> Cam · <kbd>V</kbd> Lock</span>';
+        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles</span>'
+        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles · <kbd>C</kbd> Cam</span>';
     }
     if (camChip) {
       const lbl = preferredCam === 'cockpit' ? 'HUD' : preferredCam === 'target' ? 'LOCK' : 'CHASE';
@@ -376,6 +382,11 @@ async function boot(): Promise<void> {
     controlScheme = controlScheme === 'arcade' ? 'sim-inverted' : 'arcade';
     active.world.controlScheme = controlScheme;
     platform.storage.setItem(STORAGE_KEY_CTRL, controlScheme);
+    updateSortieUi();
+  };
+  const toggleAutoAccel = () => {
+    autoAccel = !autoAccel;
+    platform.storage.setItem(STORAGE_KEY_AUTO_ACCEL, autoAccel ? 'on' : 'off');
     updateSortieUi();
   };
   const cycleCamera = () => {
@@ -400,7 +411,7 @@ async function boot(): Promise<void> {
   let tutToastText = '';
   let tutToastTimerSec = 0;
 
-  const SPOTLIGHT_IDS = ['btn-boost', 'dpad', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
+  const SPOTLIGHT_IDS = ['btn-boost', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
   const clearSpotlights = () => {
     for (const id of SPOTLIGHT_IDS) document.getElementById(id)?.classList.remove('tut-spotlight');
   };
@@ -635,6 +646,42 @@ async function boot(): Promise<void> {
     active.predictor.clear();
   };
 
+  const goHome = () => {
+    isPlaying = false;
+    isPaused = false;
+    firstInputFired = false;
+    cameraMode = 'orbit';
+    tutToastText = '';
+    tutToastTimerSec = 0;
+    keys.clear();
+    touchFlags.boost = false;
+    touchFlags.brake = false;
+    touchFlags.cannon = false;
+    platform.gameplayStop();
+    active.world.resetPlayer();
+    active.world.controlScheme = controlScheme;
+    active.world.applyHangarProgress(hangar);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
+    seedVisuals(active);
+    throttle = active.world.player.throttle;
+    afterburner = true;
+    crashModalShown = false;
+    victoryModalShown = false;
+    hudChrome?.classList.add('hidden');
+    pauseModal?.classList.add('hidden');
+    hangarModal?.classList.add('hidden');
+    dailyModal?.classList.add('hidden');
+    crashModal?.classList.add('hidden');
+    victoryModal?.classList.add('hidden');
+    hangarPreview?.stop();
+    titleOverlay?.classList.remove('hidden');
+    active.predictor.clear();
+    syncHangarFromRepo();
+    syncTutorialUi();
+    updateSortieUi();
+  };
+
   const startPlay = () => {
     audio.unlock();
     if (isPlaying) return;
@@ -665,6 +712,9 @@ async function boot(): Promise<void> {
   m3Btn?.addEventListener('click', () => { void switchMission('m3-iron-armada'); });
   titleCtrlBtn?.addEventListener('click', toggleControls);
   ctrlBtn?.addEventListener('click', toggleControls);
+  titleAutoAccelBtn?.addEventListener('click', toggleAutoAccel);
+  autoAccelBtn?.addEventListener('click', toggleAutoAccel);
+  homeBtn?.addEventListener('click', goHome);
   camChip?.addEventListener('click', cycleCamera);
   tabAircraft?.addEventListener('click', () => setHangarTab('aircraft'));
   tabUpgrades?.addEventListener('click', () => setHangarTab('upgrades'));
@@ -771,10 +821,6 @@ async function boot(): Promise<void> {
     el.addEventListener('pointerleave', up);
     el.addEventListener('pointercancel', up);
   };
-  bindHold(dpadUp, 'up');
-  bindHold(dpadDown, 'down');
-  bindHold(dpadLeft, 'left');
-  bindHold(dpadRight, 'right');
   bindHold(btnBoost, 'boost');
   bindHold(btnBrake, 'brake');
   bindHold(slotCannon, 'cannon');
@@ -859,24 +905,29 @@ async function boot(): Promise<void> {
     const simDt = clampedFrameDt * GAME_TIME_SCALE;
 
     const world = active.world;
-    const boostHeld = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchFlags.boost;
-    const brakeHeld = keys.has('ControlLeft') || keys.has('ControlRight') || touchFlags.brake;
-    const upHeld = keys.has('KeyW') || keys.has('ArrowUp') || touchFlags.up;
-    const downHeld = keys.has('KeyS') || keys.has('ArrowDown') || touchFlags.down;
-    const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft') || touchFlags.left;
-    const rightHeld = keys.has('KeyD') || keys.has('ArrowRight') || touchFlags.right;
+    const boostHeld = keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('Equal') || keys.has('NumpadAdd') || touchFlags.boost;
+    const brakeHeld = keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('Minus') || keys.has('NumpadSubtract') || touchFlags.brake;
+    const upHeld = keys.has('KeyW') || keys.has('ArrowUp');
+    const downHeld = keys.has('KeyS') || keys.has('ArrowDown');
+    const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft');
+    const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
 
-    dpadUp?.classList.toggle('lit', isPlaying && upHeld);
-    dpadDown?.classList.toggle('lit', isPlaying && downHeld);
-    dpadLeft?.classList.toggle('lit', isPlaying && leftHeld);
-    dpadRight?.classList.toggle('lit', isPlaying && rightHeld);
     btnBoost?.classList.toggle('lit', isPlaying && boostHeld);
     btnBrake?.classList.toggle('lit', isPlaying && brakeHeld);
 
     if (!isPaused && !loadingSortie) {
       if (isPlaying && !world.missionComplete) {
-        if (boostHeld) { throttle = Math.min(1, throttle + 0.55 * clampedFrameDt); afterburner = true; }
-        if (brakeHeld) throttle = Math.max(0.25, throttle - 0.55 * clampedFrameDt);
+        if (boostHeld) {
+          throttle = Math.min(1, throttle + 0.68 * clampedFrameDt);
+          afterburner = true;
+        } else if (brakeHeld) {
+          throttle = Math.max(0.22, throttle - 0.68 * clampedFrameDt);
+          if (throttle < 0.62) afterburner = false;
+        } else if (autoAccel) {
+          // Smooth auto-acceleration back up toward cruise/afterburner when user isn't braking.
+          if (throttle < 0.92) throttle = Math.min(0.92, throttle + 0.24 * clampedFrameDt);
+          afterburner = true;
+        }
         if (keys.has('KeyT')) world.advanceTimeOfDay(clampedFrameDt * 2.5);
         if (keys.has('Space') || touchFlags.cannon) {
           if (world.fireCannon()) audio.playCannonShot();
