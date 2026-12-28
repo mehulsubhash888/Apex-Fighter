@@ -9,6 +9,7 @@ import {
   claimDailyReward as applyDailyClaim,
   getDailyRewardStatus,
 } from './dailyRewards';
+import { TUTORIAL_REWARD_CREDITS } from './tutorial';
 import {
   getAircraftUnlockCost,
   getLiveryUnlockCost,
@@ -91,6 +92,7 @@ export function createDefaultMetaProfile(): MetaProfileState {
       completed: false,
       skipped: false,
       currentStepIndex: 0,
+      rewardClaimed: false,
     },
   };
 }
@@ -183,6 +185,7 @@ function sanitizeProfile(raw: unknown): MetaProfileState {
       completed: Boolean(t['completed']),
       skipped: Boolean(t['skipped']),
       currentStepIndex: clampInt(t['currentStepIndex'], 0, 4, 0),
+      rewardClaimed: Boolean(t['rewardClaimed']),
     },
   };
 }
@@ -368,12 +371,29 @@ export class MetaProfileRepository {
       completed: Boolean(completed),
       skipped: Boolean(skipped),
       currentStepIndex: clampInt(currentStepIndex, 0, 4, 0),
+      rewardClaimed: this.state.tutorial.rewardClaimed,
     };
     this.persist();
   }
 
+  /** Grants the one-time newcomer training bonus strictly once after all 5 steps complete. */
+  public claimTutorialReward(): { readonly granted: boolean; readonly credits: number } {
+    if (!this.state.tutorial.completed || this.state.tutorial.rewardClaimed) {
+      return { granted: false, credits: 0 };
+    }
+    this.state.tutorial.rewardClaimed = true;
+    const credited = this.addCreditsInternal(TUTORIAL_REWARD_CREDITS);
+    this.persist();
+    return { granted: true, credits: credited };
+  }
+
   public resetTutorial(): void {
-    this.state.tutorial = { completed: false, skipped: false, currentStepIndex: 0 };
+    this.state.tutorial = {
+      completed: false,
+      skipped: false,
+      currentStepIndex: 0,
+      rewardClaimed: this.state.tutorial.rewardClaimed,
+    };
     this.persist();
   }
 }

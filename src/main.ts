@@ -13,7 +13,7 @@ import {
 } from './meta/hangarController';
 import { SortieScoreTracker } from './meta/scoreAndEconomy';
 import { MetaProfileRepository } from './meta/storageRepo';
-import { TutorialController } from './meta/tutorial';
+import { TUTORIAL_STEPS, TutorialController } from './meta/tutorial';
 import { LoopbackShardTransport, PredictionClient } from './net/predictionClient';
 import { SpatialShardServer } from './net/shardServer';
 import { createPlatformAdapter } from './platform/index';
@@ -205,8 +205,12 @@ async function boot(): Promise<void> {
   const dailyClaimBtn = document.getElementById('daily-claim-btn');
   const dailyCloseBtn = document.getElementById('daily-close-btn');
   const tutorialPill = document.getElementById('tutorial-pill');
+  const tutorialStepBadge = document.getElementById('tutorial-step-badge');
+  const tutorialDots = document.getElementById('tutorial-dots');
   const tutorialText = document.getElementById('tutorial-text');
+  const tutorialTip = document.getElementById('tutorial-tip');
   const tutorialSkipBtn = document.getElementById('tutorial-skip-btn');
+  const tutorialOpenBtn = document.getElementById('tutorial-open-btn');
   const resetTutBtn = document.getElementById('reset-tut-btn');
   const vicAdBonusBtn = document.getElementById('vic-ad-bonus-btn') as HTMLButtonElement | null;
   const tabAircraft = document.getElementById('tab-aircraft');
@@ -375,6 +379,7 @@ async function boot(): Promise<void> {
     updateSortieUi();
   };
   const cycleCamera = () => {
+    viewKeyPressed = true;
     const order: CameraViewMode[] = ['chase', 'cockpit', 'target'];
     preferredCam = order[(order.indexOf(preferredCam) + 1) % order.length] ?? 'chase';
     if (isPlaying && active.world.player.alive) cameraMode = preferredCam;
@@ -391,15 +396,50 @@ async function boot(): Promise<void> {
     if (panelLivery) panelLivery.style.display = tab === 'livery' ? 'block' : 'none';
   };
 
+  let viewKeyPressed = false;
+  let tutToastText = '';
+  let tutToastTimerSec = 0;
+
+  const SPOTLIGHT_IDS = ['btn-boost', 'dpad', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
+  const clearSpotlights = () => {
+    for (const id of SPOTLIGHT_IDS) document.getElementById(id)?.classList.remove('tut-spotlight');
+  };
+
   const syncTutorialUi = () => {
+    if (tutorialOpenBtn) {
+      tutorialOpenBtn.classList.toggle('newcomer-glow', !tutorial.completed && !tutorial.skipped);
+      tutorialOpenBtn.textContent = !tutorial.completed && !tutorial.skipped ? 'TUTORIAL · +250 CR' : 'TUTORIAL';
+    }
     if (!tutorialPill || !tutorialText) return;
+    clearSpotlights();
+    const canShowInFlight = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete;
+    if (canShowInFlight && tutToastTimerSec > 0 && tutToastText) {
+      tutorialPill.classList.remove('hidden');
+      if (tutorialStepBadge) tutorialStepBadge.textContent = 'TRAINING COMPLETE';
+      if (tutorialDots) tutorialDots.innerHTML = TUTORIAL_STEPS.map(() => '<span class="tut-dot done"></span>').join('');
+      tutorialText.textContent = tutToastText;
+      if (tutorialTip) tutorialTip.textContent = 'You are cleared for combat sorties. Press P to pause anytime.';
+      if (tutorialSkipBtn) tutorialSkipBtn.textContent = 'OK';
+      return;
+    }
     const step = tutorial.currentStep;
-    const show = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete && step !== null;
+    const show = canShowInFlight && step !== null;
     tutorialPill.classList.toggle('hidden', !show);
     if (show && step) {
+      if (tutorialStepBadge) tutorialStepBadge.textContent = `TRAINING · ${tutorial.currentStepIndex + 1}/${TUTORIAL_STEPS.length}`;
+      if (tutorialDots) {
+        tutorialDots.innerHTML = TUTORIAL_STEPS.map((_, idx) => {
+          const cls = idx < tutorial.currentStepIndex ? 'done' : idx === tutorial.currentStepIndex ? 'active' : '';
+          return `<span class="tut-dot ${cls}"></span>`;
+        }).join('');
+      }
       tutorialText.innerHTML = `<kbd>${step.keyHint}</kbd> ${step.prompt}`;
+      if (tutorialTip) tutorialTip.textContent = step.tip;
+      if (tutorialSkipBtn) tutorialSkipBtn.textContent = 'SKIP';
+      for (const id of step.spotlightIds) document.getElementById(id)?.classList.add('tut-spotlight');
     }
   };
+  syncTutorialUi();
 
   const renderDailyUi = () => {
     const snap = metaRepo.snapshot;
@@ -641,14 +681,37 @@ async function boot(): Promise<void> {
     syncHangarFromRepo();
     renderDailyUi();
   });
+  tutorialOpenBtn?.addEventListener('click', () => {
+    tutorial.reset();
+    metaRepo.resetTutorial();
+    tutToastText = '';
+    tutToastTimerSec = 0;
+    // Launch straight into open Valley canyon sky for a calm newcomer training flight.
+    const launch = () => {
+      startPlay();
+      syncTutorialUi();
+    };
+    if (activeMissionId !== 'm2-valley-intercept') {
+      void switchMission('m2-valley-intercept').then(launch);
+    } else {
+      launch();
+    }
+  });
   tutorialSkipBtn?.addEventListener('click', () => {
-    tutorial.skip();
-    metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+    if (tutToastTimerSec > 0) {
+      tutToastTimerSec = 0;
+      tutToastText = '';
+    } else {
+      tutorial.skip();
+      metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+    }
     syncTutorialUi();
   });
   resetTutBtn?.addEventListener('click', () => {
     tutorial.reset();
     metaRepo.resetTutorial();
+    tutToastText = '';
+    tutToastTimerSec = 0;
     syncTutorialUi();
   });
   vicAdBonusBtn?.addEventListener('click', () => {
@@ -855,16 +918,28 @@ async function boot(): Promise<void> {
         }
       }
 
+      if (tutToastTimerSec > 0) {
+        tutToastTimerSec = Math.max(0, tutToastTimerSec - clampedFrameDt);
+        if (tutToastTimerSec === 0) syncTutorialUi();
+      }
       if (isPlaying && !isPaused && !world.missionComplete && world.player.alive && tutorial.isActive) {
         const progressed = tutorial.observe({
           throttleUsed: boostHeld || brakeHeld,
           steerUsed: upHeld || downHeld || leftHeld || rightHeld,
           cannonUsed: keys.has('Space') || touchFlags.cannon,
           ordnanceOrFlareUsed: keys.has('KeyJ') || keys.has('KeyK') || keys.has('KeyX'),
-          pauseOrRestartUsed: keys.has('KeyP') || keys.has('KeyR'),
+          pauseOrRestartUsed: viewKeyPressed || keys.has('KeyC') || keys.has('KeyV') || keys.has('KeyP') || keys.has('KeyR'),
         });
+        viewKeyPressed = false;
         if (progressed) {
           metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+          if (tutorial.completed) {
+            const reward = metaRepo.claimTutorialReward();
+            tutorial.rewardClaimed = true;
+            syncHangarFromRepo();
+            tutToastText = reward.granted ? `All 5 steps done! +${reward.credits} CR bonus` : 'All 5 steps complete! Good hunting.';
+            tutToastTimerSec = 4.5;
+          }
           syncTutorialUi();
         }
       }

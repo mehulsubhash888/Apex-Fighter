@@ -5,14 +5,53 @@ export interface TutorialStepSpec {
   readonly shortLabel: string;
   readonly keyHint: string;
   readonly prompt: string;
+  readonly tip: string;
+  readonly spotlightIds: readonly string[];
 }
 
+export const TUTORIAL_REWARD_CREDITS = 250;
+
 export const TUTORIAL_STEPS: readonly TutorialStepSpec[] = [
-  { id: 'throttle', shortLabel: 'BOOST', keyHint: 'SHIFT / ▲▲', prompt: 'Engage afterburner' },
-  { id: 'steer', shortLabel: 'FLIGHT', keyHint: 'W A S D / ARROWS', prompt: 'Climb, dive & turn' },
-  { id: 'cannon', shortLabel: 'CANNON', keyHint: 'SPACE', prompt: 'Fire 30mm gun burst' },
-  { id: 'missile-flare', shortLabel: 'ORDNANCE', keyHint: 'J / K / X', prompt: 'Launch missile or flares' },
-  { id: 'pause', shortLabel: 'CONTROLS', keyHint: 'P / R', prompt: 'Pause or quick restart' },
+  {
+    id: 'throttle',
+    shortLabel: 'BOOST',
+    keyHint: 'SHIFT / ▲▲',
+    prompt: 'Hold SHIFT for afterburner boost',
+    tip: 'Faster speed widens your view and lights the exhaust plume.',
+    spotlightIds: ['btn-boost'],
+  },
+  {
+    id: 'steer',
+    shortLabel: 'FLIGHT',
+    keyHint: 'W A S D / ARROWS',
+    prompt: 'Climb (W/↑), dive (S/↓), turn (A/D or ←/→)',
+    tip: 'Release turning keys and the jet auto-levels straight.',
+    spotlightIds: ['dpad'],
+  },
+  {
+    id: 'cannon',
+    shortLabel: 'CANNON',
+    keyHint: 'SPACE',
+    prompt: 'Hold SPACE to fire a 30mm cannon burst',
+    tip: 'Lead moving targets slightly ahead of the green reticle.',
+    spotlightIds: ['slot-cannon'],
+  },
+  {
+    id: 'missile-flare',
+    shortLabel: 'WEAPONS',
+    keyHint: 'J / K / X',
+    prompt: 'Press J (AAM), K (ASM), or X (Flares)',
+    tip: 'Flares break incoming enemy missile locks immediately.',
+    spotlightIds: ['slot-aim', 'slot-agm', 'slot-flare'],
+  },
+  {
+    id: 'pause',
+    shortLabel: 'VIEW',
+    keyHint: 'C / V / P',
+    prompt: 'Press C to switch camera (Chase · HUD · Lock)',
+    tip: 'Press P anytime to pause or R for a quick restart.',
+    spotlightIds: ['cam-chip', 'pause-btn'],
+  },
 ] as const;
 
 export interface TutorialInputFlags {
@@ -27,11 +66,14 @@ export class TutorialController {
   public completed: boolean;
   public skipped: boolean;
   public currentStepIndex: number;
+  public rewardClaimed: boolean;
+  public lastCompletedStepLabel: string | null = null;
 
   constructor(initial?: Partial<TutorialState>) {
     this.completed = Boolean(initial?.completed);
     this.skipped = Boolean(initial?.skipped);
     this.currentStepIndex = Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, Math.floor(initial?.currentStepIndex ?? 0)));
+    this.rewardClaimed = Boolean(initial?.rewardClaimed);
   }
 
   public get isActive(): boolean {
@@ -48,7 +90,12 @@ export class TutorialController {
       completed: this.completed,
       skipped: this.skipped,
       currentStepIndex: this.currentStepIndex,
+      rewardClaimed: this.rewardClaimed,
     };
+  }
+
+  public get progressCount(): number {
+    return this.completed ? TUTORIAL_STEPS.length : this.currentStepIndex;
   }
 
   /** Evaluates player action flags and advances the active onboarding prompt if matched. */
@@ -65,6 +112,7 @@ export class TutorialController {
       case 'pause': matched = flags.pauseOrRestartUsed; break;
     }
     if (!matched) return false;
+    this.lastCompletedStepLabel = step.shortLabel;
     if (this.currentStepIndex + 1 >= TUTORIAL_STEPS.length) {
       this.completed = true;
     } else {
@@ -81,5 +129,6 @@ export class TutorialController {
     this.completed = false;
     this.skipped = false;
     this.currentStepIndex = 0;
+    this.lastCompletedStepLabel = null;
   }
 }

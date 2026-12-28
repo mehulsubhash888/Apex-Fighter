@@ -187,9 +187,10 @@ describe('Apex-Fighter meta systems (Hangar, Score, Economy, Daily, Tutorial)', 
     expect(repo.claimDailyReward(day0).ok).toBe(false);
   });
 
-  it('advances, skips, and resets the diegetic tutorial controller cleanly', () => {
+  it('advances, skips, resets, and rewards the one-time newcomer tutorial strictly once', () => {
     const tut = new TutorialController();
     expect(tut.currentStep?.id).toBe('throttle');
+    expect(tut.currentStep?.spotlightIds).toContain('btn-boost');
     expect(tut.observe({ throttleUsed: false, steerUsed: true, cannonUsed: false, ordnanceOrFlareUsed: false, pauseOrRestartUsed: false })).toBe(false);
     expect(tut.observe({ throttleUsed: true, steerUsed: false, cannonUsed: false, ordnanceOrFlareUsed: false, pauseOrRestartUsed: false })).toBe(true);
     expect(tut.currentStep?.id).toBe('steer');
@@ -199,5 +200,19 @@ describe('Apex-Fighter meta systems (Hangar, Score, Economy, Daily, Tutorial)', 
     tut.reset();
     expect(tut.isActive).toBe(true);
     expect(tut.currentStep?.id).toBe('throttle');
+
+    // Complete all 5 steps and verify one-time +250 CR training bonus integrity.
+    const repo = new MetaProfileRepository(null);
+    expect(repo.claimTutorialReward().granted).toBe(false);
+    repo.updateTutorial(true, false, 4);
+    const startBal = repo.snapshot.credits;
+    const bonus = repo.claimTutorialReward();
+    expect(bonus.granted).toBe(true);
+    expect(bonus.credits).toBe(250);
+    expect(repo.snapshot.credits).toBe(startBal + 250);
+    // Resetting tutorial later must NOT re-grant the +250 CR reward!
+    repo.resetTutorial();
+    repo.updateTutorial(true, false, 4);
+    expect(repo.claimTutorialReward().granted).toBe(false);
   });
 });

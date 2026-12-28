@@ -74,6 +74,7 @@ export interface TutorialState {
   completed: boolean;
   skipped: boolean;
   currentStepIndex: number;
+  rewardClaimed: boolean;
 }
 
 export interface MetaProfileState {
