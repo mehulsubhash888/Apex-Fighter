@@ -657,6 +657,46 @@ export function buildVfxConeMesh(
 export const WINGTIP_LEFT_BODY: readonly [number, number, number] = [-6.65, 0.0, 4.92];
 export const WINGTIP_RIGHT_BODY: readonly [number, number, number] = [6.65, 0.0, 4.92];
 
+export interface AircraftVfxAnchor {
+  readonly wingtipLeft: readonly [number, number, number];
+  readonly wingtipRight: readonly [number, number, number];
+  readonly nozzleLeft: readonly [number, number, number];
+  readonly nozzleRight: readonly [number, number, number];
+  readonly nozzleRadiusScale: number;
+  readonly vaporScale: number;
+}
+
+/**
+ * Exact body-space wingtip vortex and engine exhaust anchors per aircraft class:
+ * 0 = APEX-22 RAPTOR, 1 = VIPER-47 DAGGER (forward-swept), 2 = STRIKE-10 TITAN (dorsal turbofans).
+ */
+export const AIRCRAFT_VFX_ANCHORS: readonly AircraftVfxAnchor[] = [
+  {
+    wingtipLeft: [-6.65, 0.06, 4.92],
+    wingtipRight: [6.65, 0.06, 4.92],
+    nozzleLeft: [-0.86, 0.0, 6.55],
+    nozzleRight: [0.86, 0.0, 6.55],
+    nozzleRadiusScale: 1.0,
+    vaporScale: 1.0,
+  },
+  {
+    wingtipLeft: [-7.28, 0.08, -1.55],
+    wingtipRight: [7.28, 0.08, -1.55],
+    nozzleLeft: [-0.74, 0.0, 6.65],
+    nozzleRight: [0.74, 0.0, 6.65],
+    nozzleRadiusScale: 0.88,
+    vaporScale: 0.92,
+  },
+  {
+    wingtipLeft: [-8.22, 0.16, 0.75],
+    wingtipRight: [8.22, 0.16, 0.75],
+    nozzleLeft: [-1.85, 1.32, 6.18],
+    nozzleRight: [1.85, 1.32, 6.18],
+    nozzleRadiusScale: 1.28,
+    vaporScale: 1.22,
+  },
+];
+
 /**
  * Detailed procedural Supercarriers (~240 m long, facing -Z, waterline Y=0).
  * Features flared clipper bow, sponsons, canted flight deck, multi-tier island with

@@ -7,6 +7,8 @@ export interface ClipmapMeshData {
   readonly indices: Uint32Array;
   readonly ringCount: number;
   readonly gridN: number;
+  /** Cumulative index counts for drawing 1..ringCount rings cleanly by QualityTier. */
+  readonly ringIndexCounts: readonly number[];
 }
 
 /**
@@ -30,6 +32,7 @@ export function buildGeometryClipmapMesh(
 
   const verts: number[] = [];
   const inds: number[] = [];
+  const ringIndexCounts: number[] = [];
 
   for (let level = 0; level < safeRings; level++) {
     const spacing = baseSpacingMeters * (1 << level);
@@ -59,6 +62,7 @@ export function buildGeometryClipmapMesh(
         inds.push(i00, i01, i10, i10, i01, i11);
       }
     }
+    ringIndexCounts.push(inds.length);
   }
 
   return {
@@ -66,6 +70,7 @@ export function buildGeometryClipmapMesh(
     indices: new Uint32Array(inds),
     ringCount: safeRings,
     gridN: evenN,
+    ringIndexCounts,
   };
 }
 

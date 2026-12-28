@@ -72,6 +72,8 @@ export class WingtipVortexPool {
     quat: QuatTuple,
     intensity: number,
     dtSec: number,
+    leftTipBody: readonly [number, number, number] = WINGTIP_LEFT_BODY,
+    rightTipBody: readonly [number, number, number] = WINGTIP_RIGHT_BODY,
   ): void {
     const fade = Math.exp(-dtSec * 0.52);
     for (let i = 0; i < this.capacity; i++) {
@@ -81,16 +83,16 @@ export class WingtipVortexPool {
 
     quatRotateVec3Into(
       quat,
-      WINGTIP_LEFT_BODY[0],
-      WINGTIP_LEFT_BODY[1],
-      WINGTIP_LEFT_BODY[2],
+      leftTipBody[0],
+      leftTipBody[1],
+      leftTipBody[2],
       this.tmpLeft,
     );
     quatRotateVec3Into(
       quat,
-      WINGTIP_RIGHT_BODY[0],
-      WINGTIP_RIGHT_BODY[1],
-      WINGTIP_RIGHT_BODY[2],
+      rightTipBody[0],
+      rightTipBody[1],
+      rightTipBody[2],
       this.tmpRight,
     );
     const lx = pos[0] + this.tmpLeft.x;

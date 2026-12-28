@@ -7,6 +7,7 @@ import {
 import {
   bakeBrdfLut,
   bakeIblEnvironment,
+  bakeIblRadianceMipChain,
   shouldRebakeIbl,
 } from '../src/render/ibl';
 import {
@@ -14,6 +15,7 @@ import {
   writeCameraRelativeViewProj,
 } from '../src/render/mat4';
 import {
+  AIRCRAFT_VFX_ANCHORS,
   buildFighterJetMesh,
   buildUnitBuildingBox,
   buildVfxConeMesh,
@@ -30,6 +32,9 @@ describe('Phase 2 rendering geometry, IBL, VFX pools, and bake fallback', () => 
     expect(mesh.ringCount).toBe(4);
     expect(mesh.gridN).toBe(32);
     expect(mesh.indices.length % 3).toBe(0);
+    expect(mesh.ringIndexCounts.length).toBe(4);
+    expect(mesh.ringIndexCounts[2] ?? 0).toBeLessThan(mesh.ringIndexCounts[3] ?? 0);
+    expect(mesh.ringIndexCounts[3]).toBe(mesh.indices.length);
 
     const maxVert = mesh.vertices.length / 4;
     for (const idx of mesh.indices) {
@@ -205,5 +210,62 @@ describe('Phase 2 rendering geometry, IBL, VFX pools, and bake fallback', () => 
     });
     expect(tClient.meta.heightfieldHash).toBe(tDirect.meta.heightfieldHash);
     expect(wClient.manifestHash).toBe(wDirect.manifestHash);
+  });
+
+  it('generates multi-mip prefiltered IBL radiance chains differentiated by biome and roughness', () => {
+    const atmo = {
+      sunDirection: computeSunDirection(16.8),
+      timeOfDayHours: 16.8,
+      turbidity: 2.8,
+      humidity: 0.72,
+    };
+    const canyonMips = bakeIblRadianceMipChain(atmo, 64, 32, 5, false);
+    const oceanMips = bakeIblRadianceMipChain(atmo, 64, 32, 5, true);
+    expect(canyonMips.length).toBe(5);
+    expect(canyonMips[0]?.width).toBe(64);
+    expect(canyonMips[4]?.width).toBe(4);
+    expect(canyonMips[4]?.height).toBe(2);
+
+    // Measure contrast variance: top mip (diffuse irradiance) should be smoother than mip 0.
+    const variance = (buf: Uint8Array): number => {
+      let mean = 0;
+      const count = buf.length / 4;
+      for (let i = 0; i < buf.length; i += 4) mean += buf[i + 2] ?? 0;
+      mean /= Math.max(1, count);
+      let v = 0;
+      for (let i = 0; i < buf.length; i += 4) {
+        const d = (buf[i + 2] ?? 0) - mean;
+        v += d * d;
+      }
+      return v / Math.max(1, count);
+    };
+    expect(variance(canyonMips[4]!.rgba8)).toBeLessThan(variance(canyonMips[0]!.rgba8));
+
+    // Ocean sky carries stronger blue channel ratio than golden-hour canyon sunset.
+    const blueRatio = (buf: Uint8Array): number => {
+      let r = 0; let b = 0;
+      for (let i = 0; i < buf.length; i += 4) { r += buf[i] ?? 0; b += buf[i + 2] ?? 0; }
+      return b / Math.max(1, r);
+    };
+    expect(blueRatio(oceanMips[0]!.rgba8)).toBeGreaterThan(blueRatio(canyonMips[0]!.rgba8));
+  });
+
+  it('aligns per-aircraft VFX wingtip and dorsal nozzle anchors cleanly', () => {
+    expect(AIRCRAFT_VFX_ANCHORS.length).toBe(3);
+    const [raptor, viper, strike] = AIRCRAFT_VFX_ANCHORS;
+    expect(raptor && viper && strike).toBeTruthy();
+    expect(viper!.wingtipLeft[2]).toBeLessThan(raptor!.wingtipLeft[2] - 4); // Forward-swept wingtips
+    expect(strike!.nozzleLeft[1]).toBeGreaterThan(1.0); // High-mounted dorsal turbofan pods
+    expect(Math.abs(strike!.wingtipLeft[0])).toBeGreaterThan(Math.abs(raptor!.wingtipLeft[0]) + 1.0);
+
+    const pool = new WingtipVortexPool({ capacity: 12, minSegmentMeters: 1, halfWidthMeters: 0.3 });
+    pool.update([0, 200, 0], [0, 0, 0, 1], 0.9, 1 / 60, strike!.wingtipLeft, strike!.wingtipRight);
+    pool.update([0, 200, -10], [0, 0, 0, 1], 0.9, 1 / 60, strike!.wingtipLeft, strike!.wingtipRight);
+    const count = pool.buildCameraRelativeVertices([0, 200, 20], [1, 0, 0]);
+    expect(count).toBeGreaterThan(0);
+    // Verify emitted left ribbon X centers near Strike-10's -8.22 m wingtip, not Raptor's -6.65 m.
+    const x0 = pool.vertexBuffer[0] ?? 0;
+    const x1 = pool.vertexBuffer[6] ?? 0;
+    expect((x0 + x1) * 0.5).toBeCloseTo(strike!.wingtipLeft[0], 2);
   });
 });

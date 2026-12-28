@@ -12,12 +12,19 @@ export interface IblBakeBuffers {
   readonly bakedTimeOfDayHours: number;
 }
 
-/** Shared CPU atmosphere function matching WGSL Rayleigh + Mie sky so IBL matches sky dome. */
+export interface IblMipLevel {
+  readonly width: number;
+  readonly height: number;
+  readonly rgba8: Uint8Array;
+}
+
+/** Shared CPU spectral Rayleigh + Mie sky function matching WGSL sky dome so IBL matches scene. */
 export function evaluateAtmosphereColorLinear(
   dirX: number,
   dirY: number,
   dirZ: number,
   atmosphere: AtmosphereState,
+  isOcean = false,
 ): readonly [number, number, number] {
   const dLen = Math.max(Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ), 1e-5);
   const rx = dirX / dLen;
@@ -35,37 +42,61 @@ export function evaluateAtmosphereColorLinear(
   const sunElev = clamp(sunY, -1, 1);
   const cosTheta = clamp(rx * sunX + ry * sunY + rz * sunZ, -1, 1);
 
+  // Wavelength-dependent Rayleigh scattering (5.8e-6, 13.5e-6, 33.1e-6 normalized to blue = 1.0).
+  const betaR0 = 0.175;
+  const betaR1 = 0.408;
+  const betaR2 = 1.0;
+  const viewAirMass = 1 / (Math.max(elev, 0) + 0.14);
+  const sunAirMass = 1 / (Math.max(sunElev, 0) + 0.12);
+  const tauScale = isOcean ? 0.24 : 0.34;
+  const sunTransR = Math.exp(-betaR0 * sunAirMass * tauScale);
+  const sunTransG = Math.exp(-betaR1 * sunAirMass * tauScale);
+  const sunTransB = Math.exp(-betaR2 * sunAirMass * tauScale);
+
   const rayleighPhase = 0.0596831 * (1 + cosTheta * cosTheta);
-  const g = 0.76;
+  const g = isOcean ? 0.78 : 0.80;
   const g2 = g * g;
   const mieDenom = Math.pow(Math.max(1 + g2 - 2 * g * cosTheta, 1e-4), 1.5);
   const miePhase = ((1 - g2) / (4 * Math.PI)) / mieDenom;
 
-  const dayFactor = smoothstep(-0.18, 0.25, sunElev);
-  const twilight = smoothstep(-0.22, 0.05, sunElev) * (1 - smoothstep(0.05, 0.35, sunElev));
-  const horizonOpt = Math.exp(-Math.max(elev, 0) * 5.2);
+  const dayFactor = smoothstep(-0.18, 0.22, sunElev);
+  const horizonOpt = Math.exp(-Math.max(elev, 0) * (isOcean ? 3.8 : 4.2));
+  const scatterDepth = 1 - Math.exp(-viewAirMass * 0.26);
+  const turb = clamp(atmosphere.turbidity, 1, 10);
+  const hum = clamp(atmosphere.humidity, 0, 1);
+  const mieStrength = clamp(0.055 * turb * (0.55 + 0.45 * hum), 0.02, 0.65);
 
-  const tintR = 1.0 + (1.25 - 1.0) * twilight;
-  const tintG = 0.96 + (0.48 - 0.96) * twilight;
-  const tintB = 0.9 + (0.18 - 0.9) * twilight;
-  const mieStrength = clamp(0.06 * atmosphere.turbidity * (0.65 + 0.35 * atmosphere.humidity), 0.02, 0.8);
+  const zenithR = isOcean ? 0.03 : 0.18;
+  const zenithG = isOcean ? 0.20 : 0.30;
+  const zenithB = isOcean ? 0.78 : 0.56;
+  const horR = isOcean ? 0.50 : 1.45;
+  const horG = isOcean ? 0.76 : 0.98;
+  const horB = isOcean ? 1.06 : 0.52;
 
-  const skyBase = (0.32 + 1.15 * horizonOpt) * (0.55 + rayleighPhase * 4.2) * dayFactor;
-  let r = 0.19 * skyBase * tintR + 1.0 * miePhase * mieStrength * (0.25 + 0.75 * horizonOpt) * dayFactor;
-  let gr = 0.44 * skyBase * tintG + 0.82 * miePhase * mieStrength * (0.25 + 0.75 * horizonOpt) * dayFactor;
-  let b = 0.96 * skyBase * tintB + 0.62 * miePhase * mieStrength * (0.25 + 0.75 * horizonOpt) * dayFactor;
+  const rayR = (betaR0 * 2.1 * sunTransR + zenithR) * (0.55 + rayleighPhase * 2.6);
+  const rayG = (betaR1 * 1.45 * sunTransG + zenithG) * (0.55 + rayleighPhase * 2.6);
+  const rayB = (betaR2 * 0.95 * sunTransB + zenithB) * (0.55 + rayleighPhase * 2.6);
+
+  const hBlend = clamp(horizonOpt * 0.82 * (0.75 + 0.25 * scatterDepth), 0, 0.9);
+  let r = (rayR * (1 - hBlend) + horR * hBlend) * dayFactor;
+  let gr = (rayG * (1 - hBlend) + horG * hBlend) * dayFactor;
+  let b = (rayB * (1 - hBlend) + horB * hBlend) * dayFactor;
+
+  const mieMul = miePhase * mieStrength * (0.35 + 0.65 * horizonOpt) * dayFactor;
+  r += (isOcean ? 1.35 : 1.65) * sunTransR * mieMul;
+  gr += (isOcean ? 1.42 : 1.08) * sunTransG * mieMul;
+  b += (isOcean ? 1.54 : 0.48) * sunTransB * mieMul;
 
   const sunDisc = sunElev > -0.02 ? smoothstep(0.9985, 0.9997, cosTheta) : 0;
-  r += 6.0 * sunDisc;
-  gr += 4.8 * sunDisc;
-  b += 3.2 * sunDisc;
+  r += (isOcean ? 14.0 : 16.0) * sunDisc * sunTransR;
+  gr += (isOcean ? 13.8 : 11.5) * sunDisc * sunTransG;
+  b += (isOcean ? 13.0 : 6.8) * sunDisc * sunTransB;
 
   const groundMask = smoothstep(0.02, -0.06, elev);
-  const gMul = 0.12 + 0.88 * dayFactor;
-  const gT = clamp(-elev * 2.5, 0, 1);
-  const gR = (0.14 + (0.04 - 0.14) * gT) * gMul;
-  const gG = (0.2 + (0.06 - 0.2) * gT) * gMul;
-  const gB = (0.26 + (0.09 - 0.26) * gT) * gMul;
+  const gMul = 0.14 + 0.86 * dayFactor;
+  const gR = (isOcean ? 0.08 : 0.09) * gMul;
+  const gG = (isOcean ? 0.24 : 0.11) * gMul;
+  const gB = (isOcean ? 0.48 : 0.14) * gMul;
 
   const night = 1 - dayFactor;
   return [
@@ -136,13 +167,14 @@ export function bakeBrdfLut(size = 64, sampleCount = 32): Uint8Array {
 }
 
 /**
- * Bakes an equirectangular environment radiance map from the active Rayleigh/Mie sky
+ * Bakes an equirectangular environment radiance map from the active spectral Rayleigh/Mie sky
  * (packed RGB * 0.25 into RGBA8 so values up to 4.0 HDR survive without optional float filtering).
  */
 export function bakeIblEnvironment(
   atmosphere: AtmosphereState,
   width = 128,
   height = 64,
+  isOcean = false,
 ): Uint8Array {
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
@@ -155,7 +187,7 @@ export function bakeIblEnvironment(
       const theta = u * Math.PI * 2;
       const dx = Math.cos(theta) * cosPhi;
       const dz = Math.sin(theta) * cosPhi;
-      const [r, g, b] = evaluateAtmosphereColorLinear(dx, dy, dz, atmosphere);
+      const [r, g, b] = evaluateAtmosphereColorLinear(dx, dy, dz, atmosphere, isOcean);
       const dst = (y * width + x) * 4;
       out[dst + 0] = Math.round(clamp(r * 0.25, 0, 1) * 255);
       out[dst + 1] = Math.round(clamp(g * 0.25, 0, 1) * 255);
@@ -164,6 +196,67 @@ export function bakeIblEnvironment(
     }
   }
   return out;
+}
+
+/**
+ * Generates a prefiltered roughness-to-mip equirectangular radiance chain (plus irradiance at top mip).
+ * Downsamples with horizontal wrap & cosine-latitude weighting so matte metals blur reflections
+ * smoothly while low-roughness canopy glass stays razor sharp.
+ */
+export function bakeIblRadianceMipChain(
+  atmosphere: AtmosphereState,
+  baseWidth = 128,
+  baseHeight = 64,
+  mipLevels = 5,
+  isOcean = false,
+): readonly IblMipLevel[] {
+  const levels: IblMipLevel[] = [];
+  const mip0 = bakeIblEnvironment(atmosphere, baseWidth, baseHeight, isOcean);
+  levels.push({ width: baseWidth, height: baseHeight, rgba8: mip0 });
+
+  for (let m = 1; m < mipLevels; m++) {
+    const prev = levels[m - 1]!;
+    const w = Math.max(4, prev.width >> 1);
+    const h = Math.max(2, prev.height >> 1);
+    const dstBuf = new Uint8Array(w * h * 4);
+    const rad = m >= 3 ? 2 : 1;
+
+    for (let y = 0; y < h; y++) {
+      const pyCenter = Math.min(prev.height - 1, y * 2);
+      for (let x = 0; x < w; x++) {
+        const pxCenter = Math.min(prev.width - 1, x * 2);
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumW = 0;
+        for (let oy = -rad; oy <= rad; oy++) {
+          const sy = Math.max(0, Math.min(prev.height - 1, pyCenter + oy));
+          const v = (sy + 0.5) / prev.height;
+          const cosLat = Math.max(0.15, Math.cos((v - 0.5) * Math.PI));
+          const wy = Math.exp(-(oy * oy) / Math.max(0.8, rad * 1.1));
+          for (let ox = -rad; ox <= rad; ox++) {
+            const sx = ((pxCenter + ox) % prev.width + prev.width) % prev.width;
+            const wx = Math.exp(-(ox * ox) / Math.max(0.8, rad * 1.1));
+            const wt = cosLat * wy * wx;
+            const si = (sy * prev.width + sx) * 4;
+            sumR += (prev.rgba8[si + 0] ?? 0) * wt;
+            sumG += (prev.rgba8[si + 1] ?? 0) * wt;
+            sumB += (prev.rgba8[si + 2] ?? 0) * wt;
+            sumW += wt;
+          }
+        }
+        const di = (y * w + x) * 4;
+        const inv = 1 / Math.max(sumW, 1e-5);
+        dstBuf[di + 0] = Math.round(clamp(sumR * inv, 0, 255));
+        dstBuf[di + 1] = Math.round(clamp(sumG * inv, 0, 255));
+        dstBuf[di + 2] = Math.round(clamp(sumB * inv, 0, 255));
+        dstBuf[di + 3] = 255;
+      }
+    }
+    levels.push({ width: w, height: h, rgba8: dstBuf });
+  }
+
+  return levels;
 }
 
 /** Dirty check deciding when to cross-fade / regenerate IBL cubemap/equirect buffers. */

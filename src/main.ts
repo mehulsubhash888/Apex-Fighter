@@ -7,6 +7,7 @@ import { createTerrainHeightSampler } from './render/clipmapMesh';
 import { renderHudOverlay } from './render/fallbackHud';
 import { ParticlePool } from './render/particlePool';
 import { tryCreateApexWebGpuRenderer, type ApexWebGpuRenderer, type CameraViewMode } from './render/renderer';
+import { AIRCRAFT_VFX_ANCHORS } from './render/sceneGeometry';
 import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC } from './sim/constants';
 import type { PilotInput } from './sim/flight';
@@ -152,9 +153,11 @@ async function buildSortie(
     turbidity: isOcean ? 2.4 : 3.4,
     terrainHeightAt,
   });
-  shardServer.addClient('player-1', 'local', [0, 310, 620], 'jet');
-  shardServer.addClient('wingman-2', 'peer-2', [115, 345, 290], 'jet');
-  shardServer.addClient('bandit-3', 'peer-3', [-155, 385, -140], 'drone');
+  shardServer.addClient('player-1', 'local', [world.player.position.x, world.player.position.y, world.player.position.z], 'jet');
+  const ai0 = world.aiAgents[0]?.entity.position;
+  const ai1 = world.aiAgents[1]?.entity.position;
+  shardServer.addClient('wingman-2', 'peer-2', ai0 ? [ai0.x, ai0.y, ai0.z] : [115, 345, 290], 'jet');
+  shardServer.addClient('bandit-3', 'peer-3', ai1 ? [ai1.x, ai1.y, ai1.z] : [-155, 385, -140], 'drone');
   shardServer.addClient('bandit-4', 'peer-4', [3400, 400, -3200], 'drone');
 
   const loopback = new LoopbackShardTransport({
@@ -165,7 +168,7 @@ async function buildSortie(
     dropRate: 0.05,
     seed: WORLD_SEED,
   });
-  const predictor = new PredictionClient('player-1', 0.85, terrainHeightAt);
+  const predictor = new PredictionClient('player-1', isOcean ? 0.62 : 0.85, terrainHeightAt);
 
   const renderer = await tryCreateApexWebGpuRenderer(
     gpuCanvas,
@@ -816,7 +819,16 @@ async function boot(): Promise<void> {
       for (let i = 0; i < Math.min(snapshot.entities.length, vortexPools.length); i++) {
         const e = snapshot.entities[i];
         if (e && e.kind !== 'missile') {
-          vortexPools[i]?.update(e.positionMeters, e.orientationQuat, Math.max(0.45, e.vfx.wingtipVortexIntensity), clampedFrameDt);
+          const anchorIdx = i === 0 ? hangar.aircraftIndex : e.kind === 'drone' ? 1 : 0;
+          const anchor = AIRCRAFT_VFX_ANCHORS[anchorIdx] ?? AIRCRAFT_VFX_ANCHORS[0]!;
+          vortexPools[i]?.update(
+            e.positionMeters,
+            e.orientationQuat,
+            Math.max(0.45, e.vfx.wingtipVortexIntensity),
+            clampedFrameDt,
+            anchor.wingtipLeft,
+            anchor.wingtipRight,
+          );
         }
       }
     }

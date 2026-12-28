@@ -25,7 +25,7 @@ export interface GpuQueueLike {
     size?: number,
   ): void;
   writeTexture(
-    destination: { texture: GpuTextureLike; origin?: { x: number; y: number; z?: number } },
+    destination: { texture: GpuTextureLike; mipLevel?: number; origin?: { x: number; y: number; z?: number } },
     data: ArrayBufferView,
     dataLayout: { bytesPerRow: number; rowsPerImage?: number },
     size: { width: number; height: number; depthOrArrayLayers?: number },

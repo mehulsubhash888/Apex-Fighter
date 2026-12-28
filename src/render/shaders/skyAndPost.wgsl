@@ -8,6 +8,7 @@ struct SceneUniforms {
   terrainParams : vec4<f32>,
   sunScreen : vec4<f32>,
   clipParams : vec4<f32>,
+  postParams : vec4<f32>, // x = bloomEnabled, y = shaftStrength, z = isOcean, w = interiorParallax
 };
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
@@ -46,6 +47,10 @@ fn cloudNoise(p : vec2<f32>) -> f32 {
   return mix(mix(hash21(i), hash21(i + vec2<f32>(1.0, 0.0)), u2.x), mix(hash21(i + vec2<f32>(0.0, 1.0)), hash21(i + vec2<f32>(1.0, 1.0)), u2.x), u2.y);
 }
 
+fn interleavedGradientNoise(px : vec2<f32>) -> f32 {
+  return fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 @fragment
 fn fsSkyHdr(in : VsOut) -> @location(0) vec4<f32> {
   let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
@@ -57,28 +62,39 @@ fn fsSkyHdr(in : VsOut) -> @location(0) vec4<f32> {
   let elev = clamp(ray.y, -1.0, 1.0);
   let sunElev = clamp(sunDir.y, -1.0, 1.0);
   let cosTheta = clamp(dot(ray, sunDir), -1.0, 1.0);
+  let isOcean = u.clipParams.w > 0.0;
+
+  // Spectral Rayleigh scattering coefficients (5.8e-6, 13.5e-6, 33.1e-6 normalized to blue = 1.0)
+  // paired with optical air-mass transmittance so low sun reddens naturally & zenith glows deep cobalt!
+  let betaR = vec3<f32>(0.175, 0.408, 1.0);
+  let viewAirMass = 1.0 / (max(elev, 0.0) + 0.14);
+  let sunAirMass = 1.0 / (max(sunElev, 0.0) + 0.12);
+  let sunTrans = exp(-betaR * sunAirMass * select(0.34, 0.24, isOcean));
+  let scatterDepth = 1.0 - exp(-viewAirMass * 0.26);
 
   let rayleighPhase = 0.0596831 * (1.0 + cosTheta * cosTheta);
-  let g = 0.80;
+  let g = select(0.80, 0.78, isOcean);
   let g2 = g * g;
   let mieDenom = pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5);
   let miePhase = ((1.0 - g2) / (4.0 * 3.14159265)) / mieDenom;
 
-  let isOcean = u.clipParams.w > 0.0;
   let dayFactor = smoothstep(-0.18, 0.22, sunElev);
   let horizonOpt = exp(-max(elev, 0.0) * select(4.2, 3.8, isOcean));
+  let turb = clamp(u.atmoParams.x, 1.0, 10.0);
+  let hum = clamp(u.atmoParams.y, 0.0, 1.0);
+  let mieStrength = clamp(0.055 * turb * (0.55 + 0.45 * hum), 0.02, 0.65);
 
-  // Ocean Strike: vivid azure daylight sky + crisp horizon + blazing upper-right sun!
-  // Sunset Canyon: golden-hour alpine sky gradient!
   let zenithCol = select(vec3<f32>(0.18, 0.30, 0.56), vec3<f32>(0.03, 0.20, 0.78), isOcean);
   let horizonCol = select(vec3<f32>(1.45, 0.98, 0.52), vec3<f32>(0.50, 0.76, 1.06), isOcean);
-  var sky = mix(zenithCol * (0.65 + rayleighPhase * 2.6), horizonCol, horizonOpt * 0.86) * dayFactor;
-  let mieCol = select(vec3<f32>(1.65, 1.08, 0.48), vec3<f32>(1.35, 1.42, 1.54), isOcean);
-  sky += mieCol * miePhase * 0.14 * (0.4 + 0.6 * horizonOpt) * dayFactor;
+  let rayScatter = (vec3<f32>(betaR.x * 2.1, betaR.y * 1.45, betaR.z * 0.95) * sunTrans + zenithCol) * (0.55 + rayleighPhase * 2.6);
+  let hBlend = clamp(horizonOpt * 0.82 * (0.75 + 0.25 * scatterDepth), 0.0, 0.90);
+  var sky = mix(rayScatter, horizonCol, hBlend) * dayFactor;
+  let mieCol = select(vec3<f32>(1.65, 1.08, 0.48), vec3<f32>(1.35, 1.42, 1.54), isOcean) * sunTrans;
+  sky += mieCol * miePhase * mieStrength * (0.35 + 0.65 * horizonOpt) * dayFactor;
   let sunDisc = smoothstep(0.9980, 0.9997, cosTheta) * step(-0.02, sunElev);
   let sunHalo = pow(max(cosTheta, 0.0), 18.0) * select(2.4, 1.65, isOcean) * dayFactor;
-  let discCol = select(vec3<f32>(18.0, 13.0, 7.5), vec3<f32>(16.0, 15.8, 14.8), isOcean);
-  let haloCol = select(vec3<f32>(1.6, 1.05, 0.42), vec3<f32>(1.25, 1.36, 1.48), isOcean);
+  let discCol = select(vec3<f32>(18.0, 13.0, 7.5), vec3<f32>(16.0, 15.8, 14.8), isOcean) * mix(vec3<f32>(1.0), sunTrans, 0.45);
+  let haloCol = select(vec3<f32>(1.6, 1.05, 0.42), vec3<f32>(1.25, 1.36, 1.48), isOcean) * mix(vec3<f32>(1.0), sunTrans, 0.35);
   sky += discCol * sunDisc + haloCol * sunHalo;
 
   if (elev > 0.02) {
@@ -112,26 +128,28 @@ fn fsCompositePost(in : VsOut) -> @location(0) vec4<f32> {
   var hdr = textureSampleLevel(hdrScene, hdrSampler, in.uv, 0.0).rgb;
   let texDims = vec2<f32>(textureDimensions(sceneDepth));
 
-  // Fast 12-tap radial HDR bloom around blazing sun, shock diamonds, explosions & gates!
-  let invDims = vec2<f32>(1.0) / max(texDims, vec2<f32>(1.0));
-  let bThresh = select(1.15, 1.75, u.clipParams.w > 0.0);
-  var bloom = vec3<f32>(0.0);
-  for (var i = 0; i < 8; i = i + 1) {
-    let ang = f32(i) * 0.785398;
-    let dir = vec2<f32>(cos(ang), sin(ang));
-    let s1 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 6.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
-    let s2 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 16.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
-    bloom += max(s1 - vec3<f32>(bThresh), vec3<f32>(0.0)) * 0.7 + max(s2 - vec3<f32>(bThresh + 0.35), vec3<f32>(0.0)) * 0.4;
+  // QualityTier-gated 12-tap radial HDR bloom around sun, shock diamonds, explosions & gates!
+  if (u.postParams.x > 0.5) {
+    let invDims = vec2<f32>(1.0) / max(texDims, vec2<f32>(1.0));
+    let bThresh = select(1.15, 1.75, u.clipParams.w > 0.0);
+    var bloom = vec3<f32>(0.0);
+    for (var i = 0; i < 8; i = i + 1) {
+      let ang = f32(i) * 0.785398;
+      let dir = vec2<f32>(cos(ang), sin(ang));
+      let s1 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 6.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+      let s2 = textureSampleLevel(hdrScene, hdrSampler, clamp(in.uv + dir * invDims * 16.0, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+      bloom += max(s1 - vec3<f32>(bThresh), vec3<f32>(0.0)) * 0.7 + max(s2 - vec3<f32>(bThresh + 0.35), vec3<f32>(0.0)) * 0.4;
+    }
+    hdr += (bloom / 8.0) * select(0.36, 0.26, u.clipParams.w > 0.0);
   }
-  hdr += (bloom / 8.0) * select(0.36, 0.26, u.clipParams.w > 0.0);
 
-  // Depth-masked Crepuscular Rays glowing from behind jagged mountain peaks!
+  // Depth-masked Crepuscular Rays with smooth Interleaved Gradient Noise jitter!
   let steps = i32(clamp(u.atmoParams.w, 0.0, 24.0));
   let sunVis = clamp(u.sunScreen.z, 0.0, 1.0);
   if (steps > 0 && sunVis > 0.01 && u.sunDir.y > -0.05) {
     let sunUv = vec2<f32>(u.sunScreen.x * 0.5 + 0.5, 0.5 - u.sunScreen.y * 0.5);
     let radial = (sunUv - in.uv) * (0.86 / f32(steps));
-    var sampleUv = in.uv + radial * hash21(in.pos.xy);
+    var sampleUv = in.uv + radial * interleavedGradientNoise(in.pos.xy);
     var illumDecay = 1.0;
     var shafts = vec3<f32>(0.0);
     for (var i = 0; i < 24; i = i + 1) {
@@ -146,7 +164,7 @@ fn fsCompositePost(in : VsOut) -> @location(0) vec4<f32> {
       illumDecay *= 0.93;
     }
     let offFade = 1.0 - smoothstep(0.95, 1.85, length(sunUv - vec2<f32>(0.5, 0.5)));
-    hdr += (shafts / f32(steps)) * 0.42 * sunVis * offFade * smoothstep(-0.05, 0.12, u.sunDir.y);
+    hdr += (shafts / f32(steps)) * max(u.postParams.y, 0.42) * sunVis * offFade * smoothstep(-0.05, 0.12, u.sunDir.y);
   }
 
   let vig = 1.0 - smoothstep(0.55, 0.98, length(in.uv - vec2<f32>(0.5, 0.5))) * 0.22;

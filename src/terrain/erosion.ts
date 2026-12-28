@@ -143,16 +143,35 @@ function sampleHeightAndGradient(
   size: number,
   px: number,
   pz: number,
+  periodic = false,
 ): { readonly h: number; readonly gx: number; readonly gz: number } {
-  const cx = Math.max(0, Math.min(size - 2, Math.floor(px)));
-  const cz = Math.max(0, Math.min(size - 2, Math.floor(pz)));
-  const u = clamp(px - cx, 0, 1);
-  const v = clamp(pz - cz, 0, 1);
-  const i00 = cz * size + cx;
-  const h00 = heights[i00] ?? 0;
-  const h10 = heights[i00 + 1] ?? h00;
-  const h01 = heights[i00 + size] ?? h00;
-  const h11 = heights[i00 + size + 1] ?? h00;
+  let cx: number;
+  let cz: number;
+  let cx1: number;
+  let cz1: number;
+  let u: number;
+  let v: number;
+  if (periodic) {
+    const fx = ((px % size) + size) % size;
+    const fz = ((pz % size) + size) % size;
+    cx = Math.floor(fx);
+    cz = Math.floor(fz);
+    cx1 = (cx + 1) % size;
+    cz1 = (cz + 1) % size;
+    u = fx - cx;
+    v = fz - cz;
+  } else {
+    cx = Math.max(0, Math.min(size - 2, Math.floor(px)));
+    cz = Math.max(0, Math.min(size - 2, Math.floor(pz)));
+    cx1 = cx + 1;
+    cz1 = cz + 1;
+    u = clamp(px - cx, 0, 1);
+    v = clamp(pz - cz, 0, 1);
+  }
+  const h00 = heights[cz * size + cx] ?? 0;
+  const h10 = heights[cz * size + cx1] ?? h00;
+  const h01 = heights[cz1 * size + cx] ?? h00;
+  const h11 = heights[cz1 * size + cx1] ?? h00;
   const gx = (h10 - h00) * (1 - v) + (h11 - h01) * v;
   const gz = (h01 - h00) * (1 - u) + (h11 - h10) * u;
   const h = h00 * (1 - u) * (1 - v) + h10 * u * (1 - v) + h01 * (1 - u) * v + h11 * u * v;
@@ -247,14 +266,14 @@ export function generateErodedTerrainChunk(options: {
   if (wSum > 0) for (const b of brushOffsets) b.w /= wSum;
 
   for (let iter = 0; iter < iterations; iter++) {
-    let posX = rng.range(1, size - 2);
-    let posZ = rng.range(1, size - 2);
+    let posX = rng.range(0, size - 0.001);
+    let posZ = rng.range(0, size - 0.001);
     let dirX = 0; let dirZ = 0; let speed = 1.0; let water = 1.0; let sediment = 0.0;
 
     for (let step = 0; step < maxSteps; step++) {
       const nodeX = Math.floor(posX); const nodeZ = Math.floor(posZ);
       const ox = posX - nodeX; const oz = posZ - nodeZ;
-      const sample = sampleHeightAndGradient(heights, size, posX, posZ);
+      const sample = sampleHeightAndGradient(heights, size, posX, posZ, true);
       dirX = dirX * inertia - sample.gx * (1 - inertia);
       dirZ = dirZ * inertia - sample.gz * (1 - inertia);
       const dirLen = Math.sqrt(dirX * dirX + dirZ * dirZ);
@@ -263,26 +282,33 @@ export function generateErodedTerrainChunk(options: {
         dirX = Math.cos(angle); dirZ = Math.sin(angle);
       } else { dirX /= dirLen; dirZ /= dirLen; }
 
-      const nextX = posX + dirX; const nextZ = posZ + dirZ;
-      if (nextX < 1 || nextX >= size - 2 || nextZ < 1 || nextZ >= size - 2) break;
-      const newSample = sampleHeightAndGradient(heights, size, nextX, nextZ);
+      const nextX = ((posX + dirX) % size + size) % size;
+      const nextZ = ((posZ + dirZ) % size + size) % size;
+      const newSample = sampleHeightAndGradient(heights, size, nextX, nextZ, true);
       const deltaHeight = newSample.h - sample.h;
       const capacity = Math.max(-deltaHeight * speed * water * erosion.sedimentCapacityFactor, erosion.minSedimentCapacity);
 
       if (sediment > capacity || deltaHeight > 0) {
         const deposit = deltaHeight > 0 ? Math.min(deltaHeight, sediment) : (sediment - capacity) * erosion.depositSpeed;
         sediment = Math.max(0, sediment - deposit);
-        const i00 = nodeZ * size + nodeX;
+        const nx0 = ((nodeX % size) + size) % size;
+        const nz0 = ((nodeZ % size) + size) % size;
+        const nx1 = (nx0 + 1) % size;
+        const nz1 = (nz0 + 1) % size;
+        const i00 = nz0 * size + nx0;
+        const i10 = nz0 * size + nx1;
+        const i01 = nz1 * size + nx0;
+        const i11 = nz1 * size + nx1;
         heights[i00] = clamp((heights[i00] ?? 0) + deposit * (1 - ox) * (1 - oz), minHClamp, maxHClamp);
-        heights[i00 + 1] = clamp((heights[i00 + 1] ?? 0) + deposit * ox * (1 - oz), minHClamp, maxHClamp);
-        heights[i00 + size] = clamp((heights[i00 + size] ?? 0) + deposit * (1 - ox) * oz, minHClamp, maxHClamp);
-        heights[i00 + size + 1] = clamp((heights[i00 + size + 1] ?? 0) + deposit * ox * oz, minHClamp, maxHClamp);
+        heights[i10] = clamp((heights[i10] ?? 0) + deposit * ox * (1 - oz), minHClamp, maxHClamp);
+        heights[i01] = clamp((heights[i01] ?? 0) + deposit * (1 - ox) * oz, minHClamp, maxHClamp);
+        heights[i11] = clamp((heights[i11] ?? 0) + deposit * ox * oz, minHClamp, maxHClamp);
       } else {
         const amountToErode = Math.min((capacity - sediment) * erosion.erodeSpeed, -deltaHeight);
         let erodedTotal = 0;
         for (const b of brushOffsets) {
-          const bx = nodeX + b.dx; const bz = nodeZ + b.dz;
-          if (bx < 0 || bx >= size || bz < 0 || bz >= size) continue;
+          const bx = (((nodeX + b.dx) % size) + size) % size;
+          const bz = (((nodeZ + b.dz) % size) + size) % size;
           const idx = bz * size + bx;
           const cur = heights[idx] ?? 0;
           const delta = Math.max(0, Math.min(amountToErode * b.w, cur - minHClamp));

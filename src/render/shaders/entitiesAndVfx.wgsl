@@ -8,6 +8,7 @@ struct SceneUniforms {
   terrainParams : vec4<f32>,
   sunScreen : vec4<f32>,
   clipParams : vec4<f32>,
+  postParams : vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
@@ -23,12 +24,17 @@ fn rotateByQuat(q : vec4<f32>, v : vec3<f32>) -> vec3<f32> {
   return v + q.w * t + cross(q.xyz, t);
 }
 
-fn sampleEnv(dir : vec3<f32>) -> vec3<f32> {
+fn sampleEnvMip(dir : vec3<f32>, roughness : f32) -> vec3<f32> {
   let d = normalize(dir);
   let theta = atan2(d.z, d.x);
   let uCoord = fract(theta / (2.0 * 3.14159265) + 1.0);
   let vCoord = clamp(0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265, 0.01, 0.99);
-  return textureSampleLevel(envTex, linSampler, vec2<f32>(uCoord, vCoord), 0.0).rgb * 4.0;
+  let mip = clamp(roughness * 4.0, 0.0, 4.0);
+  return textureSampleLevel(envTex, linSampler, vec2<f32>(uCoord, vCoord), mip).rgb * 4.0;
+}
+
+fn sampleEnv(dir : vec3<f32>) -> vec3<f32> {
+  return sampleEnvMip(dir, 0.12);
 }
 
 fn sampleShadowSimple(relPos : vec3<f32>) -> f32 {
@@ -65,7 +71,8 @@ struct EntityUniform {
   relPos : vec4<f32>,
   quat : vec4<f32>,
   tintAndFx : vec4<f32>,
-  vfxMeta : vec4<f32>,
+  vfxMeta : vec4<f32>,      // x = shockFreq, y = vaporIntensity, z = isMissile, w = vaporScale
+  nozzleAnchor : vec4<f32>, // xyz = local engine nozzle anchor, w = nozzleRadiusScale
 };
 @group(1) @binding(0) var<uniform> ent : EntityUniform;
 
@@ -129,8 +136,8 @@ fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
   let ventralAo = 0.72 + 0.28 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
   let ndotv = clamp(dot(nrm, viewDir), 0.001, 1.0);
   let ndotl = max(dot(nrm, sunDir), 0.0);
-  let envSpec = sampleEnv(reflect(-viewDir, nrm));
-  let envDiff = sampleEnv(nrm) + vec3<f32>(0.14, 0.18, 0.26);
+  let envSpec = sampleEnvMip(reflect(-viewDir, nrm), roughness);
+  let envDiff = sampleEnvMip(nrm, 1.0) + vec3<f32>(0.10, 0.14, 0.22);
   let brdf = textureSampleLevel(brdfLut, linSampler, vec2<f32>(ndotv, roughness), 0.0).rg;
   let f0 = mix(vec3<f32>(0.04), baseColor, metalness);
   let oceanScale = select(1.0, 0.44, u.clipParams.w > 0.0);
@@ -210,22 +217,46 @@ fn fsBuilding(in : BldgOut) -> @location(0) vec4<f32> {
     let cellUv = fract(in.uv * roomTiling);
     let frameMask = step(0.08, cellUv.x) * step(cellUv.x, 0.92) * step(0.12, cellUv.y) * step(cellUv.y, 0.88);
     if (frameMask > 0.5) {
-      let roomUv = (cellUv - vec2<f32>(0.08, 0.12)) / vec2<f32>(0.84, 0.76);
-      let tangent = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), nrm));
-      let bitangent = normalize(cross(nrm, tangent));
-      let rayIn = vec3<f32>(dot(-viewDir, tangent), dot(-viewDir, bitangent), dot(-viewDir, -nrm));
-      let safeRay = vec3<f32>(
-        select(1.0, -1.0, rayIn.x < 0.0) * max(abs(rayIn.x), 1e-4),
-        select(1.0, -1.0, rayIn.y < 0.0) * max(abs(rayIn.y), 1e-4),
-        max(abs(rayIn.z), 1e-4),
-      );
-      let roomPos = vec3<f32>(roomUv.x * 2.0 - 1.0, roomUv.y * 2.0 - 1.0, 0.0);
-      let targetPlanes = vec3<f32>(select(-1.0, 1.0, safeRay.x > 0.0), select(-1.0, 1.0, safeRay.y > 0.0), 1.0);
-      let tWall = (targetPlanes - roomPos) / safeRay;
-      let hit = roomPos + safeRay * min(min(tWall.x, tWall.y), tWall.z);
-      let backCol = vec3<f32>(0.24, 0.30, 0.38) * (0.30 + 0.70 * smoothstep(0.0, 1.0, hit.y * 0.5 + 0.5));
-      let warmLamp = vec3<f32>(2.4, 1.65, 0.78) * (0.45 + 1.9 * nightFactor) * max(in.tint.w, 0.3);
-      color = mix(color, backCol * (0.3 + 0.7 * dayFactor) + warmLamp + sampleEnv(reflect(-viewDir, nrm)) * 0.35, 0.94);
+      let glassRefl = sampleEnvMip(reflect(-viewDir, nrm), 0.08) * 0.35;
+      if (u.postParams.w < 0.5) {
+        // Fast portal-tier non-parallax window fallback.
+        let flatTint = vec3<f32>(0.18, 0.24, 0.30) + vec3<f32>(1.5, 1.05, 0.48) * (0.28 + 0.85 * nightFactor) * max(in.tint.w, 0.25);
+        color = mix(color, flatTint + glassRefl, 0.90);
+      } else {
+        let roomUv = (cellUv - vec2<f32>(0.08, 0.12)) / vec2<f32>(0.84, 0.76);
+        let rawTan = cross(vec3<f32>(0.0, 1.0, 0.0), nrm);
+        let tangent = rawTan / max(length(rawTan), 1e-4);
+        let bitangent = normalize(cross(nrm, tangent));
+        let rayIn = vec3<f32>(dot(-viewDir, tangent), dot(-viewDir, bitangent), dot(-viewDir, -nrm));
+        let safeRay = vec3<f32>(
+          select(1.0, -1.0, rayIn.x < 0.0) * max(abs(rayIn.x), 1e-5),
+          select(1.0, -1.0, rayIn.y < 0.0) * max(abs(rayIn.y), 1e-5),
+          max(abs(rayIn.z), 1e-5),
+        );
+        let roomPos = vec3<f32>(roomUv.x * 2.0 - 1.0, roomUv.y * 2.0 - 1.0, 0.0);
+        let targetPlanes = vec3<f32>(select(-1.0, 1.0, safeRay.x > 0.0), select(-1.0, 1.0, safeRay.y > 0.0), 1.0);
+        let tWall = (targetPlanes - roomPos) / safeRay;
+        let tHit = min(min(tWall.x, tWall.y), tWall.z);
+        let hit = roomPos + safeRay * tHit;
+        let isCeil = tWall.y <= tWall.x && tWall.y <= tWall.z && safeRay.y > 0.0;
+        let isFloor = tWall.y <= tWall.x && tWall.y <= tWall.z && safeRay.y < 0.0;
+        let isBack = tWall.z <= tWall.x && tWall.z <= tWall.y;
+        let rib = step(0.92, abs(sin(hit.z * 7.5))) * 0.25;
+        let depthAo = 1.0 - smoothstep(0.0, 1.0, hit.z) * 0.42;
+        var roomCol = vec3<f32>(0.22, 0.28, 0.36) * depthAo;
+        if (isFloor) {
+          let tile = step(0.90, fract(hit.x * 2.0)) + step(0.90, fract(hit.z * 2.0));
+          roomCol = mix(vec3<f32>(0.14, 0.16, 0.18), vec3<f32>(0.24, 0.26, 0.28), clamp(tile, 0.0, 1.0)) * depthAo;
+        } else if (isCeil) {
+          let strip = step(abs(hit.x), 0.35) * step(0.15, fract(hit.z * 1.5)) * step(fract(hit.z * 1.5), 0.65);
+          roomCol = mix(vec3<f32>(0.16, 0.18, 0.22), vec3<f32>(2.4, 1.85, 1.05) * (0.5 + 1.4 * nightFactor), strip);
+        } else if (isBack) {
+          let bay = smoothstep(0.0, 1.0, hit.y * 0.5 + 0.5);
+          roomCol = vec3<f32>(0.18, 0.24, 0.32) * (0.45 + 0.55 * bay) * (1.0 - rib);
+        }
+        let warmLamp = vec3<f32>(2.2, 1.55, 0.72) * (0.28 + 1.65 * nightFactor) * max(in.tint.w, 0.28);
+        color = mix(color, roomCol * (0.35 + 0.75 * dayFactor) + warmLamp * (0.35 + 0.65 * depthAo) + glassRefl, 0.94);
+      }
     }
   }
   return vec4<f32>(applyAtmosphereFog(color, relPos, in.worldPos.y), 1.0);
@@ -281,14 +312,35 @@ fn fsShip(in : BldgOut) -> @location(0) vec4<f32> {
   let viewDir = normalize(-relPos);
   let envRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.16 * dayFactor;
   var lit = albedo * (vec3<f32>(0.22, 0.28, 0.38) + vec3<f32>(2.4, 2.32, 2.15) * ndotl * shadow * dayFactor) + envRefl + burnGlow * 0.42;
-  // Single-pass bridge window Interior Mapping on carrier/destroyer superstructures!
+  // Single-pass tangent-space ray-box Interior Mapping on carrier/destroyer bridge windows!
   if (in.matId >= 1.5 && abs(nrm.y) < 0.35 && in.interiorFlag < 1.5 && in.worldPos.y > max(waterY, 0.0) + 18.0) {
     let winUv = fract(in.uv * vec2<f32>(6.0, 3.0));
     let pane = step(0.14, winUv.x) * step(winUv.x, 0.86) * step(0.28, winUv.y) * step(winUv.y, 0.72);
     if (pane > 0.5) {
-      let glassRefl = sampleEnv(reflect(-viewDir, nrm)) * 0.45;
-      let warmBridge = vec3<f32>(1.45, 1.05, 0.52) * (0.35 + 0.65 * (1.0 - dayFactor));
-      lit = mix(lit, vec3<f32>(0.08, 0.16, 0.24) + glassRefl + warmBridge, 0.85);
+      let glassRefl = sampleEnvMip(reflect(-viewDir, nrm), 0.08) * 0.45;
+      if (u.postParams.w < 0.5) {
+        let warmBridge = vec3<f32>(1.45, 1.05, 0.52) * (0.35 + 0.65 * (1.0 - dayFactor));
+        lit = mix(lit, vec3<f32>(0.08, 0.16, 0.24) + glassRefl + warmBridge, 0.85);
+      } else {
+        let roomUv = (winUv - vec2<f32>(0.14, 0.28)) / vec2<f32>(0.72, 0.44);
+        let rawTan = cross(vec3<f32>(0.0, 1.0, 0.0), nrm);
+        let tangent = rawTan / max(length(rawTan), 1e-4);
+        let bitangent = normalize(cross(nrm, tangent));
+        let rayIn = vec3<f32>(dot(-viewDir, tangent), dot(-viewDir, bitangent), dot(-viewDir, -nrm));
+        let safeRay = vec3<f32>(
+          select(1.0, -1.0, rayIn.x < 0.0) * max(abs(rayIn.x), 1e-5),
+          select(1.0, -1.0, rayIn.y < 0.0) * max(abs(rayIn.y), 1e-5),
+          max(abs(rayIn.z), 1e-5),
+        );
+        let roomPos = vec3<f32>(roomUv.x * 2.0 - 1.0, roomUv.y * 2.0 - 1.0, 0.0);
+        let targetPlanes = vec3<f32>(select(-1.0, 1.0, safeRay.x > 0.0), select(-1.0, 1.0, safeRay.y > 0.0), 1.0);
+        let tWall = (targetPlanes - roomPos) / safeRay;
+        let hit = roomPos + safeRay * min(min(tWall.x, tWall.y), tWall.z);
+        let consoleGlow = step(hit.y, -0.35) * step(0.55, hit.z) * vec3<f32>(0.12, 0.95, 1.15) * (0.45 + 0.55 * step(0.3, fract(hit.x * 3.0)));
+        let overhead = step(0.75, hit.y) * step(0.3, hit.z) * vec3<f32>(1.45, 1.05, 0.52) * (0.35 + 0.75 * (1.0 - dayFactor));
+        let interior = vec3<f32>(0.06, 0.12, 0.20) * (1.1 - hit.z * 0.45) + consoleGlow + overhead;
+        lit = mix(lit, interior + glassRefl, 0.88);
+      }
     }
   }
   return vec4<f32>(applyAtmosphereFog(lit, relPos, in.worldPos.y), 1.0);
@@ -484,10 +536,13 @@ struct ConeOut {
 fn vsShockDiamonds(in : MeshIn) -> ConeOut {
   let intensity = ent.tintAndFx.w;
   let isOcean = u.clipParams.w > 0.0;
-  let plumeLen = mix(0.2, select(16.0, 8.2, isOcean), intensity);
-  let radScale = select(0.46, 0.36, isOcean);
-  let offsetX = select(0.0, select(-0.84, 0.84, ent.vfxMeta.w > 0.5), ent.vfxMeta.z < 0.5);
-  let local = vec3<f32>(offsetX + in.pos.x * radScale, in.pos.y * radScale, 6.2 + in.pos.z * plumeLen) * max(ent.relPos.w, 0.1);
+  let plumeLen = mix(0.2, select(16.0, 8.6, isOcean), intensity) * max(ent.nozzleAnchor.w, 0.3);
+  let radScale = select(0.46, 0.38, isOcean) * max(ent.nozzleAnchor.w, 0.3);
+  let local = vec3<f32>(
+    ent.nozzleAnchor.x + in.pos.x * radScale,
+    ent.nozzleAnchor.y + in.pos.y * radScale,
+    ent.nozzleAnchor.z + in.pos.z * plumeLen,
+  ) * max(ent.relPos.w, 0.1);
   let rel = ent.relPos.xyz + rotateByQuat(ent.quat, local);
   var out : ConeOut;
   out.clipPos = u.viewProj * vec4<f32>(rel, 1.0);
@@ -524,7 +579,8 @@ fn fsShockDiamonds(in : ConeOut) -> @location(0) vec4<f32> {
 // ---------- Transonic Prandtl-Glauert Vapor Cone ----------
 @vertex
 fn vsVaporCone(in : MeshIn) -> ConeOut {
-  let local = vec3<f32>(in.pos.x * 6.2, in.pos.y * 6.2, -0.8 + in.pos.z * 6.4) * max(ent.relPos.w, 0.1);
+  let vScale = max(ent.vfxMeta.w, 0.5);
+  let local = vec3<f32>(in.pos.x * 6.2 * vScale, in.pos.y * 6.2 * vScale, -0.8 + in.pos.z * 6.4 * vScale) * max(ent.relPos.w, 0.1);
   let rel = ent.relPos.xyz + rotateByQuat(ent.quat, local);
   var out : ConeOut;
   out.clipPos = u.viewProj * vec4<f32>(rel, 1.0);
@@ -536,8 +592,9 @@ fn fsVaporCone(in : ConeOut) -> @location(0) vec4<f32> {
   let intensity = ent.vfxMeta.y;
   if (intensity < 0.02) { discard; }
   let fresnel = pow(max(1.0 - abs(dot(normalize(in.viewNrm), normalize(-in.relPos))), 0.0), 1.4);
+  let wisp = 0.72 + 0.28 * noise2c(vec2<f32>(in.uv.x * 12.0, in.uv.y * 5.0 - u.camWorldPos.w * 4.5));
   let axial = smoothstep(0.0, 0.18, in.uv.y) * (1.0 - smoothstep(0.55, 1.0, in.uv.y));
-  let alpha = clamp(axial * (0.32 + 0.68 * fresnel) * intensity * 0.72, 0.0, 0.85);
+  let alpha = clamp(axial * (0.32 + 0.68 * fresnel) * wisp * intensity * 0.74, 0.0, 0.85);
   return vec4<f32>(vec3<f32>(0.96, 0.97, 1.0) * alpha * 1.5, alpha);
 }
 

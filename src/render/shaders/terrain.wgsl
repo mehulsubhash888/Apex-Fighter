@@ -8,6 +8,7 @@ struct SceneUniforms {
   terrainParams : vec4<f32>, // x = originX, y = originZ, z = extentMeters, w = texSize
   sunScreen : vec4<f32>,     // x = ndcX, y = ndcY, z = inFront01, w = exposure
   clipParams : vec4<f32>,    // x = ringCount, y = gridN, z = baseSpacing, w = waterLevel
+  postParams : vec4<f32>,    // x = bloomEnabled, y = shaftStrength, z = isOcean, w = interiorParallax
 };
 
 @group(0) @binding(0) var<uniform> u : SceneUniforms;
@@ -132,12 +133,38 @@ fn sampleDetailTriplanar(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> vec4<f
 }
 
 fn sampleNormalAoTriplanar(wp : vec3<f32>, nrm : vec3<f32>, scale : f32) -> vec4<f32> {
+  // Whiteout triplanar normal blend: maps each projection's tangent slope cleanly to world XYZ
+  // so steep vertical granite cliffs preserve physically oriented micro-facets!
   let b = pow(max(abs(nrm), vec3<f32>(1e-4)), vec3<f32>(4.0));
   let bw = b / max(b.x + b.y + b.z, 1e-4);
   let tx = textureSampleLevel(normalTex, envSampler, wp.yz * scale, 0.0);
   let ty = textureSampleLevel(normalTex, envSampler, wp.xz * scale, 0.0);
   let tz = textureSampleLevel(normalTex, envSampler, wp.xy * scale, 0.0);
-  return tx * bw.x + ty * bw.y + tz * bw.z;
+  let sx = vec2<f32>(tx.r - 0.5, tx.g - 0.5) * 2.0;
+  let sy = vec2<f32>(ty.r - 0.5, ty.g - 0.5) * 2.0;
+  let sz = vec2<f32>(tz.r - 0.5, tz.g - 0.5) * 2.0;
+  let wx = vec3<f32>(0.0, sx.y, sx.x) * bw.x;
+  let wy = vec3<f32>(sy.x, 0.0, sy.y) * bw.y;
+  let wz = vec3<f32>(sz.x, sz.y, 0.0) * bw.z;
+  let pert = wx + wy + wz;
+  let ao = tx.b * bw.x + ty.b * bw.y + tz.b * bw.z;
+  let rough = tx.a * bw.x + ty.a * bw.y + tz.a * bw.z;
+  return vec4<f32>(pert, ao * 0.85 + rough * 0.15);
+}
+
+fn perturbTriplanarNormal(wp : vec3<f32>, nrm : vec3<f32>, scale : f32, strength : f32) -> vec4<f32> {
+  let b = pow(max(abs(nrm), vec3<f32>(1e-4)), vec3<f32>(4.0));
+  let bw = b / max(b.x + b.y + b.z, 1e-4);
+  let tx = textureSampleLevel(normalTex, envSampler, wp.yz * scale, 0.0);
+  let ty = textureSampleLevel(normalTex, envSampler, wp.xz * scale, 0.0);
+  let tz = textureSampleLevel(normalTex, envSampler, wp.xy * scale, 0.0);
+  let sx = vec2<f32>(tx.r - 0.5, tx.g - 0.5) * strength;
+  let sy = vec2<f32>(ty.r - 0.5, ty.g - 0.5) * strength;
+  let sz = vec2<f32>(tz.r - 0.5, tz.g - 0.5) * strength;
+  let pert = vec3<f32>(0.0, sx.y, sx.x) * bw.x + vec3<f32>(sy.x, 0.0, sy.y) * bw.y + vec3<f32>(sz.x, sz.y, 0.0) * bw.z;
+  let ao = tx.b * bw.x + ty.b * bw.y + tz.b * bw.z;
+  let rough = tx.a * bw.x + ty.a * bw.y + tz.a * bw.z;
+  return vec4<f32>(normalize(nrm + pert), ao + rough * 0.0);
 }
 
 @fragment
@@ -219,20 +246,26 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
     let naFar = sampleNormalAoTriplanar(in.worldPos, nrm, 0.006);
     let na = mix(naNear, naFar, smoothstep(480.0, 2400.0, in.dist));
 
-    let bumpScale = 0.44 * (1.0 - smoothstep(1000.0, 3200.0, in.dist));
-    let effNrmI = normalize(nrm + vec3<f32>((na.r - 0.5) * bumpScale, 0.0, (na.g - 0.5) * bumpScale));
+    let bumpScale = 0.52 * (1.0 - smoothstep(1000.0, 3200.0, in.dist));
+    let nNearW = perturbTriplanarNormal(in.worldPos, nrm, 0.028, bumpScale);
+    let nFarW = perturbTriplanarNormal(in.worldPos, nrm, 0.006, bumpScale * 0.65);
+    let wMix = smoothstep(480.0, 2400.0, in.dist);
+    let effNrmI = normalize(mix(nNearW.xyz, nFarW.xyz, wMix));
+    let aoI = mix(nNearW.w, nFarW.w, wMix);
+    let roughI = mix(naNear.w, naFar.w, wMix);
     let wSand = (1.0 - smoothstep(2.0, 12.0, altI)) * (1.0 - smoothstep(0.30, 0.52, slopeI));
     let wFlora = smoothstep(6.0, 20.0, altI) * (1.0 - smoothstep(130.0, 210.0, altI)) * (1.0 - smoothstep(0.34, 0.64, slopeI));
-    let wBasalt = smoothstep(0.34, 0.66, slopeI) + smoothstep(115.0, 230.0, altI) * 0.52;
+    let wBasalt = smoothstep(0.34, 0.66, slopeI) + smoothstep(115.0, 230.0, altI) * 0.52 + max(in.curvature * 0.25, 0.0);
     let wSumI = max(wSand + wFlora + wBasalt, 1e-4);
     let cSand = mix(vec3<f32>(0.42, 0.37, 0.25), vec3<f32>(0.62, 0.55, 0.40), det.b);
     let cFlora = mix(vec3<f32>(0.04, 0.13, 0.03), vec3<f32>(0.16, 0.25, 0.06), det.g);
     let cBasalt = mix(vec3<f32>(0.06, 0.06, 0.07), vec3<f32>(0.21, 0.18, 0.16), det.r);
-    let albedoI = ((cSand * wSand + cFlora * wFlora + cBasalt * wBasalt) / wSumI) * mix(0.68, 1.06, na.b);
+    let wetShore = 1.0 - smoothstep(0.0, 4.5, altI);
+    let albedoI = ((cSand * wSand + cFlora * wFlora + cBasalt * wBasalt) / wSumI) * mix(0.68, 1.06, aoI) * mix(1.0, 0.62, wetShore) * clamp(1.0 + in.curvature * 0.14, 0.80, 1.12);
     let ndotlI = max(dot(effNrmI, sunDir), 0.0);
     let shadowI = sampleShadowPcf(relPos, ndotlI);
-    let specWet = pow(max(dot(effNrmI, normalize(sunDir + viewDir)), 0.0), mix(90.0, 12.0, na.a)) * (wSand * 0.35 + (1.0 - wFlora) * 0.06) * dayFactor * shadowI;
-    let litI = albedoI * (vec3<f32>(0.12, 0.18, 0.28) * na.b + vec3<f32>(2.18, 2.10, 1.98) * ndotlI * shadowI * dayFactor) + vec3<f32>(specWet);
+    let specWet = pow(max(dot(effNrmI, normalize(sunDir + viewDir)), 0.0), mix(95.0, 14.0, roughI * (1.0 - wetShore * 0.65))) * (wSand * 0.35 + wetShore * 0.42 + (1.0 - wFlora) * 0.06) * dayFactor * shadowI;
+    let litI = albedoI * (vec3<f32>(0.12, 0.18, 0.28) * aoI + vec3<f32>(2.18, 2.10, 1.98) * ndotlI * shadowI * dayFactor) + vec3<f32>(specWet);
     return vec4<f32>(mix(litI, skyHorizon, clamp(fogDist, 0.0, 0.84)), 1.0);
   }
 
@@ -258,15 +291,19 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let cRock = mix(vec3<f32>(0.10, 0.09, 0.09), vec3<f32>(0.26, 0.22, 0.19), det.r);
   let cSnow = mix(vec3<f32>(0.72, 0.78, 0.88), vec3<f32>(0.98, 0.96, 0.94), det.a);
 
-  var albedo = ((cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum) * mix(0.68, 1.08, na.b);
-  let bumpStr = 0.48 * (1.0 - smoothstep(950.0, 3200.0, in.dist));
-  let effNrm = normalize(nrm + vec3<f32>((na.r - 0.5) * bumpStr, 0.0, (na.g - 0.5) * bumpStr));
+  let bumpStr = 0.58 * (1.0 - smoothstep(950.0, 3200.0, in.dist));
+  let cnNear = perturbTriplanarNormal(in.worldPos, nrm, 0.026, bumpStr);
+  let cnFar = perturbTriplanarNormal(in.worldPos, nrm, 0.005, bumpStr * 0.65);
+  let cnMix = smoothstep(480.0, 2600.0, in.dist);
+  let effNrm = normalize(mix(cnNear.xyz, cnFar.xyz, cnMix));
+  let aoC = mix(cnNear.w, cnFar.w, cnMix);
+  var albedo = ((cGrass * wGrass + cScree * wScree + cRock * wRock + cSnow * wSnow) / wSum) * mix(0.68, 1.08, aoC);
   albedo *= clamp(1.0 + in.curvature * 0.16, 0.76, 1.14);
 
   let ndotl = max(dot(effNrm, sunDir), 0.0);
   let shadow = sampleShadowPcf(relPos, ndotl);
   let sunCol = mix(vec3<f32>(2.55, 1.48, 0.58), vec3<f32>(2.95, 2.42, 1.88), smoothstep(0.08, 0.42, sunElev)) * dayFactor;
-  let shadowTint = mix(vec3<f32>(0.05, 0.08, 0.14), vec3<f32>(0.11, 0.16, 0.26), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor) * na.b;
+  let shadowTint = mix(vec3<f32>(0.05, 0.08, 0.14), vec3<f32>(0.11, 0.16, 0.26), clamp(effNrm.y * 0.5 + 0.5, 0.0, 1.0)) * (0.25 + 0.75 * dayFactor) * aoC;
   let snowSpec = pow(max(dot(effNrm, normalize(sunDir + viewDir)), 0.0), 80.0) * wSnow * det.a * 0.65 * dayFactor * shadow;
   let lit = albedo * (shadowTint * 0.92 + sunCol * ndotl * shadow * 1.25) + vec3<f32>(snowSpec);
 
