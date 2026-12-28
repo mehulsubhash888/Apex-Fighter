@@ -3,6 +3,7 @@ import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { quatNorm, quatToHudAttitudeRad, vec3Length } from '../math/quat';
 import { SHARD_CELL_XZ_METERS } from '../net/shardServer';
+import { DISPLAY_SPEED_SCALE, GAME_TIME_SCALE } from '../sim/constants';
 import type { ActiveWarning, GroundTarget, SkyGate } from '../sim/worldEvents';
 import type { ProjectedPoint } from './renderer';
 
@@ -135,7 +136,8 @@ export function renderHudOverlay(
   const cx = width * 0.5;
   const cy = height * 0.48;
   const speedMps = vec3Length(entity.velocityMps[0], entity.velocityMps[1], entity.velocityMps[2]);
-  const speedKph = Math.round(speedMps * 3.6);
+  const speedKph = Math.round(speedMps * 3.6 * DISPLAY_SPEED_SCALE);
+  const displayMach = entity.vfx.mach * DISPLAY_SPEED_SCALE;
   const hdgDeg = ((headingRad * 180) / Math.PI + 360) % 360;
   const dprScale = Math.max(0.75, Math.min(2, height / 720));
 
@@ -163,6 +165,36 @@ export function renderHudOverlay(
   const hudCyan = '#7df6ff';
   const hudRed = '#ff3d36';
   const hudGold = '#ffd84d';
+
+  // 0) Peripheral Radial Speed Lines ("Sense of Speed" wind-rush tunnel around viewport edges!)
+  const rushBase = Math.max(0, Math.min(1, (speedMps - 190) / 160));
+  const rushFactor = Math.min(1, rushBase * 0.72 + (entity.vfx.afterburner ? 0.34 : 0));
+  if (rushFactor > 0.05) {
+    const outerR = Math.hypot(cx, cy) * 1.06;
+    const lineCount = 26;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < lineCount; i++) {
+      const seedA = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+      const fracA = seedA - Math.floor(seedA);
+      const angle = (i / lineCount) * Math.PI * 2 + (fracA - 0.5) * 0.14;
+      const speedPhase = 1.65 + fracA * 1.9 + rushFactor * 1.8;
+      const phase = ((snapshot.simTimeSec * speedPhase + fracA * 7.3) % 1);
+      const rStart = outerR * (0.48 + phase * 0.44);
+      const len = outerR * (0.09 + 0.14 * rushFactor) * (0.65 + phase * 0.5);
+      const fade = Math.sin(phase * Math.PI) * rushFactor * (entity.vfx.afterburner ? 0.34 : 0.22);
+      if (fade < 0.02) continue;
+      ctx.strokeStyle = entity.vfx.afterburner
+        ? `rgba(215, 248, 255, ${fade.toFixed(3)})`
+        : `rgba(255, 255, 255, ${fade.toFixed(3)})`;
+      ctx.lineWidth = (1.1 + 1.4 * phase * rushFactor) * dprScale;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart);
+      ctx.lineTo(cx + Math.cos(angle) * (rStart + len), cy + Math.sin(angle) * (rStart + len));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // 1) Dynamic 3D Projected Ship / Jet / Rig 4-Corner Reticles & Active Gold Lock Diamond!
   ctx.font = `bold ${Math.round(10 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
@@ -402,7 +434,7 @@ export function renderHudOverlay(
     88 * dprScale,
     26 * dprScale,
     `${speedKph}kph`,
-    `M ${entity.vfx.mach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
+    `M ${displayMach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
     true,
   );
   drawArcPill(
@@ -661,7 +693,7 @@ export function renderHudOverlay(
     [
       `MODE : ${snapshot.mode.toUpperCase()}${snapshot.shardId ? ` [${snapshot.shardId}]` : ''}`,
       `GPU  : ${meta.backend.toUpperCase()} (${meta.fps.toFixed(0)} FPS) Q:${meta.quality}`,
-      `QUAT : |q|=${qNorm.toFixed(6)}  BAKE:${meta.bakeMode}`,
+      `QUAT : |q|=${qNorm.toFixed(6)}  PACE:x${GAME_TIME_SCALE.toFixed(2)}  REAL:${Math.round(speedMps)}m/s`,
       `VFX  : VRT ${(entity.vfx.wingtipVortexIntensity * 100).toFixed(0)}%  SHK ${(entity.vfx.shockDiamondIntensity * 100).toFixed(0)}%  VPR ${(entity.vfx.vaporConeIntensity * 100).toFixed(0)}%`,
       `TERR : ${meta.terrainMeta.heightfieldHash}  ${meta.terrainMeta.erosion.iterations} drops`,
       `WFC  : ${meta.wfcManifest.baseName} ${meta.wfcManifest.manifestHash}  TOD:${snapshot.atmosphere.timeOfDayHours.toFixed(2)}h`,

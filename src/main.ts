@@ -9,7 +9,7 @@ import { ParticlePool } from './render/particlePool';
 import { tryCreateApexWebGpuRenderer, type ApexWebGpuRenderer, type CameraViewMode } from './render/renderer';
 import { AIRCRAFT_VFX_ANCHORS } from './render/sceneGeometry';
 import { WingtipVortexPool } from './render/vfxBuffers';
-import { FIXED_DT_SEC } from './sim/constants';
+import { FIXED_DT_SEC, GAME_TIME_SCALE } from './sim/constants';
 import type { PilotInput } from './sim/flight';
 import { SimulationWorld } from './sim/world';
 import {
@@ -675,6 +675,7 @@ async function boot(): Promise<void> {
     prevMs = nowMs;
     smoothedFps = smoothedFps * 0.92 + (1 / rawDt) * 0.08;
     const clampedFrameDt = Math.min(rawDt, 0.05);
+    const simDt = clampedFrameDt * GAME_TIME_SCALE;
 
     const world = active.world;
     const boostHeld = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchFlags.boost;
@@ -723,7 +724,7 @@ async function boot(): Promise<void> {
       }
 
       const input: PilotInput = { seq: ++seq, pitch: pitchCmd, roll: rollCmd, yaw: yawCmd, throttle, afterburner };
-      const steps = world.advanceFrame(rawDt, input);
+      const steps = world.advanceFrame(simDt, input);
       if (isPlaying && shardLoopbackActive) {
         active.predictor.recordPredictedInput(input);
         active.loopback.sendInput(input);
@@ -767,7 +768,7 @@ async function boot(): Promise<void> {
         }
       }
 
-      smokePulseTimer -= clampedFrameDt;
+      smokePulseTimer -= simDt;
       if (smokePulseTimer <= 0) {
         smokePulseTimer = 0.18;
         for (const gt of world.groundTargets) {
@@ -777,7 +778,7 @@ async function boot(): Promise<void> {
         }
         if (!world.player.alive && world.crashPos) particles.spawnShipFirePlume(world.crashPos, 1.65);
       }
-      particles.update(clampedFrameDt);
+      particles.update(simDt);
 
       if (!world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
         crashModalShown = true;
@@ -825,7 +826,7 @@ async function boot(): Promise<void> {
             e.positionMeters,
             e.orientationQuat,
             Math.max(0.45, e.vfx.wingtipVortexIntensity),
-            clampedFrameDt,
+            simDt,
             anchor.wingtipLeft,
             anchor.wingtipRight,
           );

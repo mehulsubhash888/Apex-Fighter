@@ -6,6 +6,14 @@ export const GRAVITY_MPS2 = 9.80665;
 export const SEA_LEVEL_AIR_DENSITY = 1.225;
 export const SEA_LEVEL_SPEED_OF_SOUND_MPS = 340.29;
 export const WORLD_FLOOR_MIN_METERS = 2.5;
+/**
+ * Pacing & Perceived-Speed Illusion constants ("Sense of Speed"):
+ * - GAME_TIME_SCALE slows the whole combat tempo harmoniously (jets, missiles, AA, turns, crashes)
+ *   so dogfights and naval strikes feel readable and cinematic instead of chaotic.
+ * - DISPLAY_SPEED_SCALE keeps the HUD airspeed/Mach readout feeling blazingly fast.
+ */
+export const GAME_TIME_SCALE = 0.58;
+export const DISPLAY_SPEED_SCALE = 1.48;
 
 export interface AirframeSpec {
   readonly massKg: number;

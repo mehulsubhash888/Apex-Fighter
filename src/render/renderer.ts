@@ -833,7 +833,7 @@ export async function tryCreateApexWebGpuRenderer(
           renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
           quatRotateVec3Into(renderQT, 0, 1.55, -2.0, tmpUp);
           camWorldPos = [player.positionMeters[0] + tmpUp.x, player.positionMeters[1] + tmpUp.y, player.positionMeters[2] + tmpUp.z];
-          desiredFovDeg = clamp(62 + (speedMps - 180) * 0.025, 60, 72);
+          desiredFovDeg = clamp(62 + (speedMps - 180) * 0.048 + (player.vfx.afterburner ? 3.5 : 0), 60, 78);
           camInitialized = false;
         } else if (extra.cameraMode === 'target' && extra.lockedTargetPos) {
           // Ace Combat-style Target Tracking Camera!
@@ -870,8 +870,8 @@ export async function tryCreateApexWebGpuRenderer(
           quatRotateVec3Into(camQT, 0, 0, 1, tmpBack);
           quatRotateVec3Into(camQT, 0, 1, 0, tmpUp);
           quatRotateVec3Into(camQT, 1, 0, 0, tmpRight);
-          // Smooth local pullback kick (bounded 20..25m at ANY framerate!).
-          const targetDistBack = 21.0 + clamp((speedMps - 240) * 0.015, -1.0, 3.8);
+          // Smooth local pullback kick (bounded 20.5..26.8m at ANY framerate!) selling thrust rush.
+          const targetDistBack = 20.8 + clamp((speedMps - 220) * 0.022, -0.8, 4.4) + (player.vfx.afterburner ? 1.6 : 0);
           smoothDistBack += (targetDistBack - smoothDistBack) * 0.14;
           const desiredEye: Vec3Tuple = [
             player.positionMeters[0] + tmpBack.x * smoothDistBack + tmpUp.x * 5.2,
@@ -884,13 +884,15 @@ export async function tryCreateApexWebGpuRenderer(
           } else {
             quatSlerpInto([camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w], [camRenderQuat.x, camRenderQuat.y, camRenderQuat.z, camRenderQuat.w], 0.28, camSmoothedQuat);
           }
-          // Subtle aerodynamic buffet shudder ONLY during stall or crash shock!
-          const buffet = extra.stallActive ? 0.24 : extra.screenShake > 0.45 ? 0.18 : 0;
+          // Aerodynamic buffet during stall/crash, plus subtle high-speed afterburner air-rush vibration.
+          const abShake = player.vfx.afterburner && speedMps > 240 ? 0.055 : 0;
+          const buffet = extra.stallActive ? 0.24 : extra.screenShake > 0.45 ? 0.18 : abShake;
           const bx = buffet > 0 ? Math.sin(snapshot.simTimeSec * 61.3) * buffet : 0;
           const by = buffet > 0 ? Math.cos(snapshot.simTimeSec * 73.7) * buffet : 0;
           camWorldPos = [desiredEye[0] + bx, desiredEye[1] + by, desiredEye[2]];
           renderQT = [camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w];
-          desiredFovDeg = clamp(58 + (speedMps - 180) * 0.036, 56, 70);
+          // Dynamic Sense-of-Speed FOV stretch (peripheral flow accelerates visually without rushing sim physics!).
+          desiredFovDeg = clamp(61 + (speedMps - 180) * 0.068 + (player.vfx.afterburner ? 5.5 : 0), 59, 84);
         }
 
         smoothFovDeg += (desiredFovDeg - smoothFovDeg) * 0.12;
