@@ -89,7 +89,6 @@ struct JetOut {
   @location(1) worldNrm : vec3<f32>,
   @location(2) uv : vec2<f32>,
   @location(3) matId : f32,
-  @location(4) localPos : vec3<f32>,
 };
 
 @vertex
@@ -102,7 +101,6 @@ fn vsJet(in : MeshIn) -> JetOut {
   out.worldNrm = normalize(rotateByQuat(ent.quat, in.nrm));
   out.uv = in.uv;
   out.matId = in.matId;
-  out.localPos = in.pos;
   return out;
 }
 
@@ -152,16 +150,12 @@ fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
     metalness = 0.03;
   }
 
-  // Built-in soft joint/belly AO for crisp 3D depth from rear chase camera (zero extra passes!).
-  let bellyAo = 0.62 + 0.38 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
-  let rootSeamAo = mix(0.76, 1.0, smoothstep(1.35, 3.2, abs(in.localPos.x)));
-  let rearCavityAo = 1.0 - smoothstep(4.2, 6.2, in.localPos.z) * (1.0 - smoothstep(0.0, 1.4, abs(in.localPos.x))) * 0.28;
-  let ventralAo = bellyAo * mix(rootSeamAo, 1.0, clamp(in.localPos.y * 0.6 + 0.2, 0.0, 1.0)) * rearCavityAo;
+  let ventralAo = 0.68 + 0.32 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
   let envSpec = sampleEnvMip(reflect(-viewDir, nrm), roughness);
-  let envDiff = sampleEnvMip(nrm, 1.0) * 0.62 + vec3<f32>(0.08, 0.11, 0.16);
+  let envDiff = sampleEnvMip(nrm, 1.0) * 0.55 + vec3<f32>(0.07, 0.10, 0.15);
   let brdf = textureSampleLevel(brdfLut, linSampler, vec2<f32>(ndotv, roughness), 0.0).rg;
   let f0 = select(mix(vec3<f32>(0.04), baseColor, metalness), vec3<f32>(0.06, 0.06, 0.07), isCanopyGlass);
-  let oceanScale = select(0.76, 0.42, u.clipParams.w > 0.0);
+  let oceanScale = select(0.78, 0.42, u.clipParams.w > 0.0);
   let h = normalize(sunDir + viewDir);
 
   if (isCanopyGlass) {
@@ -173,15 +167,14 @@ fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
     return vec4<f32>(glassCol, 1.0);
   }
 
-  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale * 0.56;
-  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.72) * select(0.46, 0.30, u.clipParams.w > 0.0) * ventralAo;
-  let directSpec = pow(max(dot(nrm, h), 0.0), mix(140.0, 10.0, roughness)) * f0 * dayFactor * select(1.40, 1.02, u.clipParams.w > 0.0);
-  let directDiff = baseColor * (1.0 - metalness * 0.75) * ndotl * dayFactor * select(1.52, 1.15, u.clipParams.w > 0.0) * ventralAo;
-  // Gentle rear-facing sky/shoulder separation so dorsal curves read cleanly without glowing!
-  let skyShoulder = (0.04 + 0.08 * clamp(nrm.y, 0.0, 1.0)) * baseColor * dayFactor;
-  let rimCol = select(vec3<f32>(0.88, 0.68, 0.44), vec3<f32>(0.52, 0.70, 0.92), u.clipParams.w > 0.0);
+  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale * 0.58;
+  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.72) * select(0.42, 0.28, u.clipParams.w > 0.0) * ventralAo;
+  let directSpec = pow(max(dot(nrm, h), 0.0), mix(140.0, 10.0, roughness)) * f0 * dayFactor * select(1.45, 1.05, u.clipParams.w > 0.0);
+  let directDiff = baseColor * (1.0 - metalness * 0.75) * ndotl * dayFactor * select(1.58, 1.18, u.clipParams.w > 0.0) * ventralAo;
+  // Restrained silhouette rim so rear chase view separates cleanly against ocean/sky/cliffs without glowing!
+  let rimCol = select(vec3<f32>(0.95, 0.72, 0.46), vec3<f32>(0.55, 0.74, 0.96), u.clipParams.w > 0.0);
   let rim = pow(max(1.0 - ndotv, 0.0), 3.6) * rimCol * dayFactor * select(0.24, 0.16, u.clipParams.w > 0.0);
-  return vec4<f32>(diffIbl + specIbl + directDiff + directSpec + skyShoulder + rim, 1.0);
+  return vec4<f32>(diffIbl + specIbl + directDiff + directSpec + rim, 1.0);
 }
 
 // ---------- Instanced WFC Airbase w/ Interior Mapping & Real Shadows ----------
@@ -557,7 +550,7 @@ fn fsParticle(in : PartOut) -> @location(0) vec4<f32> {
   return vec4<f32>(in.col.rgb * alpha, alpha);
 }
 
-// ---------- Continuous Cinematic Afterburner Exhaust Plume (Option A: White-Amber -> Orange-Blue) ----------
+// ---------- Signature Violet-Blue-White Mach Shock Diamonds Plume ----------
 struct ConeOut {
   @builtin(position) clipPos : vec4<f32>,
   @location(0) uv : vec2<f32>,
@@ -568,13 +561,12 @@ struct ConeOut {
 fn vsShockDiamonds(in : MeshIn) -> ConeOut {
   let intensity = ent.tintAndFx.w;
   let isOcean = u.clipParams.w > 0.0;
-  let plumeLen = mix(0.2, select(11.8, 8.8, isOcean), intensity) * max(ent.nozzleAnchor.w, 0.3);
-  let radScale = select(0.42, 0.38, isOcean) * max(ent.nozzleAnchor.w, 0.3);
-  // Start slightly inside hollow exhaust throat (-0.18m) so plume emerges seamlessly from inside nozzle!
+  let plumeLen = mix(0.2, select(16.0, 8.6, isOcean), intensity) * max(ent.nozzleAnchor.w, 0.3);
+  let radScale = select(0.46, 0.38, isOcean) * max(ent.nozzleAnchor.w, 0.3);
   let local = vec3<f32>(
     ent.nozzleAnchor.x + in.pos.x * radScale,
     ent.nozzleAnchor.y + in.pos.y * radScale,
-    (ent.nozzleAnchor.z - 0.18) + in.pos.z * plumeLen,
+    ent.nozzleAnchor.z + in.pos.z * plumeLen,
   ) * max(ent.relPos.w, 0.1);
   let rel = ent.relPos.xyz + rotateByQuat(ent.quat, local);
   var out : ConeOut;
@@ -587,35 +579,26 @@ fn fsShockDiamonds(in : ConeOut) -> @location(0) vec4<f32> {
   let intensity = ent.tintAndFx.w;
   if (intensity < 0.02) { discard; }
   let isOcean = u.clipParams.w > 0.0;
-  let t = u.camWorldPos.w;
-  let viewDir = normalize(-in.relPos);
-  // Soft radial edge feathering eliminates stiff plastic cone outlines!
-  let edgeFeather = pow(max(abs(dot(normalize(in.viewNrm), viewDir)), 0.0), 1.35);
-  let v = clamp(in.uv.y, 0.0, 1.0);
-  // Continuous smooth axial falloff (zero disconnected floating rings!).
-  let tailFade = exp(-v * 2.15) * (1.0 - smoothstep(0.76, 1.0, v)) * smoothstep(0.0, 0.04, v);
-  // Subtle turbulent flicker + gentle pressure ripple *inside* the solid gas stream (never drops to gaps!).
-  let turb = noise2c(vec2<f32>(in.uv.x * 6.0, v * 5.0 - t * 18.0));
-  let gentleRipple = 0.86 + 0.14 * cos(v * 22.0 - t * 38.0);
-  let coreStrength = clamp(pow(max(1.0 - v, 0.0), 1.25) * (0.72 + 0.28 * turb) * gentleRipple, 0.0, 1.0);
-
+  let freq = max(ent.vfxMeta.x, 6.5);
+  let pulse = 0.88 + 0.12 * sin(u.camWorldPos.w * 56.0);
+  let tailFade = pow(max(1.0 - in.uv.y, 0.0), 1.45) * smoothstep(0.0, 0.05, in.uv.y);
   if (isOcean) {
-    let outerBlue = vec3<f32>(0.08, 0.44, 1.55);
-    let innerWhite = vec3<f32>(1.65, 2.25, 2.85);
-    let col = mix(outerBlue, innerWhite, clamp(edgeFeather * coreStrength * 1.15, 0.0, 1.0));
-    let alpha = clamp(tailFade * (0.35 + 0.65 * edgeFeather) * intensity * 0.78, 0.0, 0.88);
-    return vec4<f32>(col * alpha * 1.15, alpha);
+    // Sleek realistic twin electric cyan-blue afterburner flames with solid white-hot core!
+    let radial = abs(sin(in.uv.x * 3.14159265 * 2.0));
+    let coreGlow = pow(max(1.0 - in.uv.y * 0.85, 0.0), 1.8) * (0.55 + 0.45 * cos(in.uv.y * 28.0 - u.camWorldPos.w * 65.0));
+    let col = mix(vec3<f32>(0.06, 0.52, 2.8), vec3<f32>(2.4, 3.8, 4.8), clamp(coreGlow * (0.55 + 0.45 * (1.0 - radial)), 0.0, 1.0));
+    let alpha = clamp(tailFade * intensity * pulse * 0.92, 0.0, 1.0);
+    return vec4<f32>(col * alpha * 1.4, alpha);
   }
-
-  // Option A Sunset Canyon: continuous warm white-amber core -> soft orange -> translucent blue tip!
-  let rootWhiteAmber = vec3<f32>(2.45, 1.98, 1.18);
-  let midOrange = vec3<f32>(1.65, 0.68, 0.18);
-  let tailBlue = vec3<f32>(0.24, 0.46, 1.15);
-  let bodyCol = mix(midOrange, tailBlue, smoothstep(0.28, 0.85, v));
-  let coreMask = clamp(exp(-v * 3.1) * edgeFeather * (0.75 + 0.25 * turb), 0.0, 1.0);
-  let col = mix(bodyCol, rootWhiteAmber, coreMask) * (0.85 + 0.20 * gentleRipple);
-  let alpha = clamp(tailFade * (0.28 + 0.72 * edgeFeather) * intensity * 0.76, 0.0, 0.86);
-  return vec4<f32>(col * alpha * 1.08, alpha);
+  // Signature violet-white Mach shock diamond beads on Sunset Canyon!
+  let cellWave = pow(max(0.5 + 0.5 * cos(in.uv.y * freq * 6.2831853), 0.0), 7.5);
+  let viewDir = normalize(-in.relPos);
+  let coreFocus = pow(max(abs(dot(normalize(in.viewNrm), viewDir)), 0.0), 1.4);
+  let sheath = vec3<f32>(0.68, 0.28, 2.15) * 0.85;
+  let diamondBead = vec3<f32>(3.8, 3.2, 5.2) * cellWave * (0.45 + 0.95 * coreFocus);
+  let col = sheath + diamondBead;
+  let alpha = clamp((0.28 + 0.72 * cellWave) * tailFade * intensity * pulse, 0.0, 1.0);
+  return vec4<f32>(col * alpha * 1.9, alpha);
 }
 
 // ---------- Transonic Prandtl-Glauert Vapor Cone ----------
