@@ -198,8 +198,10 @@ export interface HangarProgress {
   credits: number;
   aircraftIndex: number;
   engineLevel: number;
+  turnLevel?: number | undefined;
   armorLevel: number;
   weaponsLevel: number;
+  countermeasuresLevel?: number | undefined;
   liveryIndex: number;
 }
 

@@ -1,3 +1,4 @@
+import type { ScoreEvent } from '../../shared/MetaContracts';
 import {
   STATE_SNAPSHOT_SCHEMA_VERSION,
   type AtmosphereState,
@@ -105,7 +106,10 @@ export class SimulationWorld {
   public readonly gates: SkyGate[] = [];
   public readonly groundTargets: GroundTarget[] = [];
   public readonly pendingEvents: WorldEvent[] = [];
+  public readonly pendingScoreEvents: ScoreEvent[] = [];
   public activeWarnings: ActiveWarning[] = [];
+  public shotsFiredCount = 0;
+  public shotsHitCount = 0;
 
   public score = 0;
   public creditsEarned = 0;
@@ -146,6 +150,7 @@ export class SimulationWorld {
   public killCamTimerSec = 0;
 
   private engineMult = 1;
+  private turnMult = 1;
   private armorMult = 1;
   private weaponDmgMult = 1;
   private readonly terrainHeightAt: (x: number, z: number) => number;
@@ -207,14 +212,17 @@ export class SimulationWorld {
     const cls = AIRCRAFT_CLASSES[clsIdx] ?? AIRCRAFT_CLASSES[0]!;
     this.aircraftIndex = clsIdx;
     this.engineMult = cls.engineBonus * (1 + Math.max(0, progress.engineLevel) * 0.08);
+    this.turnMult = 1 + Math.max(0, progress.turnLevel ?? 0) * 0.09;
     this.armorMult = cls.armorBonus * (1 + Math.max(0, progress.armorLevel) * 0.18);
     this.weaponDmgMult = cls.dmgBonus * (1 + Math.max(0, progress.weaponsLevel) * 0.22);
     this.maxAmmoMissiles = 4 + cls.aimBonus + Math.min(4, Math.max(0, progress.weaponsLevel));
     this.maxAmmoAgm = 2 + cls.agmBonus + Math.min(2, Math.floor(Math.max(0, progress.weaponsLevel) / 2));
     this.maxAmmoCannon = 120 + Math.max(0, progress.weaponsLevel) * 30;
+    this.maxAmmoFlares = 2 + Math.max(0, Math.floor(progress.countermeasuresLevel ?? 0));
     this.ammoMissiles = this.maxAmmoMissiles;
     this.ammoAgm = this.maxAmmoAgm;
     this.ammoCannon = this.maxAmmoCannon;
+    this.ammoFlares = this.maxAmmoFlares;
     this.liveryIndex = Math.max(0, Math.floor(progress.liveryIndex));
   }
 
@@ -441,6 +449,13 @@ export class SimulationWorld {
     return copy;
   }
 
+  public drainScoreEvents(): ScoreEvent[] {
+    if (this.pendingScoreEvents.length === 0) return [];
+    const copy = this.pendingScoreEvents.slice();
+    this.pendingScoreEvents.length = 0;
+    return copy;
+  }
+
   public resetPlayer(): void {
     const fresh = createInitialFighter('player-1', 'local');
     this.player.position = this.sortie === 'ocean-strike' ? { x: 0, y: 270, z: 540 } : { x: 0, y: 310, z: 620 };
@@ -470,6 +485,9 @@ export class SimulationWorld {
     this.maxMach = 0;
     this.airborneSec = 0;
     this.killCamTimerSec = 0;
+    this.shotsFiredCount = 0;
+    this.shotsHitCount = 0;
+    this.pendingScoreEvents.length = 0;
     for (const g of this.gates) g.cleared = false;
     this.ammoMissiles = this.maxAmmoMissiles;
     this.ammoAgm = this.maxAmmoAgm;
@@ -492,6 +510,7 @@ export class SimulationWorld {
     this.cannonCooldownSec = 0.08;
     this.cannonRechargeDelaySec = 0.45;
     this.ammoCannon = Math.max(0, this.ammoCannon - 1);
+    this.shotsFiredCount += 1;
     quatRotateVec3Into(this.player.orientation, 0, 0, -1, _fwdTmp);
     quatRotateVec3Into(this.player.orientation, 1, 0, 0, _rightTmp);
     const side = this.cannonBarrelToggle % 2 === 0 ? -1.4 : 1.4;
@@ -537,6 +556,7 @@ export class SimulationWorld {
     if (this.ammoMissiles <= 0) return false;
     this.fireCooldownSec = 0.38;
     this.ammoMissiles -= 1;
+    this.shotsFiredCount += 1;
     if (this.aimRechargeSec <= 0) this.aimRechargeSec = 5.0;
     const m = createInitialFighter(`msl-${++this.missileSeq}`, 'local');
     m.kind = 'missile';
@@ -572,6 +592,7 @@ export class SimulationWorld {
     if (this.ammoAgm <= 0) return false;
     this.agmCooldownSec = 0.6;
     this.ammoAgm -= 1;
+    this.shotsFiredCount += 1;
     if (this.agmRechargeSec <= 0) this.agmRechargeSec = 8.5;
 
     // Prefer nearest alive ship / oilrig / ground target ahead of the aircraft.
@@ -698,6 +719,7 @@ export class SimulationWorld {
         autoLevelRoll: this.controlScheme === 'arcade',
         waterLevelMeters: this.waterLevelMeters,
         engineMult: this.engineMult,
+        turnMult: this.turnMult,
       },
     );
     if (this.player.gLoad > this.maxGLoad) this.maxGLoad = this.player.gLoad;
@@ -792,6 +814,13 @@ export class SimulationWorld {
         this.comboTimerSec = 9;
         this.score += 150 * this.combo;
         this.creditsEarned += 75;
+        this.pendingScoreEvents.push({
+          kind: 'gate',
+          targetKind: 'sky-gate',
+          combo: this.combo,
+          basePoints: 150,
+          simTimeSec: this.simTimeSec,
+        });
         this.boostTimerSec = 1.6;
         this.ammoMissiles = Math.min(this.maxAmmoMissiles, this.ammoMissiles + 1);
         this.pendingEvents.push({ kind: 'gate-pass', position: g.position, intensity: 1 });
@@ -976,6 +1005,7 @@ export class SimulationWorld {
         const d = vec3Length(b.x - a.entity.position.x, b.y - a.entity.position.y, b.z - a.entity.position.z);
         if (d < 28) {
           a.entity.health -= 34 * this.weaponDmgMult;
+          this.shotsHitCount += 1;
           this.hitMarkerTimerSec = 0.22;
           this.pendingEvents.push({ kind: 'hit', position: [b.x, b.y, b.z], intensity: 0.7 });
           if (a.entity.health <= 0) {
@@ -990,6 +1020,7 @@ export class SimulationWorld {
           if (!gt.alive) continue;
           const d = vec3Length(b.x - gt.position[0], b.y - (gt.position[1] + 12), b.z - gt.position[2]);
           if (d < gt.hitRadiusMeters) {
+            this.shotsHitCount += 1;
             this.damageGroundTarget(gt, 24 * this.weaponDmgMult);
             this.hitMarkerTimerSec = 0.22;
             hit = true;
@@ -1047,8 +1078,10 @@ export class SimulationWorld {
         const hitDist = hitGnd ? hitGnd.hitRadiusMeters + 16 : 38;
         if (d < hitDist) {
           if (hitAi) {
+            this.shotsHitCount += 1;
             this.destroyAiAgent(hitAi);
           } else if (hitGnd) {
+            this.shotsHitCount += 1;
             const dmg = (m.isAgm ? 135 : 65) * this.weaponDmgMult;
             this.damageGroundTarget(hitGnd, dmg);
             this.hitMarkerTimerSec = 0.32;
@@ -1146,6 +1179,13 @@ export class SimulationWorld {
       const creds = gt.kind === 'carrier' ? 800 : gt.kind === 'destroyer' ? 400 : 200;
       this.score += pts * this.combo;
       this.creditsEarned += creds;
+      this.pendingScoreEvents.push({
+        kind: 'surface-strike',
+        targetKind: gt.kind,
+        combo: this.combo,
+        basePoints: pts,
+        simTimeSec: this.simTimeSec,
+      });
       this.screenShake = Math.min(1, this.screenShake + (isShip ? 0.55 : 0.35));
       if (gt.kind === 'carrier') this.killCamTimerSec = 0.85;
       this.pendingEvents.push({
@@ -1171,6 +1211,13 @@ export class SimulationWorld {
     this.comboTimerSec = 9;
     this.score += 250 * this.combo;
     this.creditsEarned += 150;
+    this.pendingScoreEvents.push({
+      kind: 'kill',
+      targetKind: a.entity.kind,
+      combo: this.combo,
+      basePoints: 250,
+      simTimeSec: this.simTimeSec,
+    });
     this.hitMarkerTimerSec = 0.35;
     this.screenShake = Math.min(1, this.screenShake + 0.35);
     this.pendingEvents.push({

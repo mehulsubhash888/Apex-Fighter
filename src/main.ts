@@ -1,10 +1,25 @@
 import type { QualityTier } from '../shared/QualityTier';
 import { JetAudioEngine } from './audio/jetAudio';
+import { DAILY_REWARD_SCHEDULE } from './meta/dailyRewards';
+import {
+  getAircraftUnlockCost,
+  getEffectiveStats,
+  getLiveryUnlockCost,
+  getUpgradeCost,
+  getUpgradeDeltaPreview,
+  MAX_UPGRADE_LEVEL,
+  toRuntimeHangarProgress,
+  UPGRADE_TRACK_SPECS,
+} from './meta/hangarController';
+import { SortieScoreTracker } from './meta/scoreAndEconomy';
+import { MetaProfileRepository } from './meta/storageRepo';
+import { TutorialController } from './meta/tutorial';
 import { LoopbackShardTransport, PredictionClient } from './net/predictionClient';
 import { SpatialShardServer } from './net/shardServer';
 import { createPlatformAdapter } from './platform/index';
 import { createTerrainHeightSampler } from './render/clipmapMesh';
 import { renderHudOverlay } from './render/fallbackHud';
+import { HangarPreviewRenderer } from './render/hangarPreview';
 import { ParticlePool } from './render/particlePool';
 import { tryCreateApexWebGpuRenderer, type ApexWebGpuRenderer, type CameraViewMode } from './render/renderer';
 import { AIRCRAFT_VFX_ANCHORS } from './render/sceneGeometry';
@@ -25,7 +40,6 @@ import { WorldBakeClient } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
-const STORAGE_KEY_HANGAR = 'apex_hangar_v2';
 const STORAGE_KEY_CTRL = 'apex_ctrl_v1';
 
 interface LoadedSortie {
@@ -42,32 +56,6 @@ interface LoadedSortie {
 
 function getMissionSpec(id: MissionId): MissionSpec {
   return MISSION_PRESETS.find((m) => m.id === id) ?? MISSION_PRESETS[0]!;
-}
-
-function loadHangar(storage: { getItem(k: string): string | null }): HangarProgress {
-  const fallback: HangarProgress = {
-    credits: 0,
-    aircraftIndex: 0,
-    engineLevel: 2,
-    armorLevel: 2,
-    weaponsLevel: 2,
-    liveryIndex: 0,
-  };
-  const raw = storage.getItem(STORAGE_KEY_HANGAR);
-  if (!raw) return fallback;
-  try {
-    const p = JSON.parse(raw) as Partial<HangarProgress>;
-    return {
-      credits: 0,
-      aircraftIndex: typeof p.aircraftIndex === 'number' ? Math.max(0, Math.min(AIRCRAFT_CLASSES.length - 1, Math.floor(p.aircraftIndex))) : 0,
-      engineLevel: typeof p.engineLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.engineLevel))) : 2,
-      armorLevel: typeof p.armorLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.armorLevel))) : 2,
-      weaponsLevel: typeof p.weaponsLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.weaponsLevel))) : 2,
-      liveryIndex: typeof p.liveryIndex === 'number' ? Math.max(0, Math.min(LIVERY_PRESETS.length - 1, Math.floor(p.liveryIndex))) : 0,
-    };
-  } catch {
-    return fallback;
-  }
 }
 
 async function buildSortie(
@@ -206,6 +194,21 @@ async function boot(): Promise<void> {
   const titleCtrlHint = document.getElementById('title-ctrl-hint');
   const hangarOpenBtn = document.getElementById('hangar-open-btn');
   const hangarCloseBtn = document.getElementById('hangar-close-btn');
+  const hangarCreditsEl = document.getElementById('hangar-credits');
+  const pauseCreditsEl = document.getElementById('pause-credits');
+  const hangarPreviewCanvas = document.getElementById('hangar-preview-canvas') as HTMLCanvasElement | null;
+  const dailyOpenBtn = document.getElementById('daily-open-btn');
+  const dailyModal = document.getElementById('daily-modal');
+  const dailyGrid = document.getElementById('daily-grid');
+  const dailyStatusEl = document.getElementById('daily-status');
+  const dailyStreakPill = document.getElementById('daily-streak-pill');
+  const dailyClaimBtn = document.getElementById('daily-claim-btn');
+  const dailyCloseBtn = document.getElementById('daily-close-btn');
+  const tutorialPill = document.getElementById('tutorial-pill');
+  const tutorialText = document.getElementById('tutorial-text');
+  const tutorialSkipBtn = document.getElementById('tutorial-skip-btn');
+  const resetTutBtn = document.getElementById('reset-tut-btn');
+  const vicAdBonusBtn = document.getElementById('vic-ad-bonus-btn') as HTMLButtonElement | null;
   const tabAircraft = document.getElementById('tab-aircraft');
   const tabUpgrades = document.getElementById('tab-upgrades');
   const tabLivery = document.getElementById('tab-livery');
@@ -257,15 +260,33 @@ async function boot(): Promise<void> {
     new WingtipVortexPool(),
   ];
 
-  const hangar = loadHangar(platform.storage);
-  const saveHangar = () => {
-    platform.storage.setItem(STORAGE_KEY_HANGAR, JSON.stringify(hangar));
+  const metaRepo = new MetaProfileRepository(platform.storage);
+  const tutorial = new TutorialController(metaRepo.snapshot.tutorial);
+  const hangarPreview = hangarPreviewCanvas ? new HangarPreviewRenderer(hangarPreviewCanvas) : null;
+  let hangar: HangarProgress = toRuntimeHangarProgress(metaRepo.snapshot);
+  let sortieCounter = 1;
+  let scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, 'm1-ocean-strike');
+  let lastSettledSortieId = '';
+  let lastSettledPayout = 0;
+
+  const syncHangarFromRepo = () => {
+    const snap = metaRepo.snapshot;
+    hangar = toRuntimeHangarProgress(snap);
+    const label = `${snap.credits.toLocaleString()} CR`;
+    if (hangarCreditsEl) hangarCreditsEl.textContent = label;
+    if (pauseCreditsEl) pauseCreditsEl.textContent = label;
+    if (dailyOpenBtn) {
+      const ds = metaRepo.getDailyStatus();
+      dailyOpenBtn.textContent = ds.canClaim ? 'DAILY •' : 'DAILY';
+      dailyOpenBtn.classList.toggle('active', ds.canClaim);
+    }
   };
-  saveHangar();
+  syncHangarFromRepo();
 
   let quality: QualityTier = platform.recommendedQuality === 'portal-fast' ? 'portal-fast' : 'cinema';
   let activeMissionId: MissionId = 'm1-ocean-strike';
   let active = await buildSortie(getMissionSpec(activeMissionId), baker, gpuCanvas, hangar, quality);
+  scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
 
   const seedVisuals = (s: LoadedSortie) => {
     for (const vp of vortexPools) vp.clear();
@@ -321,7 +342,7 @@ async function boot(): Promise<void> {
     m1Btn?.classList.toggle('active', activeMissionId === 'm1-ocean-strike');
     m2Btn?.classList.toggle('active', activeMissionId === 'm2-valley-intercept');
     m3Btn?.classList.toggle('active', activeMissionId === 'm3-iron-armada');
-    if (missionBriefEl) missionBriefEl.textContent = `${spec.brief} · All jets & upgrades FREE`;
+    if (missionBriefEl) missionBriefEl.textContent = spec.brief;
     const isSim = controlScheme === 'sim-inverted';
     if (titleCtrlBtn) {
       titleCtrlBtn.textContent = isSim ? 'CTRL: SIM INVERTED' : 'CTRL: ARCADE';
@@ -370,14 +391,59 @@ async function boot(): Promise<void> {
     if (panelLivery) panelLivery.style.display = tab === 'livery' ? 'block' : 'none';
   };
 
+  const syncTutorialUi = () => {
+    if (!tutorialPill || !tutorialText) return;
+    const step = tutorial.currentStep;
+    const show = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete && step !== null;
+    tutorialPill.classList.toggle('hidden', !show);
+    if (show && step) {
+      tutorialText.innerHTML = `<kbd>${step.keyHint}</kbd> ${step.prompt}`;
+    }
+  };
+
+  const renderDailyUi = () => {
+    const snap = metaRepo.snapshot;
+    const status = metaRepo.getDailyStatus();
+    if (dailyStreakPill) dailyStreakPill.textContent = `STREAK ${snap.daily.streakCount}/7`;
+    if (dailyGrid) {
+      dailyGrid.innerHTML = '';
+      DAILY_REWARD_SCHEDULE.forEach((amt, idx) => {
+        const dayNum = idx + 1;
+        const cell = document.createElement('div');
+        const isClaimed = dayNum <= snap.daily.streakCount && !status.canClaim;
+        const isNext = dayNum === status.nextDayIndex && status.canClaim;
+        cell.className = `daily-cell${isClaimed ? ' claimed' : ''}${isNext ? ' today' : ''}`;
+        cell.innerHTML = `<strong>D${dayNum}</strong><br>+${amt}`;
+        dailyGrid.appendChild(cell);
+      });
+    }
+    if (dailyStatusEl) {
+      dailyStatusEl.textContent = status.canClaim
+        ? `Day ${status.nextDayIndex} bonus ready (+${status.rewardCredits} CR UTC)`
+        : status.reason === 'clock-skew'
+          ? 'Device clock moved backwards — daily claim paused.'
+          : 'Already claimed today. Check back after 00:00 UTC.';
+    }
+    if (dailyClaimBtn instanceof HTMLButtonElement) {
+      dailyClaimBtn.disabled = !status.canClaim;
+      dailyClaimBtn.textContent = status.canClaim ? `CLAIM +${status.rewardCredits} CR` : 'CLAIMED TODAY';
+    }
+  };
+
   const renderHangarUi = () => {
-    saveHangar();
+    syncHangarFromRepo();
+    const meta = metaRepo.snapshot;
     setHangarTab(activeHangarTab);
+    hangarPreview?.setSelection(meta.selectedAircraftIndex, meta.selectedLiveryIndex, quality);
 
     if (panelAircraft) {
       panelAircraft.innerHTML = '';
       AIRCRAFT_CLASSES.forEach((cls, idx) => {
-        const equipped = hangar.aircraftIndex === idx;
+        const unlocked = meta.unlockedAircraftIds.includes(cls.id);
+        const equipped = meta.selectedAircraftIndex === idx;
+        const cost = getAircraftUnlockCost(idx);
+        const eff = getEffectiveStats(idx, meta.upgrades);
+        const affordable = meta.credits >= cost;
         const card = document.createElement('div');
         card.className = `jet-card${equipped ? ' active' : ''}`;
         const mkStat = (lbl: string, val: number) =>
@@ -385,17 +451,18 @@ async function boot(): Promise<void> {
         card.innerHTML = `
           <div class="jet-head">
             <div><div class="upg-title">${cls.name}</div><div class="upg-sub">${cls.role}</div></div>
-            <button type="button" class="upg-buy" data-jet="${idx}">${equipped ? 'EQUIPPED' : 'EQUIP FREE'}</button>
+            <button type="button" class="upg-buy" data-jet="${idx}"${!unlocked && !affordable ? ' disabled' : ''}>${equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `UNLOCK · ${cost}`}</button>
           </div>
           <div class="stat-grid">
-            ${mkStat('SPD', cls.speedStat)}${mkStat('AGI', cls.agilityStat)}
-            ${mkStat('ARM', cls.armorStat)}${mkStat('PWR', cls.firepowerStat)}
+            ${mkStat('THR', eff.thrust)}${mkStat('TRN', eff.turn)}
+            ${mkStat('ARM', eff.armor)}${mkStat('CM', eff.countermeasures)}
           </div>`;
         const btn = card.querySelector('button');
         if (btn) {
           btn.onclick = () => {
-            hangar.aircraftIndex = idx;
-            hangar.liveryIndex = cls.defaultLiveryIndex;
+            const res = metaRepo.unlockOrSelectAircraft(idx);
+            if (!res.ok) return;
+            syncHangarFromRepo();
             active.world.applyHangarProgress(hangar);
             renderHangarUi();
           };
@@ -406,39 +473,39 @@ async function boot(): Promise<void> {
 
     if (panelUpgrades) {
       panelUpgrades.innerHTML = '';
-      const defs: readonly { key: 'engineLevel' | 'armorLevel' | 'weaponsLevel'; title: string; sub: string }[] = [
-        { key: 'engineLevel', title: 'ENGINE THRUST', sub: '+8% thrust & climb energy per level' },
-        { key: 'armorLevel', title: 'HULL ARMOR', sub: '+18% flak & missile resistance per level' },
-        { key: 'weaponsLevel', title: 'WEAPONS RACK', sub: '+22% damage & extra AAM/ASM/30mm per level' },
-      ];
-      for (const d of defs) {
-        const lvl = hangar[d.key];
+      for (const spec of UPGRADE_TRACK_SPECS) {
+        const lvl = meta.upgrades[spec.track];
+        const maxed = lvl >= MAX_UPGRADE_LEVEL;
+        const cost = getUpgradeCost(lvl);
+        const preview = getUpgradeDeltaPreview(meta.selectedAircraftIndex, meta.upgrades, spec.track);
+        const statKey = spec.track === 'engine' ? 'thrust' : spec.track;
+        const baseVal = preview.before[statKey];
+        const deltaVal = preview.delta;
         const row = document.createElement('div');
         row.className = 'upg-row';
-        row.innerHTML = `<div><div class="upg-title">${d.title} · Lv ${lvl}/4</div><div class="upg-sub">${d.sub}</div></div>`;
-        const ctl = document.createElement('div');
-        ctl.className = 'lvl-ctl';
-        const minus = document.createElement('button');
-        minus.type = 'button'; minus.className = 'lvl-btn'; minus.textContent = '−'; minus.disabled = lvl <= 0;
-        minus.onclick = () => { hangar[d.key] = Math.max(0, lvl - 1); active.world.applyHangarProgress(hangar); renderHangarUi(); };
-        const plus = document.createElement('button');
-        plus.type = 'button'; plus.className = 'lvl-btn'; plus.textContent = '+'; plus.disabled = lvl >= 4;
-        plus.onclick = () => { hangar[d.key] = Math.min(4, lvl + 1); active.world.applyHangarProgress(hangar); renderHangarUi(); };
-        ctl.appendChild(minus); ctl.appendChild(plus);
-        row.appendChild(ctl);
+        row.style.flexDirection = 'column';
+        row.style.alignItems = 'stretch';
+        row.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+            <div><div class="upg-title">${spec.label} · Lv ${lvl}/${MAX_UPGRADE_LEVEL}</div><div class="upg-sub">${spec.summary}</div></div>
+            <button type="button" class="upg-buy"${maxed || meta.credits < cost ? ' disabled' : ''}>${maxed ? 'MAXED' : `${cost} CR`}</button>
+          </div>
+          <div class="stat-track">
+            <div class="stat-fill" style="width:${baseVal}%"></div>
+            <div class="stat-fill-delta" style="width:${maxed ? 0 : deltaVal}%"></div>
+          </div>`;
+        const btn = row.querySelector('button');
+        if (btn) {
+          btn.onclick = () => {
+            const res = metaRepo.purchaseUpgrade(spec.track);
+            if (!res.ok) return;
+            syncHangarFromRepo();
+            active.world.applyHangarProgress(hangar);
+            renderHangarUi();
+          };
+        }
         panelUpgrades.appendChild(row);
       }
-      const maxAll = document.createElement('button');
-      maxAll.type = 'button';
-      maxAll.className = 'menu-btn';
-      maxAll.style.width = '100%';
-      maxAll.textContent = 'MAX ALL UPGRADES (FREE)';
-      maxAll.onclick = () => {
-        hangar.engineLevel = 4; hangar.armorLevel = 4; hangar.weaponsLevel = 4;
-        active.world.applyHangarProgress(hangar);
-        renderHangarUi();
-      };
-      panelUpgrades.appendChild(maxAll);
     }
 
     if (panelLivery) {
@@ -446,13 +513,20 @@ async function boot(): Promise<void> {
       const row = document.createElement('div');
       row.className = 'livery-row';
       LIVERY_PRESETS.forEach((p, idx) => {
+        const unlocked = meta.unlockedLiveryIndices.includes(idx);
+        const equipped = meta.selectedLiveryIndex === idx;
+        const cost = getLiveryUnlockCost(idx);
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `livery-btn${hangar.liveryIndex === idx ? ' active' : ''}`;
+        b.className = `livery-btn${equipped ? ' active' : ''}`;
+        if (!unlocked && meta.credits < cost) b.disabled = true;
         const cssRgb = `rgb(${Math.round(p.rgb[0] * 255)}, ${Math.round(p.rgb[1] * 255)}, ${Math.round(p.rgb[2] * 255)})`;
-        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}<br><span style="color:#6ee7b7;font-size:9px;">${hangar.liveryIndex === idx ? 'EQUIPPED' : 'FREE'}</span>`;
+        const tag = equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `${cost} CR`;
+        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}<br><span style="color:${equipped ? '#6ee7b7' : '#ffe484'};font-size:9px;">${tag}</span>`;
         b.onclick = () => {
-          hangar.liveryIndex = idx;
+          const res = metaRepo.unlockOrSelectLivery(idx);
+          if (!res.ok) return;
+          syncHangarFromRepo();
           active.world.applyHangarProgress(hangar);
           renderHangarUi();
         };
@@ -460,6 +534,19 @@ async function boot(): Promise<void> {
       });
       panelLivery.appendChild(row);
     }
+  };
+
+  const openHangar = () => {
+    renderHangarUi();
+    hangarModal?.classList.remove('hidden');
+    hangarPreview?.start();
+  };
+  const closeHangar = () => {
+    hangarPreview?.stop();
+    hangarModal?.classList.add('hidden');
+    if (isPaused) pauseModal?.classList.remove('hidden');
+    else if (!active.world.player.alive) crashModal?.classList.remove('hidden');
+    else if (active.world.missionComplete) victoryModal?.classList.remove('hidden');
   };
 
   const switchMission = async (missionId: MissionId) => {
@@ -477,6 +564,8 @@ async function boot(): Promise<void> {
     crashModal?.classList.add('hidden');
     victoryModal?.classList.add('hidden');
     seedVisuals(active);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
     throttle = active.world.player.throttle;
     if (shardLoopbackActive) {
       active.world.mode = 'multiplayer-shard';
@@ -490,7 +579,10 @@ async function boot(): Promise<void> {
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
     active.world.applyHangarProgress(hangar);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
     seedVisuals(active);
+    syncTutorialUi();
     throttle = active.world.player.throttle;
     afterburner = true;
     crashModalShown = false;
@@ -516,11 +608,13 @@ async function boot(): Promise<void> {
     crashModal?.classList.add('hidden');
     victoryModal?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
+    syncTutorialUi();
   };
   const setPaused = (paused: boolean) => {
     if (!isPlaying) return;
     isPaused = paused;
     pauseModal?.classList.toggle('hidden', !paused);
+    syncTutorialUi();
     if (paused) platform.gameplayStop();
     else if (firstInputFired) platform.gameplayStart();
   };
@@ -535,15 +629,38 @@ async function boot(): Promise<void> {
   tabAircraft?.addEventListener('click', () => setHangarTab('aircraft'));
   tabUpgrades?.addEventListener('click', () => setHangarTab('upgrades'));
   tabLivery?.addEventListener('click', () => setHangarTab('livery'));
-  hangarOpenBtn?.addEventListener('click', () => { renderHangarUi(); hangarModal?.classList.remove('hidden'); });
-  pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
-  crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
-  vicHangarBtn?.addEventListener('click', () => { victoryModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
-  hangarCloseBtn?.addEventListener('click', () => {
-    hangarModal?.classList.add('hidden');
-    if (isPaused) pauseModal?.classList.remove('hidden');
-    else if (!active.world.player.alive) crashModal?.classList.remove('hidden');
-    else if (active.world.missionComplete) victoryModal?.classList.remove('hidden');
+  hangarOpenBtn?.addEventListener('click', openHangar);
+  pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); openHangar(); });
+  crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); openHangar(); });
+  vicHangarBtn?.addEventListener('click', () => { victoryModal?.classList.add('hidden'); openHangar(); });
+  hangarCloseBtn?.addEventListener('click', closeHangar);
+  dailyOpenBtn?.addEventListener('click', () => { renderDailyUi(); dailyModal?.classList.remove('hidden'); });
+  dailyCloseBtn?.addEventListener('click', () => dailyModal?.classList.add('hidden'));
+  dailyClaimBtn?.addEventListener('click', () => {
+    metaRepo.claimDailyReward();
+    syncHangarFromRepo();
+    renderDailyUi();
+  });
+  tutorialSkipBtn?.addEventListener('click', () => {
+    tutorial.skip();
+    metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+    syncTutorialUi();
+  });
+  resetTutBtn?.addEventListener('click', () => {
+    tutorial.reset();
+    metaRepo.resetTutorial();
+    syncTutorialUi();
+  });
+  vicAdBonusBtn?.addEventListener('click', () => {
+    if (!lastSettledSortieId) return;
+    void metaRepo.claimSortieAdBonus(lastSettledSortieId, lastSettledPayout, () => platform.showRewardedAd()).then((res) => {
+      if (res.granted) {
+        syncHangarFromRepo();
+        const payEl = document.getElementById('vic-payout');
+        if (payEl) payEl.textContent = `+${lastSettledPayout + res.bonusCredits} CR (2×)`;
+        if (vicAdBonusBtn) { vicAdBonusBtn.disabled = true; vicAdBonusBtn.textContent = 'BONUS CLAIMED'; }
+      }
+    });
   });
   pauseBtn?.addEventListener('click', () => setPaused(!isPaused));
   resumeBtn?.addEventListener('click', () => setPaused(false));
@@ -563,6 +680,7 @@ async function boot(): Promise<void> {
     const order: QualityTier[] = ['portal-fast', 'standard', 'cinema'];
     quality = order[(order.indexOf(quality) + 1) % order.length] ?? 'cinema';
     if (active.renderer) active.renderer.quality = quality;
+    hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
     updateSortieUi();
   });
   shardBtn?.addEventListener('click', () => {
@@ -663,7 +781,7 @@ async function boot(): Promise<void> {
   resize();
   window.addEventListener('resize', resize);
   window.addEventListener('beforeunload', () => {
-    platform.dispose(); active.renderer?.dispose(); baker.dispose(); active.loopback.dispose(); audio.dispose();
+    hangarPreview?.dispose(); platform.dispose(); active.renderer?.dispose(); baker.dispose(); active.loopback.dispose(); audio.dispose();
   });
 
   let prevMs = performance.now();
@@ -737,6 +855,24 @@ async function boot(): Promise<void> {
         }
       }
 
+      if (isPlaying && !isPaused && !world.missionComplete && world.player.alive && tutorial.isActive) {
+        const progressed = tutorial.observe({
+          throttleUsed: boostHeld || brakeHeld,
+          steerUsed: upHeld || downHeld || leftHeld || rightHeld,
+          cannonUsed: keys.has('Space') || touchFlags.cannon,
+          ordnanceOrFlareUsed: keys.has('KeyJ') || keys.has('KeyK') || keys.has('KeyX'),
+          pauseOrRestartUsed: keys.has('KeyP') || keys.has('KeyR'),
+        });
+        if (progressed) {
+          metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+          syncTutorialUi();
+        }
+      }
+
+      for (const sev of world.drainScoreEvents()) {
+        scoreTracker.recordEvent(sev);
+      }
+
       for (const ev of world.drainEvents()) {
         switch (ev.kind) {
           case 'explosion': particles.spawnExplosion(ev.position, ev.intensity); audio.playExplosion(); break;
@@ -782,34 +918,80 @@ async function boot(): Promise<void> {
 
       if (!world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
         crashModalShown = true;
+        scoreTracker.recordShotStats(world.shotsFiredCount, world.shotsHitCount);
+        const prevBest = metaRepo.snapshot.personalBests[active.mission.id] ?? 0;
+        const breakdown = scoreTracker.finalize({
+          completed: false,
+          elapsedSec: world.airborneSec,
+          remainingHealthPct: 0,
+          previousBestScore: prevBest,
+        });
+        const settled = metaRepo.settleSortiePayout({
+          sortieId: breakdown.sortieId,
+          missionId: breakdown.missionId,
+          totalScore: breakdown.totalScore,
+          completed: false,
+          stars: 0,
+        });
+        lastSettledSortieId = breakdown.sortieId;
+        lastSettledPayout = settled.credited;
+        syncHangarFromRepo();
         const rEl = document.getElementById('crash-reason-badge');
         const sEl = document.getElementById('db-score');
+        const pEl = document.getElementById('db-payout');
         const hEl = document.getElementById('db-hits');
         const tEl = document.getElementById('db-time');
-        const gEl = document.getElementById('db-gm');
         if (rEl) rEl.textContent = world.crashReason ?? 'AIRCRAFT LOST';
-        if (sEl) sEl.textContent = String(world.score);
-        if (hEl) hEl.textContent = String(world.hits);
-        if (tEl) tEl.textContent = `${Math.floor(world.airborneSec)}s`;
-        if (gEl) gEl.textContent = `${world.maxGLoad.toFixed(1)}G / M${world.maxMach.toFixed(2)}`;
+        if (sEl) sEl.textContent = `${breakdown.totalScore} (${breakdown.rank})`;
+        if (pEl) pEl.textContent = `+${settled.credited} CR`;
+        if (hEl) hEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
+        if (tEl) tEl.textContent = `${Math.floor(world.airborneSec)}s / ${world.maxGLoad.toFixed(1)}G`;
         crashModal?.classList.remove('hidden');
       }
 
       if (world.missionComplete && !victoryModalShown) {
         victoryModalShown = true;
         hudChrome?.classList.add('hidden');
+        syncTutorialUi();
+        scoreTracker.recordShotStats(world.shotsFiredCount, world.shotsHitCount);
+        const prevBest = metaRepo.snapshot.personalBests[active.mission.id] ?? 0;
+        const breakdown = scoreTracker.finalize({
+          completed: true,
+          elapsedSec: world.airborneSec,
+          remainingHealthPct: world.player.health,
+          previousBestScore: prevBest,
+        });
+        const settled = metaRepo.settleSortiePayout({
+          sortieId: breakdown.sortieId,
+          missionId: breakdown.missionId,
+          totalScore: breakdown.totalScore,
+          completed: true,
+          stars: breakdown.stars,
+        });
+        lastSettledSortieId = breakdown.sortieId;
+        lastSettledPayout = settled.credited;
+        syncHangarFromRepo();
         const stEl = document.getElementById('vic-stars');
+        const rkEl = document.getElementById('vic-rank');
         const tiEl = document.getElementById('vic-title');
         const scEl = document.getElementById('vic-score');
+        const pyEl = document.getElementById('vic-payout');
+        const acEl = document.getElementById('vic-acc');
         const hpEl = document.getElementById('vic-hp');
-        const tmEl = document.getElementById('vic-time');
-        const gmEl = document.getElementById('vic-gm');
-        if (stEl) stEl.textContent = `${'★'.repeat(world.missionStars)}${'☆'.repeat(3 - world.missionStars)}`;
+        if (stEl) stEl.textContent = `${'★'.repeat(breakdown.stars)}${'☆'.repeat(3 - breakdown.stars)}`;
+        if (rkEl) rkEl.textContent = `RANK ${breakdown.rank}${settled.isNewBest ? ' · NEW BEST!' : ''}`;
         if (tiEl) tiEl.textContent = `${active.mission.title} CLEARED`;
-        if (scEl) scEl.textContent = String(world.score);
-        if (hpEl) hpEl.textContent = `${Math.round(world.player.health)}%`;
-        if (tmEl) tmEl.textContent = `${Math.floor(world.airborneSec)}s`;
-        if (gmEl) gmEl.textContent = `${world.maxGLoad.toFixed(1)}G / M${world.maxMach.toFixed(2)}`;
+        if (scEl) scEl.textContent = `${breakdown.totalScore} / ${metaRepo.snapshot.personalBests[active.mission.id] ?? breakdown.totalScore}`;
+        if (pyEl) pyEl.textContent = `+${settled.credited} CR`;
+        if (acEl) acEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
+        if (hpEl) hpEl.textContent = `${Math.floor(world.airborneSec)}s / ${Math.round(world.player.health)}%`;
+        if (vicAdBonusBtn) {
+          const canAd = platform.target !== 'standalone';
+          vicAdBonusBtn.classList.toggle('hidden', !canAd);
+          vicAdBonusBtn.style.display = canAd ? 'block' : 'none';
+          vicAdBonusBtn.disabled = false;
+          vicAdBonusBtn.textContent = `DOUBLE PAYOUT (+${settled.credited} CR AD)`;
+        }
         victoryModal?.classList.remove('hidden');
       }
     }

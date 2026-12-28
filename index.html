@@ -500,6 +500,75 @@
       }
       .lvl-btn:disabled { opacity: 0.35; cursor: default; }
       .star-row { font-size: 28px; letter-spacing: 6px; color: #ffd84d; margin: 4px 0 12px; text-shadow: 0 0 14px rgba(255, 216, 77, 0.55); }
+      #hangar-preview-canvas {
+        width: 100%;
+        height: 156px;
+        border-radius: 12px;
+        border: 1px solid rgba(125, 246, 255, 0.28);
+        margin-bottom: 10px;
+        display: block;
+      }
+      .stat-fill-delta { height: 100%; background: rgba(52, 211, 153, 0.72); }
+      .stat-track { display: flex; height: 5px; background: rgba(255,255,255,0.12); border-radius: 99px; overflow: hidden; margin-top: 2px; }
+      .tutorial-pill {
+        pointer-events: auto;
+        position: fixed;
+        top: 64px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(6, 26, 44, 0.76);
+        border: 1px solid rgba(125, 246, 255, 0.58);
+        color: #e8ffff;
+        font-size: 11px;
+        font-weight: 700;
+        backdrop-filter: blur(6px);
+      }
+      .tutorial-pill.hidden { display: none; }
+      .tut-skip {
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background: transparent;
+        color: rgba(220, 245, 255, 0.8);
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+      .daily-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .daily-cell {
+        padding: 8px 4px;
+        border-radius: 8px;
+        text-align: center;
+        background: rgba(12, 36, 58, 0.72);
+        border: 1px solid rgba(125, 246, 255, 0.2);
+        font-size: 10px;
+        color: rgba(215, 244, 255, 0.82);
+      }
+      .daily-cell.claimed { border-color: rgba(52, 211, 153, 0.6); color: #6ee7b7; }
+      .daily-cell.today { border-color: #ffd84d; background: rgba(255, 216, 77, 0.14); color: #ffe484; }
+      .rank-badge {
+        display: inline-block;
+        padding: 2px 10px;
+        border-radius: 6px;
+        background: rgba(56, 189, 248, 0.2);
+        border: 1px solid rgba(125, 246, 255, 0.6);
+        color: #7df6ff;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        font-weight: 800;
+        margin-bottom: 6px;
+      }
     </style>
   </head>
   <body>
@@ -510,6 +579,10 @@
     <div id="hud-chrome" class="hidden">
       <button id="pause-btn" type="button" aria-label="Pause">||</button>
       <button id="cam-chip" type="button" aria-label="Switch Camera">CAM: CHASE [C]</button>
+      <div id="tutorial-pill" class="tutorial-pill hidden">
+        <span id="tutorial-text"><kbd>SHIFT</kbd> Engage afterburner</span>
+        <button id="tutorial-skip-btn" class="tut-skip" type="button">SKIP</button>
+      </div>
 
       <button id="slot-flare" class="hud-slot" type="button" aria-label="Deploy Flares">
         <span class="slot-count" id="cnt-flare">2</span>
@@ -569,10 +642,11 @@
         <button id="mission-m3" class="sortie-pill" type="button">M3: IRON ARMADA</button>
         <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
       </div>
-      <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs · All jets &amp; upgrades FREE</div>
+      <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs</div>
       <div class="action-row">
         <button id="play-btn" type="button">LAUNCH SORTIE</button>
-        <button id="hangar-open-btn" type="button">HANGAR · ALL FREE</button>
+        <button id="hangar-open-btn" type="button">HANGAR</button>
+        <button id="daily-open-btn" class="sortie-pill" type="button">DAILY</button>
       </div>
       <div class="controls-strip" id="title-ctrl-hint">
         <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span>
@@ -585,7 +659,7 @@
       <div class="modal-card">
         <div class="modal-head">
           <h2>SORTIE PAUSED</h2>
-          <span class="free-pill">ALL FREE</span>
+          <span id="pause-credits" class="credits-pill">600 CR</span>
         </div>
         <div class="menu-list">
           <button id="resume-btn" class="menu-btn primary" type="button">RESUME FLIGHT</button>
@@ -594,22 +668,24 @@
           <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
           <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
           <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
+          <button id="reset-tut-btn" class="menu-btn" type="button">RESET TUTORIAL</button>
           <button id="shard-btn" class="menu-btn" type="button">MODE: SOLO OFFLINE</button>
           <button id="switch-sortie-btn" class="menu-btn" type="button">SWITCH TO SUNSET CANYON</button>
         </div>
       </div>
     </div>
 
-    <!-- Free 3-Tab Hangar (Aircraft, Upgrades, Liveries — ALL UNLOCKED!) -->
+    <!-- Hangar (Aircraft, Stat Upgrades w/ Delta Bars, Liveries, Live 3D Turntable Preview) -->
     <div id="hangar-modal" class="modal-backdrop hidden">
       <div class="modal-card" style="width:min(94vw, 520px);">
         <div class="modal-head">
           <h2>HANGAR</h2>
-          <span class="free-pill">EVERYTHING FREE</span>
+          <span id="hangar-credits" class="credits-pill">600 CR</span>
         </div>
+        <canvas id="hangar-preview-canvas" width="460" height="156"></canvas>
         <div class="tab-row">
           <button id="tab-aircraft" class="tab-btn active" type="button">AIRCRAFT (3)</button>
-          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES</button>
+          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES (4)</button>
           <button id="tab-livery" class="tab-btn" type="button">LIVERIES (5)</button>
         </div>
         <div id="panel-aircraft"></div>
@@ -619,19 +695,37 @@
       </div>
     </div>
 
+    <!-- Daily Login Rewards Modal (UTC Day Boundary + Streak Guard) -->
+    <div id="daily-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="width:min(92vw, 440px);">
+        <div class="modal-head">
+          <h2>DAILY REWARDS</h2>
+          <span id="daily-streak-pill" class="credits-pill">DAY 1</span>
+        </div>
+        <div id="daily-grid" class="daily-grid"></div>
+        <div id="daily-status" class="upg-sub" style="text-align:center; margin-bottom:10px;"></div>
+        <div class="menu-list">
+          <button id="daily-claim-btn" class="menu-btn primary" type="button">CLAIM REWARD</button>
+          <button id="daily-close-btn" class="menu-btn" type="button">CLOSE</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Mission Complete Victory Debrief Modal -->
     <div id="victory-modal" class="modal-backdrop hidden">
       <div class="modal-card" style="text-align:center;">
         <h2 style="margin:0 0 4px; letter-spacing:0.16em; color:#34d399;">MISSION COMPLETE</h2>
         <div id="vic-stars" class="star-row">★★★</div>
-        <div id="vic-title" class="upg-sub" style="margin-bottom:12px;">OCEAN STRIKE CLEARED</div>
+        <div id="vic-rank" class="rank-badge">RANK A</div>
+        <div id="vic-title" class="upg-sub" style="margin-bottom:10px;">OCEAN STRIKE CLEARED</div>
         <div class="debrief-grid">
-          <div class="debrief-cell"><div class="debrief-lbl">SCORE</div><div id="vic-score" class="debrief-val">0</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">HULL LEFT</div><div id="vic-hp" class="debrief-val">100%</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">TIME</div><div id="vic-time" class="debrief-val">0s</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">MAX G / MACH</div><div id="vic-gm" class="debrief-val">1.0G / M0.8</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">SCORE / BEST</div><div id="vic-score" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">PAYOUT</div><div id="vic-payout" class="debrief-val">+0 CR</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">KILLS / ACC</div><div id="vic-acc" class="debrief-val">0 / 0%</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TIME / HULL</div><div id="vic-hp" class="debrief-val">0s / 100%</div></div>
         </div>
         <div class="menu-list">
+          <button id="vic-ad-bonus-btn" class="menu-btn hidden" style="display:none;" type="button">DOUBLE PAYOUT (AD)</button>
           <button id="next-mission-btn" class="menu-btn primary" type="button">NEXT MISSION</button>
           <button id="replay-mission-btn" class="menu-btn" type="button">REPLAY MISSION</button>
           <button id="vic-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
@@ -645,10 +739,10 @@
         <h2 style="margin:0 0 8px; letter-spacing:0.16em; color:#ff6b6b;">MISSION FAILED</h2>
         <div id="crash-reason-badge" class="crash-badge">OCEAN SPLASHDOWN</div>
         <div class="debrief-grid">
-          <div class="debrief-cell"><div class="debrief-lbl">SCORE</div><div id="db-score" class="debrief-val">0</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">TARGETS</div><div id="db-hits" class="debrief-val">0</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">AIRBORNE</div><div id="db-time" class="debrief-val">0s</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">MAX G / MACH</div><div id="db-gm" class="debrief-val">1.0G / M0.8</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">SCORE / RANK</div><div id="db-score" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">PAYOUT</div><div id="db-payout" class="debrief-val">+0 CR</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TARGETS / ACC</div><div id="db-hits" class="debrief-val">0 / 0%</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TIME / MAX G</div><div id="db-time" class="debrief-val">0s / 1.0G</div></div>
         </div>
         <div class="menu-list">
           <button id="retry-btn" class="menu-btn primary" type="button">RETRY SORTIE [R]</button>

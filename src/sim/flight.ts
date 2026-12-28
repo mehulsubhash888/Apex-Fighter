@@ -41,6 +41,8 @@ export interface FlightStepOptions {
   readonly waterLevelMeters?: number | null | undefined;
   /** Optional thrust multiplier from Hangar upgrades. */
   readonly engineMult?: number | undefined;
+  /** Optional turn authority multiplier from Hangar upgrades. */
+  readonly turnMult?: number | undefined;
 }
 
 export interface MutableEntityState {
@@ -140,6 +142,7 @@ export function stepFighter6Dof(
   const dt = clamp(dtRaw, 1e-5, MAX_FIXED_DT_SEC);
   const autoLevel = options?.autoLevelRoll ?? true;
   const engineMult = options?.engineMult ?? 1.0;
+  const turnMult = options?.turnMult ?? 1.0;
 
   const pitchCmd = clamp(input.pitch, -1, 1);
   const rollCmd = clamp(input.roll, -1, 1);
@@ -156,7 +159,7 @@ export function stepFighter6Dof(
 
   // Attitude control authority scales smoothly with dynamic airspeed (mushy near stall, G-limited supersonic!).
   const speedPre = Math.max(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 1);
-  const controlAuthority = clamp(speedPre / 135, 0.30, 1.05);
+  const controlAuthority = clamp(speedPre / 135, 0.30, 1.05) * turnMult;
   const cornerLimiter = clamp(250 / Math.max(speedPre, 1), 0.50, 1.0);
 
   quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
