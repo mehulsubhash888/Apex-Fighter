@@ -206,9 +206,9 @@ export interface HangarProgress {
 }
 
 export const LIVERY_PRESETS: readonly { readonly name: string; readonly rgb: readonly [number, number, number]; readonly cost: number }[] = [
-  { name: 'Stealth Grey', rgb: [0.36, 0.40, 0.46], cost: 0 },
-  { name: 'Pacific Blue', rgb: [0.18, 0.30, 0.48], cost: 0 },
-  { name: 'Sunset Ace', rgb: [0.60, 0.26, 0.14], cost: 0 },
-  { name: 'Arctic Stealth', rgb: [0.68, 0.74, 0.80], cost: 0 },
-  { name: 'Crimson Wing', rgb: [0.62, 0.16, 0.18], cost: 0 },
+  { name: 'Stealth Grey', rgb: [0.30, 0.34, 0.39], cost: 0 },
+  { name: 'Pacific Blue', rgb: [0.16, 0.26, 0.41], cost: 0 },
+  { name: 'Sunset Ace', rgb: [0.49, 0.22, 0.12], cost: 0 },
+  { name: 'Arctic Stealth', rgb: [0.46, 0.50, 0.55], cost: 0 },
+  { name: 'Crimson Wing', rgb: [0.48, 0.14, 0.16], cost: 0 },
 ];

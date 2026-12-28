@@ -106,49 +106,74 @@ fn vsJet(in : MeshIn) -> JetOut {
 
 @fragment
 fn fsJet(in : JetOut) -> @location(0) vec4<f32> {
-  if (in.matId > 2.5) {
-    let blink = 0.5 + 0.5 * step(0.15, fract(u.camWorldPos.w * 1.6));
-    let navCol = select(vec3<f32>(4.2, 0.25, 0.18), vec3<f32>(0.25, 4.2, 0.52), in.matId > 3.5);
-    return vec4<f32>(navCol * (0.45 + 0.9 * blink), 1.0);
+  // Navigation strobes (port red matId=3, starboard green matId=4).
+  if (in.matId >= 2.5 && in.matId < 4.5) {
+    let blink = 0.45 + 0.55 * step(0.18, fract(u.camWorldPos.w * 1.6));
+    let navCol = select(vec3<f32>(3.2, 0.20, 0.15), vec3<f32>(0.20, 3.2, 0.42), in.matId >= 3.5);
+    return vec4<f32>(navCol * (0.45 + 0.75 * blink), 1.0);
   }
   let nrm = normalize(in.worldNrm);
   let viewDir = normalize(-in.relPos);
   let sunDir = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
-
-  let skinTex = textureSampleLevel(surfaceTex, linSampler, in.uv * 2.0, 0.0);
-  var baseColor = ent.tintAndFx.rgb * (0.50 + 0.92 * skinTex.rgb);
-  var roughness = clamp(skinTex.a, 0.18, 0.72);
-  var metalness = 0.72;
-  if (in.matId > 0.5 && in.matId < 1.5) {
-    // Gold-tinted anti-radar reflective fighter bubble canopy!
-    baseColor = vec3<f32>(0.98, 0.76, 0.30);
-    roughness = 0.04;
-    metalness = 0.97;
-  } else if (in.matId >= 1.5) {
-    // Iridescent burnt titanium exhaust nozzles, intake ducts, rails & rudder frames!
-    let heatTint = mix(vec3<f32>(0.08, 0.09, 0.12), vec3<f32>(0.19, 0.14, 0.22), smoothstep(0.25, 0.95, in.uv.y));
-    baseColor = heatTint;
-    roughness = 0.30;
-    metalness = 0.94;
-  }
-
-  let ventralAo = 0.72 + 0.28 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
   let ndotv = clamp(dot(nrm, viewDir), 0.001, 1.0);
   let ndotl = max(dot(nrm, sunDir), 0.0);
+
+  let skinTex = textureSampleLevel(surfaceTex, linSampler, in.uv * 1.6, 0.0);
+  // Default (matId=0): realistic satin-matte tactical aircraft paint (NOT shiny chrome/plastic!).
+  var baseColor = ent.tintAndFx.rgb * (0.74 + 0.36 * skinTex.rgb);
+  var roughness = clamp(skinTex.a, 0.46, 0.74);
+  var metalness = 0.16;
+  var isCanopyGlass = false;
+
+  if (in.matId > 0.5 && in.matId < 1.5) {
+    // Smoked tinted glass canopy with crisp sky Fresnel & subtle amber-gold sheen ONLY at shallow angles!
+    baseColor = vec3<f32>(0.035, 0.052, 0.072);
+    roughness = 0.06;
+    metalness = 0.08;
+    isCanopyGlass = true;
+  } else if (in.matId >= 1.5 && in.matId < 2.5) {
+    // Heat-treated bare titanium exhaust petals, intake lips, rails & cannon barrels.
+    let heatTint = mix(vec3<f32>(0.11, 0.12, 0.15), vec3<f32>(0.24, 0.17, 0.26), smoothstep(0.20, 0.92, in.uv.y));
+    baseColor = heatTint;
+    roughness = 0.30;
+    metalness = 0.88;
+  } else if (in.matId >= 4.5 && in.matId < 5.5) {
+    // Matte charcoal radar nose cone (radome), RAM leading edges & anti-glare tactical trim!
+    baseColor = vec3<f32>(0.11, 0.125, 0.145) * (0.86 + 0.22 * skinTex.rgb);
+    roughness = 0.74;
+    metalness = 0.08;
+  } else if (in.matId >= 5.5) {
+    // Deep recessed cockpit tub, hollow exhaust throat & dark intake ducts (zero shine!).
+    baseColor = vec3<f32>(0.022, 0.026, 0.034);
+    roughness = 0.92;
+    metalness = 0.03;
+  }
+
+  let ventralAo = 0.68 + 0.32 * clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0);
   let envSpec = sampleEnvMip(reflect(-viewDir, nrm), roughness);
-  let envDiff = sampleEnvMip(nrm, 1.0) + vec3<f32>(0.10, 0.14, 0.22);
+  let envDiff = sampleEnvMip(nrm, 1.0) * 0.55 + vec3<f32>(0.07, 0.10, 0.15);
   let brdf = textureSampleLevel(brdfLut, linSampler, vec2<f32>(ndotv, roughness), 0.0).rg;
-  let f0 = mix(vec3<f32>(0.04), baseColor, metalness);
-  let oceanScale = select(1.0, 0.44, u.clipParams.w > 0.0);
-  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale;
-  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.42) * select(0.52, 0.28, u.clipParams.w > 0.0) * ventralAo;
+  let f0 = select(mix(vec3<f32>(0.04), baseColor, metalness), vec3<f32>(0.06, 0.06, 0.07), isCanopyGlass);
+  let oceanScale = select(0.78, 0.42, u.clipParams.w > 0.0);
   let h = normalize(sunDir + viewDir);
-  let directSpec = pow(max(dot(nrm, h), 0.0), mix(180.0, 14.0, roughness)) * f0 * dayFactor * select(3.4, 2.25, u.clipParams.w > 0.0);
-  let directDiff = baseColor * (1.0 - metalness * 0.38) * ndotl * dayFactor * select(2.4, 1.48, u.clipParams.w > 0.0);
-  // Crisp atmospheric rim highlight wrapping around silhouette!
-  let rimCol = select(vec3<f32>(1.3, 0.95, 0.55), vec3<f32>(0.62, 0.86, 1.18), u.clipParams.w > 0.0);
-  let rim = pow(max(1.0 - ndotv, 0.0), 3.2) * rimCol * dayFactor * select(0.55, 0.32, u.clipParams.w > 0.0);
+
+  if (isCanopyGlass) {
+    // Glass physics: dark straight-in looking into cockpit tub; sky + subtle stealth amber glint at grazing angles!
+    let fresnel = 0.06 + 0.94 * pow(max(1.0 - ndotv, 0.0), 3.6);
+    let amberSheen = vec3<f32>(0.55, 0.38, 0.12) * pow(max(1.0 - ndotv, 0.0), 2.4) * 0.34;
+    let sunGlint = vec3<f32>(2.4, 2.25, 2.0) * pow(max(dot(nrm, h), 0.0), 220.0) * dayFactor * 0.92;
+    let glassCol = baseColor + (envSpec * 0.42 * oceanScale + amberSheen) * fresnel + sunGlint;
+    return vec4<f32>(glassCol, 1.0);
+  }
+
+  let specIbl = envSpec * (f0 * brdf.x + vec3<f32>(brdf.y)) * oceanScale * 0.58;
+  let diffIbl = envDiff * baseColor * (1.0 - metalness * 0.72) * select(0.42, 0.28, u.clipParams.w > 0.0) * ventralAo;
+  let directSpec = pow(max(dot(nrm, h), 0.0), mix(140.0, 10.0, roughness)) * f0 * dayFactor * select(1.45, 1.05, u.clipParams.w > 0.0);
+  let directDiff = baseColor * (1.0 - metalness * 0.75) * ndotl * dayFactor * select(1.58, 1.18, u.clipParams.w > 0.0) * ventralAo;
+  // Restrained silhouette rim so rear chase view separates cleanly against ocean/sky/cliffs without glowing!
+  let rimCol = select(vec3<f32>(0.95, 0.72, 0.46), vec3<f32>(0.55, 0.74, 0.96), u.clipParams.w > 0.0);
+  let rim = pow(max(1.0 - ndotv, 0.0), 3.6) * rimCol * dayFactor * select(0.24, 0.16, u.clipParams.w > 0.0);
   return vec4<f32>(diffIbl + specIbl + directDiff + directSpec + rim, 1.0);
 }
 

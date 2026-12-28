@@ -114,29 +114,56 @@ class MeshBuilder {
     }
   }
 
-  /** Smoothly lofted cross-section stations along Z with interpolated vertex normals! */
+  /** Smoothly lofted cross-section stations along Z with true longitudinal slope normals! */
   public addSmoothLoft(
-    stations: readonly { readonly z: number; readonly rx: number; readonly ryTop: number; readonly ryBot: number; readonly cy: number; readonly uOff?: number }[],
+    stations: readonly {
+      readonly z: number;
+      readonly rx: number;
+      readonly ryTop: number;
+      readonly ryBot: number;
+      readonly cy: number;
+      readonly matId?: number;
+      readonly chineSharp?: number;
+    }[],
     segments: number,
-    materialId: number,
+    defaultMaterialId: number,
   ): void {
     const base = this.v.length / 9;
     const stride = segments + 1;
     for (let s = 0; s < stations.length; s++) {
       const st = stations[s]!;
+      const stPrev = stations[Math.max(0, s - 1)]!;
+      const stNext = stations[Math.min(stations.length - 1, s + 1)]!;
+      const dz = Math.max(Math.abs(stNext.z - stPrev.z), 0.05);
+      const dRxDz = (stNext.rx - stPrev.rx) / dz;
+      const dTopDz = (stNext.ryTop - stPrev.ryTop) / dz;
+      const dBotDz = (stNext.ryBot - stPrev.ryBot) / dz;
+      const matId = st.matId ?? defaultMaterialId;
       const vCoord = s / Math.max(1, stations.length - 1);
+      const chine = st.chineSharp ?? 0;
+
       for (let i = 0; i <= segments; i++) {
         const u = i / segments;
         const a = u * Math.PI * 2;
         const ca = Math.cos(a);
         const sa = Math.sin(a);
         const ry = sa >= 0 ? st.ryTop : st.ryBot;
-        const x = ca * st.rx;
-        const y = st.cy + sa * ry;
-        const len = Math.max(Math.hypot(ca / Math.max(st.rx, 0.05), sa / Math.max(ry, 0.05)), 1e-4);
-        const nx = (ca / Math.max(st.rx, 0.05)) / len;
-        const ny = (sa / Math.max(ry, 0.05)) / len;
-        this.v.push(x, y, st.z, nx, ny, -0.06, u, vCoord, materialId);
+        // Subtle diamond stealth chine pinching near sides (sa ~ 0) when chineSharp > 0.
+        const sideFactor = 1 - Math.abs(sa);
+        const x = ca * st.rx * (1 + chine * sideFactor * sideFactor);
+        const y = st.cy + sa * ry * (1 - chine * 0.35 * sideFactor);
+        const rxSafe = Math.max(st.rx, 0.04);
+        const rySafe = Math.max(ry, 0.04);
+        const radialNx = ca / rxSafe;
+        const radialNy = sa / rySafe;
+        const radialLen = Math.max(Math.hypot(radialNx, radialNy), 1e-4);
+        const slope = sa >= 0 ? dTopDz * Math.abs(sa) + dRxDz * Math.abs(ca) : dBotDz * Math.abs(sa) + dRxDz * Math.abs(ca);
+        // True outward Z normal along curved nose cone/tailcone (st.z increases aftward toward +Z).
+        const nzRaw = -slope * 0.85;
+        const nxRaw = radialNx / radialLen;
+        const nyRaw = radialNy / radialLen;
+        const nLen = Math.max(Math.hypot(nxRaw, nyRaw, nzRaw), 1e-4);
+        this.v.push(x, y, st.z, nxRaw / nLen, nyRaw / nLen, nzRaw / nLen, u, vCoord, matId);
       }
     }
     for (let s = 0; s < stations.length - 1; s++) {
@@ -147,6 +174,119 @@ class MeshBuilder {
         const i11 = i01 + 1;
         this.idx.push(i00, i10, i11, i00, i11, i01);
       }
+    }
+  }
+
+  /**
+   * Sleek tapered airfoil lifting surface (wings, canards, stabilators, vertical tail fins).
+   * Replaces blunt slab boxes with a beveled thicker leading edge, smooth upper/lower camber ridge,
+   * and razor-thin trailing edge + clean chordwise/spanwise UVs!
+   */
+  public addAirfoilSurface(
+    rootLE: readonly [number, number, number],
+    rootTE: readonly [number, number, number],
+    tipLE: readonly [number, number, number],
+    tipTE: readonly [number, number, number],
+    rootThick: number,
+    tipThick: number,
+    normalHint: readonly [number, number, number],
+    materialId: number,
+    leTrimMatId?: number,
+  ): void {
+    const lerp = (a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+    const addOff = (p: readonly [number, number, number], d: number): [number, number, number] => [
+      p[0] + normalHint[0] * d,
+      p[1] + normalHint[1] * d,
+      p[2] + normalHint[2] * d,
+    ];
+
+    // 4-point chord airfoil: LE (razor bevel) -> 28% chord crest -> 68% chord taper -> TE (razor thin)
+    const rLE = rootLE;
+    const tLE = tipLE;
+    const rC1U = addOff(lerp(rootLE, rootTE, 0.24), rootThick * 0.56);
+    const rC1D = addOff(lerp(rootLE, rootTE, 0.24), -rootThick * 0.36);
+    const tC1U = addOff(lerp(tipLE, tipTE, 0.24), tipThick * 0.56);
+    const tC1D = addOff(lerp(tipLE, tipTE, 0.24), -tipThick * 0.36);
+    const rC2U = addOff(lerp(rootLE, rootTE, 0.66), rootThick * 0.32);
+    const rC2D = addOff(lerp(rootLE, rootTE, 0.66), -rootThick * 0.20);
+    const tC2U = addOff(lerp(tipLE, tipTE, 0.66), tipThick * 0.32);
+    const tC2D = addOff(lerp(tipLE, tipTE, 0.66), -tipThick * 0.20);
+    const rTE = rootTE;
+    const tTE = tipTE;
+    const leMat = leTrimMatId ?? materialId;
+
+    // Upper surface panels (clean leading-edge cuff -> mid-wing -> razor trailing edge).
+    this.addQuad(rLE, tLE, tC1U, rC1U, leMat, 0.85, 0.3);
+    this.addQuad(rC1U, tC1U, tC2U, rC2U, materialId, 0.85, 0.5);
+    this.addQuad(rC2U, tC2U, tTE, rTE, materialId, 0.85, 0.35);
+
+    // Lower surface panels.
+    this.addQuad(tLE, rLE, rC1D, tC1D, leMat, 0.85, 0.3);
+    this.addQuad(tC1D, rC1D, rC2D, tC2D, materialId, 0.85, 0.5);
+    this.addQuad(tC2D, rC2D, rTE, tTE, materialId, 0.85, 0.35);
+
+    // Tip endcap closes the airfoil cleanly when viewed side-on!
+    this.addTri(tLE, tC1U, tC1D, leMat);
+    this.addQuad(tC1U, tC2U, tC2D, tC1D, materialId);
+    this.addTri(tC2U, tTE, tC2D, materialId);
+  }
+
+  /**
+   * Detailed modern fighter exhaust nozzle built for the rear chase camera:
+   * sculpted metallic outer shroud, overlapping feathered titanium petals,
+   * heat-tinted collar ring, and deep hollow dark afterburner interior throat!
+   */
+  public addDetailedNozzle(
+    cx: number, cy: number,
+    zStart: number, zEnd: number,
+    rOuter0: number, rOuter1: number,
+    petals: number,
+  ): void {
+    const zMid = zStart + (zEnd - zStart) * 0.42;
+    // Outer metallic shroud collar (matId = 2 titanium).
+    this.addCylinder(cx, cy, zStart, zMid, rOuter0, rOuter0 * 0.96, petals, 2);
+    // Overlapping feathered tapered nozzle petals alternating slightly proud & recessed!
+    for (let i = 0; i < petals; i++) {
+      const a0 = (i / petals) * Math.PI * 2;
+      const a1 = ((i + 0.88) / petals) * Math.PI * 2;
+      const proud = i % 2 === 0 ? 1.035 : 0.985;
+      const rp0 = rOuter0 * 0.97 * proud;
+      const rp1 = rOuter1 * proud;
+      this.addQuad(
+        [cx + Math.cos(a0) * rp0, cy + Math.sin(a0) * rp0, zMid - 0.04],
+        [cx + Math.cos(a1) * rp0, cy + Math.sin(a1) * rp0, zMid - 0.04],
+        [cx + Math.cos(a1) * rp1, cy + Math.sin(a1) * rp1, zEnd + 0.03],
+        [cx + Math.cos(a0) * rp1, cy + Math.sin(a0) * rp1, zEnd + 0.03],
+        2,
+      );
+      // Dark seam gap strip between petals for crisp depth from chase camera.
+      const ag0 = a1;
+      const ag1 = ((i + 1) / petals) * Math.PI * 2;
+      this.addQuad(
+        [cx + Math.cos(ag0) * rOuter0 * 0.92, cy + Math.sin(ag0) * rOuter0 * 0.92, zMid],
+        [cx + Math.cos(ag1) * rOuter0 * 0.92, cy + Math.sin(ag1) * rOuter0 * 0.92, zMid],
+        [cx + Math.cos(ag1) * rOuter1 * 0.93, cy + Math.sin(ag1) * rOuter1 * 0.93, zEnd - 0.02],
+        [cx + Math.cos(ag0) * rOuter1 * 0.93, cy + Math.sin(ag0) * rOuter1 * 0.93, zEnd - 0.02],
+        6,
+      );
+    }
+    // Deep recessed near-black hollow afterburner throat + flameholder center!
+    this.addCylinder(cx, cy, zMid + 0.06, zEnd - 0.02, rOuter1 * 0.72, rOuter1 * 0.88, petals, 6);
+    const center = this.v.length / 9;
+    this.v.push(cx, cy, zMid + 0.08, 0, 0, 1, 0.5, 0.5, 6);
+    for (let i = 0; i < petals; i++) {
+      const a0 = (i / petals) * Math.PI * 2;
+      const a1 = ((i + 1) / petals) * Math.PI * 2;
+      const v0 = this.v.length / 9;
+      this.v.push(
+        cx + Math.cos(a0) * rOuter1 * 0.72, cy + Math.sin(a0) * rOuter1 * 0.72, zMid + 0.08, 0, 0, 1, 0, 0, 6,
+        cx + Math.cos(a1) * rOuter1 * 0.72, cy + Math.sin(a1) * rOuter1 * 0.72, zMid + 0.08, 0, 0, 1, 1, 0, 6,
+      );
+      this.idx.push(center, v0 + 1, v0);
     }
   }
 
@@ -189,131 +329,97 @@ class MeshBuilder {
 }
 
 /**
- * High-detail sculpted 5th-gen twin-engine stealth fighter facing -Z (RH Y-up, meters).
- * Uses smooth lofted curves for fuselage, radome, bubble canopy, twin nacelles,
- * sawtooth nozzle petals, LERX wing roots, and underwing pylons!
- * materialId: 0 = stealth skin (512px normal/seam), 1 = gold IBL canopy,
- * 2 = burnt titanium nozzle / frame, 3 = red port strobe, 4 = green starboard strobe.
+ * AF-22 KESTREL — Detailed twin-engine stealth air-superiority fighter facing -Z (RH Y-up, meters).
+ * Features diamond-chine lofted fuselage, matte dark radome, recessed cockpit tub under smoked
+ * reflective canopy glass, airfoil delta-diamond wings with RAM leading-edge cuffs, canted twin tails,
+ * dorsal spine airbrake detail, and 14-petal titanium exhaust nozzles with hollow dark throats!
+ * materialId: 0 = satin-matte paint, 1 = smoked canopy glass, 2 = bare titanium/nozzle,
+ * 3 = port red strobe, 4 = starboard green strobe, 5 = matte dark radome/RAM trim, 6 = recessed dark interior.
  */
 export function buildFighterJetMesh(): ProceduralMesh {
   const m = new MeshBuilder();
 
-  // Smooth lofted stealth fuselage from sharp nose radome (-9.6m) to aft tailcone (+5.6m).
+  // Sharp stealth nose cone radome (matId = 5 charcoal matte!) tapering cleanly into chined fuselage.
   m.addSmoothLoft([
-    { z: -9.6, rx: 0.06, ryTop: 0.06, ryBot: 0.06, cy: 0.05 },
-    { z: -8.1, rx: 0.42, ryTop: 0.34, ryBot: 0.28, cy: 0.06 },
-    { z: -6.2, rx: 0.86, ryTop: 0.60, ryBot: 0.48, cy: 0.10 },
-    { z: -4.0, rx: 1.38, ryTop: 0.78, ryBot: 0.56, cy: 0.12 },
-    { z: -1.6, rx: 2.28, ryTop: 0.86, ryBot: 0.60, cy: 0.10 },
-    { z: 1.2, rx: 2.42, ryTop: 0.84, ryBot: 0.58, cy: 0.10 },
-    { z: 4.0, rx: 2.15, ryTop: 0.78, ryBot: 0.54, cy: 0.08 },
-    { z: 5.7, rx: 1.75, ryTop: 0.62, ryBot: 0.44, cy: 0.05 },
-  ], 14, 0);
+    { z: -9.85, rx: 0.05, ryTop: 0.05, ryBot: 0.05, cy: 0.04, matId: 5, chineSharp: 0.12 },
+    { z: -8.3, rx: 0.40, ryTop: 0.30, ryBot: 0.25, cy: 0.05, matId: 5, chineSharp: 0.16 },
+    { z: -6.7, rx: 0.78, ryTop: 0.54, ryBot: 0.42, cy: 0.08, matId: 5, chineSharp: 0.18 },
+    { z: -6.55, rx: 0.81, ryTop: 0.56, ryBot: 0.44, cy: 0.08, matId: 0, chineSharp: 0.18 },
+    { z: -4.2, rx: 1.44, ryTop: 0.76, ryBot: 0.52, cy: 0.10, chineSharp: 0.22 },
+    { z: -1.6, rx: 2.34, ryTop: 0.84, ryBot: 0.56, cy: 0.08, chineSharp: 0.20 },
+    { z: 1.4, rx: 2.48, ryTop: 0.82, ryBot: 0.56, cy: 0.08, chineSharp: 0.16 },
+    { z: 4.1, rx: 2.18, ryTop: 0.76, ryBot: 0.52, cy: 0.06, chineSharp: 0.12 },
+    { z: 5.75, rx: 1.72, ryTop: 0.60, ryBot: 0.42, cy: 0.04, chineSharp: 0.08 },
+  ], 16, 0);
 
-  // Dorsal spine fairing & speedbrake housing.
+  // Sculpted dorsal spine fairing + subtle dark avionics/speedbrake panels (clear from rear chase cam!).
   m.addSmoothLoft([
-    { z: -0.6, rx: 0.68, ryTop: 0.48, ryBot: 0.08, cy: 0.82 },
-    { z: 2.0, rx: 0.82, ryTop: 0.42, ryBot: 0.08, cy: 0.80 },
-    { z: 5.1, rx: 0.42, ryTop: 0.22, ryBot: 0.06, cy: 0.66 },
-  ], 8, 0);
+    { z: -0.5, rx: 0.66, ryTop: 0.48, ryBot: 0.06, cy: 0.80 },
+    { z: 2.2, rx: 0.78, ryTop: 0.42, ryBot: 0.06, cy: 0.78 },
+    { z: 5.2, rx: 0.40, ryTop: 0.22, ryBot: 0.05, cy: 0.64 },
+  ], 10, 0);
+  m.addBox(0, 1.18, 1.9, 0.34, 0.03, 0.95, 5);
+  m.addBox(0, 0.98, 4.1, 0.24, 0.03, 0.55, 5);
 
-  // Swept LERX (Leading-Edge Root Extensions) blending smoothly into diverterless intakes!
-  m.addSolidSlab(
-    [-1.1, 0.32, -4.6], [-2.55, 0.18, -1.8], [-2.35, 0.22, 2.8], [-1.2, 0.36, 2.8],
-    [-1.1, -0.34, -4.6], [-2.42, -0.30, -1.8], [-2.25, -0.32, 2.8], [-1.2, -0.38, 2.8],
-    0,
-  );
-  m.addSolidSlab(
-    [1.1, 0.32, -4.6], [1.2, 0.36, 2.8], [2.35, 0.22, 2.8], [2.55, 0.18, -1.8],
-    [1.1, -0.34, -4.6], [1.2, -0.38, 2.8], [2.25, -0.32, 2.8], [2.42, -0.30, -1.8],
-    0,
-  );
-  // Dark recessed intake tunnels!
-  m.addBox(-1.92, -0.02, -1.95, 0.48, 0.26, 0.22, 2);
-  m.addBox(1.92, -0.02, -1.95, 0.48, 0.26, 0.22, 2);
+  // Swept diverterless LERX wing roots + sculpted dark intake lips & deep dark ducts!
+  m.addAirfoilSurface([-1.1, 0.05, -4.6], [-1.2, 0.02, 2.6], [-2.58, -0.02, -1.8], [-2.35, -0.02, 2.6], 0.58, 0.42, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.1, 0.05, -4.6], [1.2, 0.02, 2.6], [2.58, -0.02, -1.8], [2.35, -0.02, 2.6], 0.58, 0.42, [0, 1, 0], 0, 5);
+  m.addBox(-1.95, -0.02, -1.92, 0.49, 0.28, 0.20, 5);
+  m.addBox(1.95, -0.02, -1.92, 0.49, 0.28, 0.20, 5);
+  m.addBox(-1.95, -0.02, -1.80, 0.40, 0.21, 0.14, 6);
+  m.addBox(1.95, -0.02, -1.80, 0.40, 0.21, 0.14, 6);
 
-  // Smooth tinted-gold bubble canopy + titanium bow frame arch!
+  // Recessed dark cockpit tub + anti-glare coaming + ejection seat headrest visible inside canopy!
+  m.addBox(0, 0.72, -2.55, 0.56, 0.16, 2.0, 6);
+  m.addBox(0, 1.04, -2.0, 0.20, 0.28, 0.16, 6); // Ejection seat headrest
+  m.addBox(0, 0.80, -4.65, 0.36, 0.09, 0.52, 5); // Anti-glare HUD coaming
+  // Smoked reflective glass bubble canopy + dark rear deck sill + titanium bow frame arch.
   m.addSmoothLoft([
-    { z: -5.3, rx: 0.18, ryTop: 0.16, ryBot: 0.08, cy: 0.66 },
-    { z: -4.1, rx: 0.68, ryTop: 0.72, ryBot: 0.10, cy: 0.80 },
-    { z: -2.4, rx: 0.78, ryTop: 0.90, ryBot: 0.12, cy: 0.84 },
-    { z: -0.9, rx: 0.64, ryTop: 0.72, ryBot: 0.10, cy: 0.82 },
-    { z: 0.5, rx: 0.32, ryTop: 0.32, ryBot: 0.08, cy: 0.78 },
-  ], 12, 1);
-  // Canopy titanium bow seal ring.
-  m.addBeam([-0.68, 0.78, -4.05], [0, 1.54, -4.0], 0.055, 2);
-  m.addBeam([0, 1.54, -4.0], [0.68, 0.78, -4.05], 0.055, 2);
+    { z: -5.3, rx: 0.18, ryTop: 0.14, ryBot: 0.06, cy: 0.68 },
+    { z: -4.1, rx: 0.68, ryTop: 0.72, ryBot: 0.06, cy: 0.80 },
+    { z: -2.4, rx: 0.76, ryTop: 0.88, ryBot: 0.08, cy: 0.84 },
+    { z: -0.9, rx: 0.62, ryTop: 0.70, ryBot: 0.08, cy: 0.82 },
+    { z: 0.45, rx: 0.30, ryTop: 0.28, ryBot: 0.06, cy: 0.78 },
+  ], 14, 1);
+  m.addBeam([-0.68, 0.78, -4.02], [0, 1.54, -3.96], 0.055, 5);
+  m.addBeam([0, 1.54, -3.96], [0.68, 0.78, -4.02], 0.055, 5);
+  m.addBeam([-0.60, 0.82, -0.95], [0, 1.52, -0.92], 0.045, 5);
+  m.addBeam([0, 1.52, -0.92], [0.60, 0.82, -0.95], 0.045, 5);
 
-  // Chamfered swept diamond-delta main wings (thick root -> razor tip).
-  m.addSolidSlab(
-    [-1.85, 0.28, -1.8], [-6.65, 0.08, 3.35], [-6.65, 0.06, 5.0], [-1.75, 0.22, 4.95],
-    [-1.85, -0.18, -1.8], [-6.65, -0.05, 3.35], [-6.65, -0.05, 5.0], [-1.75, -0.18, 4.95],
-    0,
-  );
-  m.addSolidSlab(
-    [1.85, 0.28, -1.8], [1.75, 0.22, 4.95], [6.65, 0.06, 5.0], [6.65, 0.08, 3.35],
-    [1.85, -0.18, -1.8], [1.75, -0.18, 4.95], [6.65, -0.05, 5.0], [6.65, -0.05, 3.35],
-    0,
-  );
-  // Subtle dark flap/aileron control-surface seam plates.
-  m.addSolidSlab(
-    [-2.5, 0.21, 4.15], [-5.85, 0.08, 4.6], [-5.85, 0.07, 4.95], [-2.5, 0.19, 4.88],
-    [-2.5, -0.10, 4.15], [-5.85, -0.04, 4.6], [-5.85, -0.04, 4.95], [-2.5, -0.10, 4.88],
-    2,
-  );
-  m.addSolidSlab(
-    [2.5, 0.21, 4.15], [2.5, 0.19, 4.88], [5.85, 0.07, 4.95], [5.85, 0.08, 4.6],
-    [2.5, -0.10, 4.15], [2.5, -0.10, 4.88], [5.85, -0.04, 4.95], [5.85, -0.04, 4.6],
-    2,
-  );
+  // Sleek tapered airfoil diamond-delta main wings + matte dark RAM leading-edge cuffs!
+  m.addAirfoilSurface([-1.85, 0.05, -1.8], [-1.75, 0.02, 4.95], [-6.65, 0.02, 3.35], [-6.65, 0.01, 5.0], 0.46, 0.12, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.85, 0.05, -1.8], [1.75, 0.02, 4.95], [6.65, 0.02, 3.35], [6.65, 0.01, 5.0], 0.46, 0.12, [0, 1, 0], 0, 5);
+  // Crisp flap / aileron hinge trim lines visible right in front of the chase camera!
+  m.addBox(-4.15, 0.08, 4.38, 1.75, 0.025, 0.06, 5);
+  m.addBox(4.15, 0.08, 4.38, 1.75, 0.025, 0.06, 5);
 
-  // Underwing ordnance pylons (4 hardpoints!).
+  // 4 streamlined underwing ordnance pylons.
   for (const px of [-3.2, -4.6, 3.2, 4.6]) {
     const zStart = Math.abs(px) > 4 ? 1.8 : 0.4;
-    m.addBox(px, -0.26, zStart + 1.1, 0.09, 0.20, 1.0, 2);
+    m.addBox(px, -0.26, zStart + 1.1, 0.08, 0.18, 1.0, 5);
   }
 
   // Wingtip launch rails + port (red) / starboard (green) navigation strobes.
-  m.addBox(-6.68, 0.01, 4.2, 0.11, 0.11, 1.25, 2);
-  m.addBox(6.68, 0.01, 4.2, 0.11, 0.11, 1.25, 2);
-  m.addBox(-6.82, 0.03, 4.25, 0.09, 0.10, 0.45, 3);
-  m.addBox(6.82, 0.03, 4.25, 0.09, 0.10, 0.45, 4);
+  m.addBox(-6.68, 0.02, 4.18, 0.10, 0.10, 1.28, 2);
+  m.addBox(6.68, 0.02, 4.18, 0.10, 0.10, 1.28, 2);
+  m.addBox(-6.82, 0.04, 4.24, 0.08, 0.09, 0.40, 3);
+  m.addBox(6.82, 0.04, 4.24, 0.08, 0.09, 0.40, 4);
 
-  // All-moving horizontal stabilators with chamfered leading edge.
-  m.addSolidSlab(
-    [-1.45, 0.17, 4.5], [-4.15, 0.06, 6.35], [-4.15, 0.04, 7.15], [-1.38, 0.14, 6.32],
-    [-1.45, -0.11, 4.5], [-4.15, -0.06, 6.35], [-4.15, -0.06, 7.15], [-1.38, -0.11, 6.32],
-    0,
-  );
-  m.addSolidSlab(
-    [1.45, 0.17, 4.5], [1.38, 0.14, 6.32], [4.15, 0.04, 7.15], [4.15, 0.06, 6.35],
-    [1.45, -0.11, 4.5], [1.38, -0.11, 6.32], [4.15, -0.06, 7.15], [4.15, -0.06, 6.35],
-    0,
-  );
+  // Tapered airfoil horizontal stabilators.
+  m.addAirfoilSurface([-1.45, 0.04, 4.5], [-1.38, 0.02, 6.32], [-4.15, 0.0, 6.35], [-4.15, -0.01, 7.15], 0.24, 0.08, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.45, 0.04, 4.5], [1.38, 0.02, 6.32], [4.15, 0.0, 6.35], [4.15, -0.01, 7.15], 0.24, 0.08, [0, 1, 0], 0, 5);
 
-  // Twin canted vertical stabilizers + dark rudder caps.
-  m.addSolidSlab(
-    [-1.28, 0.45, 2.5], [-2.42, 2.95, 5.1], [-2.42, 2.95, 6.6], [-1.25, 0.45, 5.95],
-    [-0.95, 0.45, 2.5], [-2.12, 2.95, 5.1], [-2.12, 2.95, 6.6], [-0.92, 0.45, 5.95],
-    0,
-  );
-  m.addSolidSlab(
-    [0.95, 0.45, 2.5], [2.12, 2.95, 5.1], [2.12, 2.95, 6.6], [0.92, 0.45, 5.95],
-    [1.28, 0.45, 2.5], [2.42, 2.95, 5.1], [2.42, 2.95, 6.6], [1.25, 0.45, 5.95],
-    0,
-  );
-  // Subtle dorsal RWR tip antennae on vertical tails.
-  m.addBox(-2.27, 3.0, 5.85, 0.12, 0.08, 0.65, 2);
-  m.addBox(2.27, 3.0, 5.85, 0.12, 0.08, 0.65, 2);
+  // Sculpted airfoil twin canted vertical stabilizers + dark rudder caps & tip antennae!
+  m.addAirfoilSurface([-1.12, 0.45, 2.5], [-1.10, 0.45, 5.95], [-2.28, 2.98, 5.1], [-2.28, 2.98, 6.6], 0.30, 0.10, [-0.91, 0.41, 0], 0, 5);
+  m.addAirfoilSurface([1.12, 0.45, 2.5], [1.10, 0.45, 5.95], [2.28, 2.98, 5.1], [2.28, 2.98, 6.6], 0.30, 0.10, [0.91, 0.41, 0], 0, 5);
+  m.addBox(-2.28, 3.02, 5.85, 0.09, 0.08, 0.70, 5);
+  m.addBox(2.28, 3.02, 5.85, 0.09, 0.08, 0.70, 5);
 
-  // Sculpted smooth twin engine nacelles + segmented vectoring exhaust nozzle petals!
-  m.addCylinder(-0.86, 0.0, 1.8, 5.55, 0.78, 0.70, 16, 0);
-  m.addCylinder(0.86, 0.0, 1.8, 5.55, 0.78, 0.70, 16, 0);
-  m.addCylinder(-0.86, 0.0, 5.45, 6.62, 0.67, 0.50, 16, 2);
-  m.addCylinder(0.86, 0.0, 5.45, 6.62, 0.67, 0.50, 16, 2);
-  // Inner exhaust flameholder ring lip.
-  m.addCylinder(-0.86, 0.0, 6.45, 6.72, 0.52, 0.44, 12, 2);
-  m.addCylinder(0.86, 0.0, 6.45, 6.72, 0.52, 0.44, 12, 2);
+  // Sculpted twin engine nacelles + 14-petal detailed vectoring titanium nozzles!
+  m.addCylinder(-0.86, 0.0, 1.8, 5.55, 0.76, 0.69, 16, 0);
+  m.addCylinder(0.86, 0.0, 1.8, 5.55, 0.76, 0.69, 16, 0);
+  m.addDetailedNozzle(-0.86, 0.0, 5.42, 6.62, 0.68, 0.50, 14);
+  m.addDetailedNozzle(0.86, 0.0, 5.42, 6.62, 0.68, 0.50, 14);
 
   return m.build();
 }
@@ -331,182 +437,162 @@ export function buildUnderwingMissileMesh(): ProceduralMesh {
 
 /**
  * VF-47 DAGGER — Original forward-swept high-agility interceptor silhouette (facing -Z).
- * Unmistakable forward-swept main wings, front maneuvering canards, needle radome,
- * sleek high-aspect twin tails, and narrow twin turbofan exhausts!
+ * Sleek needle radome, recessed cockpit tub under smoked glass, airfoil canards,
+ * forward-swept airfoil main wings with dark RAM cuffs, tall sculpted twin tails,
+ * and close-set 14-petal titanium vectoring exhaust nozzles!
  */
 export function buildDagger47Mesh(): ProceduralMesh {
   const m = new MeshBuilder();
 
-  // Longer, slimmer needle-nose interceptor fuselage.
+  // Longer, slimmer needle-nose interceptor fuselage with matte dark radome.
   m.addSmoothLoft([
-    { z: -10.8, rx: 0.05, ryTop: 0.05, ryBot: 0.05, cy: 0.04 },
-    { z: -8.6, rx: 0.34, ryTop: 0.28, ryBot: 0.24, cy: 0.05 },
-    { z: -6.2, rx: 0.72, ryTop: 0.52, ryBot: 0.42, cy: 0.08 },
-    { z: -3.4, rx: 1.15, ryTop: 0.68, ryBot: 0.48, cy: 0.10 },
-    { z: 0.4, rx: 1.92, ryTop: 0.74, ryBot: 0.52, cy: 0.08 },
-    { z: 3.6, rx: 1.88, ryTop: 0.70, ryBot: 0.48, cy: 0.06 },
-    { z: 5.9, rx: 1.48, ryTop: 0.54, ryBot: 0.38, cy: 0.04 },
-  ], 14, 0);
+    { z: -11.0, rx: 0.05, ryTop: 0.05, ryBot: 0.05, cy: 0.04, matId: 5, chineSharp: 0.08 },
+    { z: -8.7, rx: 0.34, ryTop: 0.27, ryBot: 0.23, cy: 0.05, matId: 5, chineSharp: 0.12 },
+    { z: -7.1, rx: 0.60, ryTop: 0.44, ryBot: 0.36, cy: 0.07, matId: 5, chineSharp: 0.14 },
+    { z: -6.95, rx: 0.62, ryTop: 0.46, ryBot: 0.38, cy: 0.07, matId: 0, chineSharp: 0.14 },
+    { z: -3.4, rx: 1.18, ryTop: 0.66, ryBot: 0.46, cy: 0.09, chineSharp: 0.16 },
+    { z: 0.4, rx: 1.96, ryTop: 0.74, ryBot: 0.50, cy: 0.08, chineSharp: 0.18 },
+    { z: 3.6, rx: 1.88, ryTop: 0.68, ryBot: 0.46, cy: 0.06, chineSharp: 0.14 },
+    { z: 5.9, rx: 1.46, ryTop: 0.52, ryBot: 0.36, cy: 0.04, chineSharp: 0.10 },
+  ], 16, 0);
 
-  // Prominent dorsal ridge fairing.
+  // Prominent dorsal ridge fairing + dark spine trim panel.
   m.addSmoothLoft([
-    { z: -1.4, rx: 0.56, ryTop: 0.44, ryBot: 0.08, cy: 0.74 },
-    { z: 2.2, rx: 0.68, ryTop: 0.38, ryBot: 0.08, cy: 0.72 },
-    { z: 5.6, rx: 0.32, ryTop: 0.18, ryBot: 0.05, cy: 0.58 },
-  ], 8, 0);
+    { z: -1.4, rx: 0.54, ryTop: 0.44, ryBot: 0.06, cy: 0.72 },
+    { z: 2.2, rx: 0.66, ryTop: 0.38, ryBot: 0.06, cy: 0.70 },
+    { z: 5.6, rx: 0.32, ryTop: 0.18, ryBot: 0.05, cy: 0.56 },
+  ], 10, 0);
+  m.addBox(0, 1.07, 1.75, 0.28, 0.03, 1.05, 5);
 
-  // Sleek tinted-gold canopy + titanium arch.
+  // Dark cockpit tub + headrest + anti-glare coaming under smoked reflective glass canopy.
+  m.addBox(0, 0.62, -2.85, 0.48, 0.14, 1.85, 6);
+  m.addBox(0, 0.96, -2.25, 0.18, 0.26, 0.14, 6);
+  m.addBox(0, 0.70, -5.0, 0.30, 0.08, 0.46, 5);
   m.addSmoothLoft([
-    { z: -5.8, rx: 0.16, ryTop: 0.14, ryBot: 0.06, cy: 0.58 },
-    { z: -4.2, rx: 0.62, ryTop: 0.68, ryBot: 0.08, cy: 0.72 },
-    { z: -2.4, rx: 0.68, ryTop: 0.80, ryBot: 0.10, cy: 0.74 },
-    { z: -0.6, rx: 0.48, ryTop: 0.48, ryBot: 0.08, cy: 0.70 },
-  ], 12, 1);
-  m.addBeam([-0.60, 0.70, -4.1], [0, 1.38, -4.0], 0.05, 2);
-  m.addBeam([0, 1.38, -4.0], [0.60, 0.70, -4.1], 0.05, 2);
+    { z: -5.8, rx: 0.16, ryTop: 0.14, ryBot: 0.05, cy: 0.58 },
+    { z: -4.2, rx: 0.60, ryTop: 0.68, ryBot: 0.06, cy: 0.72 },
+    { z: -2.4, rx: 0.66, ryTop: 0.80, ryBot: 0.08, cy: 0.74 },
+    { z: -0.6, rx: 0.46, ryTop: 0.46, ryBot: 0.06, cy: 0.70 },
+  ], 14, 1);
+  m.addBeam([-0.58, 0.70, -4.08], [0, 1.38, -4.0], 0.05, 5);
+  m.addBeam([0, 1.38, -4.0], [0.58, 0.70, -4.08], 0.05, 5);
 
-  // Front maneuvering CANARDS (major silhouette signature!).
-  m.addSolidSlab(
-    [-1.05, 0.18, -5.6], [-3.55, 0.06, -3.5], [-3.55, 0.04, -2.5], [-1.15, 0.16, -3.4],
-    [-1.05, -0.06, -5.6], [-3.55, -0.04, -3.5], [-3.55, -0.04, -2.5], [-1.15, -0.06, -3.4],
-    0,
-  );
-  m.addSolidSlab(
-    [1.05, 0.18, -5.6], [1.15, 0.16, -3.4], [3.55, 0.04, -2.5], [3.55, 0.06, -3.5],
-    [1.05, -0.06, -5.6], [1.15, -0.06, -3.4], [3.55, -0.04, -2.5], [3.55, -0.04, -3.5],
-    0,
-  );
+  // Airfoil front maneuvering CANARDS.
+  m.addAirfoilSurface([-1.02, 0.06, -5.6], [-1.12, 0.04, -3.4], [-3.58, 0.01, -3.5], [-3.58, 0.0, -2.5], 0.24, 0.08, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.02, 0.06, -5.6], [1.12, 0.04, -3.4], [3.58, 0.01, -3.5], [3.58, 0.0, -2.5], 0.24, 0.08, [0, 1, 0], 0, 5);
 
-  // Aggressive FORWARD-SWEPT main wings (tips sweep far forward to z = -2.6m!).
-  m.addSolidSlab(
-    [-1.65, 0.22, 0.6], [-7.25, 0.10, -2.5], [-7.25, 0.08, -0.6], [-1.55, 0.20, 4.4],
-    [-1.65, -0.14, 0.6], [-7.25, -0.05, -2.5], [-7.25, -0.05, -0.6], [-1.55, -0.14, 4.4],
-    0,
-  );
-  m.addSolidSlab(
-    [1.65, 0.22, 0.6], [1.55, 0.20, 4.4], [7.25, 0.08, -0.6], [7.25, 0.10, -2.5],
-    [1.65, -0.14, 0.6], [1.55, -0.14, 4.4], [7.25, -0.05, -0.6], [7.25, -0.05, -2.5],
-    0,
-  );
-  // Dark wingtip missiles/rails & navigation strobes.
+  // Aggressive FORWARD-SWEPT airfoil main wings (tips sweep forward to z = -2.5m!).
+  m.addAirfoilSurface([-1.65, 0.05, 0.6], [-1.55, 0.03, 4.4], [-7.25, 0.03, -2.5], [-7.25, 0.01, -0.6], 0.40, 0.12, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.65, 0.05, 0.6], [1.55, 0.03, 4.4], [7.25, 0.03, -2.5], [7.25, 0.01, -0.6], 0.40, 0.12, [0, 1, 0], 0, 5);
+  // Dark wingtip launch rails & navigation strobes.
   m.addBox(-7.32, 0.02, -1.55, 0.10, 0.10, 1.35, 2);
   m.addBox(7.32, 0.02, -1.55, 0.10, 0.10, 1.35, 2);
-  m.addBox(-7.44, 0.03, -1.55, 0.08, 0.10, 0.42, 3);
-  m.addBox(7.44, 0.03, -1.55, 0.08, 0.10, 0.42, 4);
+  m.addBox(-7.44, 0.03, -1.55, 0.08, 0.09, 0.40, 3);
+  m.addBox(7.44, 0.03, -1.55, 0.08, 0.09, 0.40, 4);
 
-  // Underwing dark intake pods.
-  m.addBox(-1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 2);
-  m.addBox(1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 2);
+  // Underwing intake pods with recessed dark inlet ducts.
+  m.addBox(-1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 5);
+  m.addBox(1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 5);
+  m.addBox(-1.42, -0.22, -2.62, 0.34, 0.18, 0.12, 6);
+  m.addBox(1.42, -0.22, -2.62, 0.34, 0.18, 0.12, 6);
 
-  // Compact aft stabilators.
-  m.addSolidSlab(
-    [-1.2, 0.14, 4.8], [-3.3, 0.05, 6.2], [-3.3, 0.04, 6.9], [-1.15, 0.12, 6.3],
-    [-1.2, -0.08, 4.8], [-3.3, -0.05, 6.2], [-3.3, -0.05, 6.9], [-1.15, -0.08, 6.3],
-    0,
-  );
-  m.addSolidSlab(
-    [1.2, 0.14, 4.8], [1.15, 0.12, 6.3], [3.3, 0.04, 6.9], [3.3, 0.05, 6.2],
-    [1.2, -0.08, 4.8], [1.15, -0.08, 6.3], [3.3, -0.05, 6.9], [3.3, -0.05, 6.2],
-    0,
-  );
+  // Compact airfoil aft stabilators.
+  m.addAirfoilSurface([-1.2, 0.03, 4.8], [-1.15, 0.02, 6.3], [-3.3, 0.0, 6.2], [-3.3, -0.01, 6.9], 0.22, 0.08, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.2, 0.03, 4.8], [1.15, 0.02, 6.3], [3.3, 0.0, 6.2], [3.3, -0.01, 6.9], 0.22, 0.08, [0, 1, 0], 0, 5);
 
-  // Tall upright slightly-canted twin tails.
-  m.addSolidSlab(
-    [-1.18, 0.45, 2.8], [-1.72, 3.35, 5.4], [-1.72, 3.35, 6.5], [-1.15, 0.45, 6.1],
-    [-0.90, 0.45, 2.8], [-1.46, 3.35, 5.4], [-1.46, 3.35, 6.5], [-0.88, 0.45, 6.1],
-    0,
-  );
-  m.addSolidSlab(
-    [0.90, 0.45, 2.8], [1.46, 3.35, 5.4], [1.46, 3.35, 6.5], [0.88, 0.45, 6.1],
-    [1.18, 0.45, 2.8], [1.72, 3.35, 5.4], [1.72, 3.35, 6.5], [1.15, 0.45, 6.1],
-    0,
-  );
+  // Tall sculpted airfoil slightly-canted twin tails + dark rudder caps.
+  m.addAirfoilSurface([-1.04, 0.45, 2.8], [-1.02, 0.45, 6.1], [-1.60, 3.38, 5.4], [-1.60, 3.38, 6.5], 0.26, 0.09, [-0.98, 0.18, 0], 0, 5);
+  m.addAirfoilSurface([1.04, 0.45, 2.8], [1.02, 0.45, 6.1], [1.60, 3.38, 5.4], [1.60, 3.38, 6.5], 0.26, 0.09, [0.98, 0.18, 0], 0, 5);
+  m.addBox(-1.60, 3.40, 5.95, 0.08, 0.07, 0.62, 5);
+  m.addBox(1.60, 3.40, 5.95, 0.08, 0.07, 0.62, 5);
 
-  // Narrow close-set twin vectoring nozzles.
-  m.addCylinder(-0.74, 0.0, 2.0, 5.7, 0.68, 0.60, 14, 0);
-  m.addCylinder(0.74, 0.0, 2.0, 5.7, 0.68, 0.60, 14, 0);
-  m.addCylinder(-0.74, 0.0, 5.6, 6.75, 0.56, 0.44, 14, 2);
-  m.addCylinder(0.74, 0.0, 5.6, 6.75, 0.56, 0.44, 14, 2);
+  // Narrow close-set twin nacelles + 14-petal detailed vectoring exhaust nozzles!
+  m.addCylinder(-0.74, 0.0, 2.0, 5.7, 0.66, 0.59, 14, 0);
+  m.addCylinder(0.74, 0.0, 2.0, 5.7, 0.66, 0.59, 14, 0);
+  m.addDetailedNozzle(-0.74, 0.0, 5.56, 6.72, 0.57, 0.44, 14);
+  m.addDetailedNozzle(0.74, 0.0, 5.56, 6.72, 0.57, 0.44, 14);
   return m.build();
 }
 
 /**
  * ST-10 TITAN — Original heavy twin-boom close-air-support attacker (facing -Z).
- * Wide straight high-lift wings, protruding 30mm rotary nose cannon, massive high-mounted
- * twin turbofan engine pods behind the wings, and iconic twin vertical H-tail fins!
+ * Armored nose with dark radome & multi-barrel rotary cannon housing, smoked armored canopy
+ * over cockpit tub, wide straight high-lift airfoil wings (16.4m span!), twin high-mounted
+ * turbofan pods with dark intake hubs & 16-petal exhaust nozzles, and sculpted H-tail fins!
  */
 export function buildStrike10Mesh(): ProceduralMesh {
   const m = new MeshBuilder();
 
-  // Armored chunky fuselage with blunt rounded radome.
+  // Armored chunky fuselage with matte dark blunt radome & side armor cheeks.
   m.addSmoothLoft([
-    { z: -8.6, rx: 0.25, ryTop: 0.24, ryBot: 0.22, cy: -0.05 },
-    { z: -7.4, rx: 0.72, ryTop: 0.60, ryBot: 0.58, cy: 0.0 },
-    { z: -4.2, rx: 1.05, ryTop: 0.85, ryBot: 0.72, cy: 0.05 },
-    { z: 0.2, rx: 1.24, ryTop: 0.90, ryBot: 0.76, cy: 0.05 },
-    { z: 3.8, rx: 1.02, ryTop: 0.78, ryBot: 0.64, cy: 0.08 },
-    { z: 6.2, rx: 0.68, ryTop: 0.58, ryBot: 0.45, cy: 0.14 },
-  ], 14, 0);
+    { z: -8.65, rx: 0.22, ryTop: 0.22, ryBot: 0.20, cy: -0.05, matId: 5 },
+    { z: -7.5, rx: 0.72, ryTop: 0.58, ryBot: 0.56, cy: 0.0, matId: 5 },
+    { z: -7.2, rx: 0.76, ryTop: 0.61, ryBot: 0.58, cy: 0.0, matId: 0 },
+    { z: -4.2, rx: 1.08, ryTop: 0.84, ryBot: 0.72, cy: 0.05 },
+    { z: 0.2, rx: 1.26, ryTop: 0.88, ryBot: 0.76, cy: 0.05 },
+    { z: 3.8, rx: 1.02, ryTop: 0.76, ryBot: 0.64, cy: 0.08 },
+    { z: 6.2, rx: 0.68, ryTop: 0.56, ryBot: 0.44, cy: 0.14 },
+  ], 16, 0);
+  // Subtle dark spine deck plating readable from chase cam.
+  m.addBox(0, 0.90, 2.2, 0.48, 0.03, 1.45, 5);
 
-  // Iconic protruding 30mm rotary cannon barrel under the nose!
-  m.addCylinder(0, -0.35, -10.3, -8.3, 0.14, 0.18, 10, 2);
+  // Clustered multi-barrel 30mm rotary nose cannon under the armored chin!
+  m.addCylinder(0, -0.35, -8.9, -8.1, 0.24, 0.28, 10, 5);
+  m.addCylinder(0, -0.28, -10.35, -8.6, 0.06, 0.06, 8, 2);
+  m.addCylinder(-0.08, -0.40, -10.35, -8.6, 0.06, 0.06, 8, 2);
+  m.addCylinder(0.08, -0.40, -10.35, -8.6, 0.06, 0.06, 8, 2);
 
-  // Tall armored glass bubble canopy.
+  // Recessed armored cockpit tub + headrest + smoked glass bubble canopy.
+  m.addBox(0, 0.76, -2.9, 0.50, 0.16, 1.8, 6);
+  m.addBox(0, 1.12, -2.35, 0.22, 0.28, 0.16, 6);
+  m.addBox(0, 0.86, -4.75, 0.34, 0.10, 0.48, 5);
   m.addSmoothLoft([
-    { z: -5.4, rx: 0.22, ryTop: 0.22, ryBot: 0.08, cy: 0.76 },
-    { z: -3.8, rx: 0.66, ryTop: 0.82, ryBot: 0.10, cy: 0.88 },
-    { z: -2.0, rx: 0.64, ryTop: 0.80, ryBot: 0.10, cy: 0.88 },
-    { z: -0.4, rx: 0.36, ryTop: 0.42, ryBot: 0.08, cy: 0.82 },
-  ], 12, 1);
-  m.addBeam([-0.62, 0.86, -3.7], [0, 1.66, -3.65], 0.06, 2);
-  m.addBeam([0, 1.66, -3.65], [0.62, 0.86, -3.7], 0.06, 2);
+    { z: -5.4, rx: 0.22, ryTop: 0.20, ryBot: 0.06, cy: 0.76 },
+    { z: -3.8, rx: 0.64, ryTop: 0.80, ryBot: 0.08, cy: 0.88 },
+    { z: -2.0, rx: 0.62, ryTop: 0.78, ryBot: 0.08, cy: 0.88 },
+    { z: -0.4, rx: 0.34, ryTop: 0.40, ryBot: 0.06, cy: 0.82 },
+  ], 14, 1);
+  m.addBeam([-0.60, 0.86, -3.7], [0, 1.66, -3.65], 0.06, 5);
+  m.addBeam([0, 1.66, -3.65], [0.60, 0.86, -3.7], 0.06, 5);
 
-  // HUGE straight unswept high-lift wings (16.4m wingspan — unmistakably heavy!).
-  m.addSolidSlab(
-    [-1.1, 0.22, -1.0], [-8.2, 0.18, -0.75], [-8.2, 0.16, 2.25], [-1.1, 0.22, 2.65],
-    [-1.1, -0.24, -1.0], [-8.2, -0.14, -0.75], [-8.2, -0.14, 2.25], [-1.1, -0.24, 2.65],
-    0,
-  );
-  m.addSolidSlab(
-    [1.1, 0.22, -1.0], [1.1, 0.22, 2.65], [8.2, 0.16, 2.25], [8.2, 0.18, -0.75],
-    [1.1, -0.24, -1.0], [1.1, -0.24, 2.65], [8.2, -0.14, 2.25], [8.2, -0.14, -0.75],
-    0,
-  );
+  // WIDE straight unswept high-lift airfoil wings (16.4m span!) + dark leading-edge cuffs & flap lines!
+  m.addAirfoilSurface([-1.1, 0.02, -1.0], [-1.1, 0.0, 2.65], [-8.2, 0.02, -0.75], [-8.2, 0.0, 2.25], 0.48, 0.26, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([1.1, 0.02, -1.0], [1.1, 0.0, 2.65], [8.2, 0.02, -0.75], [8.2, 0.0, 2.25], 0.48, 0.26, [0, 1, 0], 0, 5);
+  m.addBox(-4.65, 0.14, 1.85, 3.1, 0.025, 0.07, 5);
+  m.addBox(4.65, 0.14, 1.85, 3.1, 0.025, 0.07, 5);
+
   // Wingtip drooped nav fairings & strobes.
-  m.addBox(-8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 2);
-  m.addBox(8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 2);
-  m.addBox(-8.44, 0.04, 0.75, 0.10, 0.12, 0.45, 3);
-  m.addBox(8.44, 0.04, 0.75, 0.10, 0.12, 0.45, 4);
+  m.addBox(-8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 5);
+  m.addBox(8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 5);
+  m.addBox(-8.44, 0.04, 0.75, 0.10, 0.12, 0.42, 3);
+  m.addBox(8.44, 0.04, 0.75, 0.10, 0.12, 0.42, 4);
 
-  // 6 heavy underwing bomb/missile pylons!
+  // 6 heavy underwing ordnance pylons.
   for (const px of [-2.8, -4.6, -6.3, 2.8, 4.6, 6.3]) {
-    m.addBox(px, -0.34, 0.85, 0.11, 0.24, 1.15, 2);
+    m.addBox(px, -0.34, 0.85, 0.11, 0.22, 1.15, 5);
   }
 
-  // Twin MASSIVE high-mounted dorsal turbofan engine pods behind the wings!
+  // Twin MASSIVE high-mounted dorsal turbofan pods with dark intake ducts, fan hubs & 16-petal exhausts!
   for (const ex of [-1.85, 1.85]) {
-    m.addBox(ex * 0.65, 0.92, 3.0, 0.42, 0.22, 0.9, 2); // Mounting pylon strut
-    m.addCylinder(ex, 1.32, 1.5, 5.5, 0.92, 0.86, 16, 0); // Engine cowling
-    m.addCylinder(ex, 1.32, 1.25, 1.55, 0.84, 0.92, 16, 2); // Dark intake lip ring
-    m.addCylinder(ex, 1.32, 5.4, 6.25, 0.80, 0.62, 16, 2); // Burnt titanium exhaust
+    const sgn = Math.sign(ex);
+    // Streamlined angled pylon strut connecting pod cleanly to fuselage.
+    m.addAirfoilSurface([sgn * 0.92, 0.56, 2.1], [sgn * 0.92, 0.56, 4.0], [ex, 1.04, 2.2], [ex, 1.04, 4.0], 0.24, 0.20, [0, 1, 0], 5);
+    m.addCylinder(ex, 1.32, 1.48, 5.45, 0.92, 0.85, 18, 0); // Painted turbofan cowling
+    m.addCylinder(ex, 1.32, 1.24, 1.54, 0.82, 0.92, 18, 2); // Metallic intake lip ring
+    m.addCylinder(ex, 1.32, 1.32, 2.35, 0.76, 0.72, 16, 6); // Dark hollow intake tunnel
+    m.addCylinder(ex, 1.32, 1.58, 2.10, 0.04, 0.24, 10, 2); // Metallic turbofan spinner cone
+    m.addDetailedNozzle(ex, 1.32, 5.38, 6.26, 0.82, 0.62, 16); // Detailed 16-petal exhaust!
   }
 
-  // Wide straight horizontal H-tail stabilizer.
-  m.addSolidSlab(
-    [-0.5, 0.36, 4.9], [-4.45, 0.34, 4.95], [-4.45, 0.32, 6.85], [-0.5, 0.34, 6.75],
-    [-0.5, 0.08, 4.9], [-4.45, 0.10, 4.95], [-4.45, 0.10, 6.85], [-0.5, 0.08, 6.75],
-    0,
-  );
-  m.addSolidSlab(
-    [0.5, 0.36, 4.9], [0.5, 0.34, 6.75], [4.45, 0.32, 6.85], [4.45, 0.34, 4.95],
-    [0.5, 0.08, 4.9], [0.5, 0.08, 6.75], [4.45, 0.10, 6.85], [4.45, 0.10, 4.95],
-    0,
-  );
-  // Iconic twin upright H-tail vertical fins perched at outer stabilizer tips!
-  for (const fx of [-4.45, 4.45]) {
-    m.addBox(fx, 1.55, 5.9, 0.16, 1.48, 1.05, 0);
-    m.addBox(fx, 3.06, 5.9, 0.14, 0.10, 0.95, 2);
-  }
+  // Wide straight airfoil horizontal H-tail stabilizer.
+  m.addAirfoilSurface([-0.5, 0.22, 4.9], [-0.5, 0.20, 6.75], [-4.45, 0.22, 4.95], [-4.45, 0.20, 6.85], 0.28, 0.22, [0, 1, 0], 0, 5);
+  m.addAirfoilSurface([0.5, 0.22, 4.9], [0.5, 0.20, 6.75], [4.45, 0.22, 4.95], [4.45, 0.20, 6.85], 0.28, 0.22, [0, 1, 0], 0, 5);
+
+  // Sculpted tapered airfoil twin upright H-tail vertical fins (replaces plain rectangles!).
+  m.addAirfoilSurface([-4.45, 0.14, 4.9], [-4.45, 0.14, 6.95], [-4.45, 3.08, 5.35], [-4.45, 3.08, 6.75], 0.28, 0.12, [-1, 0, 0], 0, 5);
+  m.addAirfoilSurface([4.45, 0.14, 4.9], [4.45, 0.14, 6.95], [4.45, 3.08, 5.35], [4.45, 3.08, 6.75], 0.28, 0.12, [1, 0, 0], 0, 5);
+  m.addBox(-4.45, 3.12, 6.05, 0.10, 0.08, 0.72, 5);
+  m.addBox(4.45, 3.12, 6.05, 0.10, 0.08, 0.72, 5);
   return m.build();
 }
 

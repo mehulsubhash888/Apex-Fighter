@@ -90,6 +90,16 @@ describe('High-detail Option A procedural meshes and PBR textures', () => {
     expect(s.tris).not.toBe(r.tris);
     expect(s.tris).not.toBe(v.tris);
 
+    // Every jet carries painted airframe (0), smoked canopy (1), titanium nozzles (2),
+    // matte charcoal radome/RAM trim (5), and recessed dark cockpit/throat (6).
+    for (const mesh of [kestrel, dagger, strike]) {
+      const mats = new Set<number>();
+      for (let i = 8; i < mesh.vertices.length; i += 9) mats.add(mesh.vertices[i] ?? -1);
+      for (const reqMat of [0, 1, 2, 3, 4, 5, 6]) {
+        expect(mats.has(reqMat)).toBe(true);
+      }
+    }
+
     for (const mesh of [dagger, strike]) {
       const maxVert = mesh.vertices.length / mesh.floatStride;
       expect(mesh.indices.length % 3).toBe(0);

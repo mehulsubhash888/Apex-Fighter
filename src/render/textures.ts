@@ -133,9 +133,10 @@ export function bakeTerrainNormalTexture(size = 512): Uint8Array {
 }
 
 /**
- * High-detail 512px tactical 5th-gen fighter skin:
- * RGB = recessed stealth panel seams, tonal panel variation, rivets, soot streaks, RAM edge trim.
- * A   = surface roughness modulation (matte composite panels vs glossier seams/trim).
+ * High-detail 512px tactical matte fighter skin:
+ * RGB = subtle asymmetric aerospace panel tonal shifts, fine recessed hairline seams,
+ * micro-rivets, and aft engine oil/exhaust weathering (NO noisy checkerboard or chalk stripes!).
+ * A   = satin-matte composite paint roughness [0.48..0.74] so jets look painted, not plastic.
  */
 export function bakeJetSkinTexture(size = 512): Uint8Array {
   const out = new Uint8Array(size * size * 4);
@@ -143,49 +144,47 @@ export function bakeJetSkinTexture(size = 512): Uint8Array {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const camo = periodicFbm(u, v, 5, 4, 307);
-      const cellX = Math.floor(u * 10);
-      const cellY = Math.floor(v * 8);
-      // Distinct per-panel tonal variation (modern twin-tail stealth skin look).
-      const panelVar = (hash2Periodic(cellX, cellY, 32, 353) - 0.5) * 0.14;
-      let shade = 0.78 + (camo - 0.5) * 0.20 + panelVar;
-      let rough = 0.42 + (camo - 0.5) * 0.14;
+      const macro = periodicFbm(u, v, 4, 4, 307);
+      const cellX = Math.floor(u * 6);
+      const cellY = Math.floor(v * 6);
+      // Subtle realistic per-panel matte tonal variation (±5.5% rather than noisy contrast).
+      const panelVar = (hash2Periodic(cellX, cellY, 24, 353) - 0.5) * 0.11;
+      let shade = 0.84 + (macro - 0.5) * 0.12 + panelVar;
+      let rough = 0.56 + (macro - 0.5) * 0.14;
 
-      // Primary recessed panel lines + secondary inspection hatches.
-      const fx = (u * 10) % 1;
-      const fy = (v * 8) % 1;
-      const seamPrimary = fx < 0.018 || fx > 0.982 || fy < 0.02 || fy > 0.98;
-      const sawTooth = Math.abs(((u * 16 + Math.abs(fy - 0.5) * 0.8) % 1) - 0.5) < 0.022 && v > 0.22 && v < 0.78;
-      if (seamPrimary || sawTooth) {
-        shade *= 0.54;
-        rough = 0.68;
+      // Delicate staggered aerospace panel seams + recessed access hatch lines.
+      const stagger = cellY % 2 === 0 ? 0 : 0.42;
+      const fx = ((u * 6) + stagger) % 1;
+      const fy = (v * 6) % 1;
+      const seamPrimary = fx < 0.012 || fx > 0.988 || fy < 0.012 || fy > 0.988;
+      // Subtle angled stealth saw-tooth access panel near midsection.
+      const hatch =
+        Math.abs(((u * 8 + Math.abs(fy - 0.5) * 0.55) % 1) - 0.5) < 0.010 &&
+        v > 0.28 && v < 0.72;
+      if (seamPrimary || hatch) {
+        shade *= 0.72;
+        rough = 0.72;
       }
 
-      // Micro rivet rows flanking panel edges.
-      const nearBorder = (fx > 0.032 && fx < 0.055) || (fx > 0.945 && fx < 0.968);
-      const rivetPulse = Math.abs(((v * 64) % 1) - 0.5) < 0.18;
-      if (nearBorder && rivetPulse) shade *= 0.84;
+      // Very fine micro-fastener dots flanking primary panel lines.
+      const nearBorder = (fx > 0.024 && fx < 0.042) || (fx > 0.958 && fx < 0.976);
+      const rivetPulse = Math.abs(((v * 48) % 1) - 0.5) < 0.15;
+      if (nearBorder && rivetPulse) shade *= 0.90;
 
-      // High-contrast RAM (Radar Absorbent Material) pale bevel tape along edges.
-      const ramTape = (v > 0.08 && v < 0.115) || (v > 0.885 && v < 0.92);
-      if (ramTape) {
-        shade = Math.min(0.96, shade * 1.18);
-        rough = 0.56;
-      }
+      // Soft aerodynamic exhaust grime / hydraulic streaking toward aft (+v).
+      const streakNoise = periodicNoise(u, v * 0.30, 18, 419);
+      const soot = Math.max(0, streakNoise - 0.58) * Math.max(0, v - 0.25) * 0.42;
+      shade = Math.max(0.32, shade - soot);
 
-      // Subtle aerodynamic soot / hydraulic streaking trailing aft (+v).
-      const streakNoise = periodicNoise(u, v * 0.25, 24, 419);
-      const soot = Math.max(0, streakNoise - 0.62) * Math.max(0, v - 0.3) * 0.75;
-      shade = Math.max(0.18, shade - soot);
-
-      const grain = (hash2Periodic(x, y, size, 401) - 0.5) * 0.045;
-      const val = clamp(shade + grain, 0.16, 0.98);
+      // Subtle micro surface grain keeps matte paint from looking flat/plastic up close.
+      const grain = (hash2Periodic(x, y, size, 401) - 0.5) * 0.035;
+      const val = clamp(shade + grain, 0.26, 0.96);
 
       const dst = (y * size + x) * 4;
-      out[dst + 0] = Math.round(val * 242);
-      out[dst + 1] = Math.round(val * 248);
-      out[dst + 2] = Math.round(val * 255);
-      out[dst + 3] = Math.round(clamp(rough, 0.15, 0.95) * 255);
+      out[dst + 0] = Math.round(val * 244);
+      out[dst + 1] = Math.round(val * 247);
+      out[dst + 2] = Math.round(val * 252);
+      out[dst + 3] = Math.round(clamp(rough, 0.46, 0.76) * 255);
     }
   }
   return out;

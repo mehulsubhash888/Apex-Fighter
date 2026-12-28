@@ -195,21 +195,27 @@ export class HangarPreviewRenderer {
         : 0;
 
       const matId = verts[i0 + 8] ?? 0;
-      let br = livery.rgb[0] * 1.45;
-      let bgc = livery.rgb[1] * 1.45;
-      let bb = livery.rgb[2] * 1.45;
+      let br = livery.rgb[0] * 1.38;
+      let bgc = livery.rgb[1] * 1.38;
+      let bb = livery.rgb[2] * 1.38;
       if (matId > 0.5 && matId < 1.5) {
-        br = 0.96; bgc = 0.74; bb = 0.28; // Gold canopy
-      } else if (matId >= 1.5 && matId <= 2.5) {
-        br = 0.20; bgc = 0.23; bb = 0.28; // Burnt titanium nozzles/rails
-      } else if (matId > 2.5 && matId <= 3.5) {
-        br = 1.0; bgc = 0.18; bb = 0.18; // Port strobe
-      } else if (matId > 3.5) {
-        br = 0.18; bgc = 1.0; bb = 0.36; // Starboard strobe
+        br = 0.08; bgc = 0.12; bb = 0.18; // Dark smoked reflective canopy glass
+      } else if (matId >= 1.5 && matId < 2.5) {
+        br = 0.22; bgc = 0.24; bb = 0.30; // Heat-treated titanium nozzles & rails
+      } else if (matId >= 2.5 && matId < 3.5) {
+        br = 0.95; bgc = 0.18; bb = 0.16; // Port strobe
+      } else if (matId >= 3.5 && matId < 4.5) {
+        br = 0.18; bgc = 0.95; bb = 0.34; // Starboard strobe
+      } else if (matId >= 4.5 && matId < 5.5) {
+        br = 0.13; bgc = 0.15; bb = 0.18; // Matte charcoal radome & RAM cuffs
+      } else if (matId >= 5.5) {
+        br = 0.03; bgc = 0.035; bb = 0.045; // Dark cockpit tub / exhaust throat
       }
-      const litR = Math.min(255, Math.round((br * (0.28 + 0.95 * ndotl) + spec) * 255));
-      const litG = Math.min(255, Math.round((bgc * (0.28 + 0.95 * ndotl) + spec) * 255));
-      const litB = Math.min(255, Math.round((bb * (0.34 + 0.95 * ndotl) + spec) * 255));
+      const isGlass = matId > 0.5 && matId < 1.5;
+      const specMul = isGlass ? 0.85 : matId >= 4.5 ? 0.0 : 0.28;
+      const litR = Math.min(255, Math.round((br * (0.30 + 0.90 * ndotl) + spec * specMul) * 255));
+      const litG = Math.min(255, Math.round((bgc * (0.30 + 0.90 * ndotl) + spec * specMul) * 255));
+      const litB = Math.min(255, Math.round((bb * (0.35 + 0.90 * ndotl) + spec * specMul) * 255));
 
       let item = this.triPool[count];
       if (!item) {
