@@ -329,6 +329,187 @@ export function buildUnderwingMissileMesh(): ProceduralMesh {
   return m.build();
 }
 
+/**
+ * VIPER-47 DAGGER — Original forward-swept high-agility interceptor silhouette (facing -Z).
+ * Unmistakable forward-swept main wings, front maneuvering canards, needle radome,
+ * sleek high-aspect twin tails, and narrow twin turbofan exhausts!
+ */
+export function buildViper47Mesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+
+  // Longer, slimmer needle-nose interceptor fuselage.
+  m.addSmoothLoft([
+    { z: -10.8, rx: 0.05, ryTop: 0.05, ryBot: 0.05, cy: 0.04 },
+    { z: -8.6, rx: 0.34, ryTop: 0.28, ryBot: 0.24, cy: 0.05 },
+    { z: -6.2, rx: 0.72, ryTop: 0.52, ryBot: 0.42, cy: 0.08 },
+    { z: -3.4, rx: 1.15, ryTop: 0.68, ryBot: 0.48, cy: 0.10 },
+    { z: 0.4, rx: 1.92, ryTop: 0.74, ryBot: 0.52, cy: 0.08 },
+    { z: 3.6, rx: 1.88, ryTop: 0.70, ryBot: 0.48, cy: 0.06 },
+    { z: 5.9, rx: 1.48, ryTop: 0.54, ryBot: 0.38, cy: 0.04 },
+  ], 14, 0);
+
+  // Prominent dorsal ridge fairing.
+  m.addSmoothLoft([
+    { z: -1.4, rx: 0.56, ryTop: 0.44, ryBot: 0.08, cy: 0.74 },
+    { z: 2.2, rx: 0.68, ryTop: 0.38, ryBot: 0.08, cy: 0.72 },
+    { z: 5.6, rx: 0.32, ryTop: 0.18, ryBot: 0.05, cy: 0.58 },
+  ], 8, 0);
+
+  // Sleek tinted-gold canopy + titanium arch.
+  m.addSmoothLoft([
+    { z: -5.8, rx: 0.16, ryTop: 0.14, ryBot: 0.06, cy: 0.58 },
+    { z: -4.2, rx: 0.62, ryTop: 0.68, ryBot: 0.08, cy: 0.72 },
+    { z: -2.4, rx: 0.68, ryTop: 0.80, ryBot: 0.10, cy: 0.74 },
+    { z: -0.6, rx: 0.48, ryTop: 0.48, ryBot: 0.08, cy: 0.70 },
+  ], 12, 1);
+  m.addBeam([-0.60, 0.70, -4.1], [0, 1.38, -4.0], 0.05, 2);
+  m.addBeam([0, 1.38, -4.0], [0.60, 0.70, -4.1], 0.05, 2);
+
+  // Front maneuvering CANARDS (major silhouette signature!).
+  m.addSolidSlab(
+    [-1.05, 0.18, -5.6], [-3.55, 0.06, -3.5], [-3.55, 0.04, -2.5], [-1.15, 0.16, -3.4],
+    [-1.05, -0.06, -5.6], [-3.55, -0.04, -3.5], [-3.55, -0.04, -2.5], [-1.15, -0.06, -3.4],
+    0,
+  );
+  m.addSolidSlab(
+    [1.05, 0.18, -5.6], [1.15, 0.16, -3.4], [3.55, 0.04, -2.5], [3.55, 0.06, -3.5],
+    [1.05, -0.06, -5.6], [1.15, -0.06, -3.4], [3.55, -0.04, -2.5], [3.55, -0.04, -3.5],
+    0,
+  );
+
+  // Aggressive FORWARD-SWEPT main wings (tips sweep far forward to z = -2.6m!).
+  m.addSolidSlab(
+    [-1.65, 0.22, 0.6], [-7.25, 0.10, -2.5], [-7.25, 0.08, -0.6], [-1.55, 0.20, 4.4],
+    [-1.65, -0.14, 0.6], [-7.25, -0.05, -2.5], [-7.25, -0.05, -0.6], [-1.55, -0.14, 4.4],
+    0,
+  );
+  m.addSolidSlab(
+    [1.65, 0.22, 0.6], [1.55, 0.20, 4.4], [7.25, 0.08, -0.6], [7.25, 0.10, -2.5],
+    [1.65, -0.14, 0.6], [1.55, -0.14, 4.4], [7.25, -0.05, -0.6], [7.25, -0.05, -2.5],
+    0,
+  );
+  // Dark wingtip missiles/rails & navigation strobes.
+  m.addBox(-7.32, 0.02, -1.55, 0.10, 0.10, 1.35, 2);
+  m.addBox(7.32, 0.02, -1.55, 0.10, 0.10, 1.35, 2);
+  m.addBox(-7.44, 0.03, -1.55, 0.08, 0.10, 0.42, 3);
+  m.addBox(7.44, 0.03, -1.55, 0.08, 0.10, 0.42, 4);
+
+  // Underwing dark intake pods.
+  m.addBox(-1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 2);
+  m.addBox(1.42, -0.22, -1.6, 0.44, 0.26, 2.2, 2);
+
+  // Compact aft stabilators.
+  m.addSolidSlab(
+    [-1.2, 0.14, 4.8], [-3.3, 0.05, 6.2], [-3.3, 0.04, 6.9], [-1.15, 0.12, 6.3],
+    [-1.2, -0.08, 4.8], [-3.3, -0.05, 6.2], [-3.3, -0.05, 6.9], [-1.15, -0.08, 6.3],
+    0,
+  );
+  m.addSolidSlab(
+    [1.2, 0.14, 4.8], [1.15, 0.12, 6.3], [3.3, 0.04, 6.9], [3.3, 0.05, 6.2],
+    [1.2, -0.08, 4.8], [1.15, -0.08, 6.3], [3.3, -0.05, 6.9], [3.3, -0.05, 6.2],
+    0,
+  );
+
+  // Tall upright slightly-canted twin tails.
+  m.addSolidSlab(
+    [-1.18, 0.45, 2.8], [-1.72, 3.35, 5.4], [-1.72, 3.35, 6.5], [-1.15, 0.45, 6.1],
+    [-0.90, 0.45, 2.8], [-1.46, 3.35, 5.4], [-1.46, 3.35, 6.5], [-0.88, 0.45, 6.1],
+    0,
+  );
+  m.addSolidSlab(
+    [0.90, 0.45, 2.8], [1.46, 3.35, 5.4], [1.46, 3.35, 6.5], [0.88, 0.45, 6.1],
+    [1.18, 0.45, 2.8], [1.72, 3.35, 5.4], [1.72, 3.35, 6.5], [1.15, 0.45, 6.1],
+    0,
+  );
+
+  // Narrow close-set twin vectoring nozzles.
+  m.addCylinder(-0.74, 0.0, 2.0, 5.7, 0.68, 0.60, 14, 0);
+  m.addCylinder(0.74, 0.0, 2.0, 5.7, 0.68, 0.60, 14, 0);
+  m.addCylinder(-0.74, 0.0, 5.6, 6.75, 0.56, 0.44, 14, 2);
+  m.addCylinder(0.74, 0.0, 5.6, 6.75, 0.56, 0.44, 14, 2);
+  return m.build();
+}
+
+/**
+ * STRIKE-10 TITAN — Original heavy twin-boom close-air-support attacker (facing -Z).
+ * Wide straight high-lift wings, protruding 30mm rotary nose cannon, massive high-mounted
+ * twin turbofan engine pods behind the wings, and iconic twin vertical H-tail fins!
+ */
+export function buildStrike10Mesh(): ProceduralMesh {
+  const m = new MeshBuilder();
+
+  // Armored chunky fuselage with blunt rounded radome.
+  m.addSmoothLoft([
+    { z: -8.6, rx: 0.25, ryTop: 0.24, ryBot: 0.22, cy: -0.05 },
+    { z: -7.4, rx: 0.72, ryTop: 0.60, ryBot: 0.58, cy: 0.0 },
+    { z: -4.2, rx: 1.05, ryTop: 0.85, ryBot: 0.72, cy: 0.05 },
+    { z: 0.2, rx: 1.24, ryTop: 0.90, ryBot: 0.76, cy: 0.05 },
+    { z: 3.8, rx: 1.02, ryTop: 0.78, ryBot: 0.64, cy: 0.08 },
+    { z: 6.2, rx: 0.68, ryTop: 0.58, ryBot: 0.45, cy: 0.14 },
+  ], 14, 0);
+
+  // Iconic protruding 30mm rotary cannon barrel under the nose!
+  m.addCylinder(0, -0.35, -10.3, -8.3, 0.14, 0.18, 10, 2);
+
+  // Tall armored glass bubble canopy.
+  m.addSmoothLoft([
+    { z: -5.4, rx: 0.22, ryTop: 0.22, ryBot: 0.08, cy: 0.76 },
+    { z: -3.8, rx: 0.66, ryTop: 0.82, ryBot: 0.10, cy: 0.88 },
+    { z: -2.0, rx: 0.64, ryTop: 0.80, ryBot: 0.10, cy: 0.88 },
+    { z: -0.4, rx: 0.36, ryTop: 0.42, ryBot: 0.08, cy: 0.82 },
+  ], 12, 1);
+  m.addBeam([-0.62, 0.86, -3.7], [0, 1.66, -3.65], 0.06, 2);
+  m.addBeam([0, 1.66, -3.65], [0.62, 0.86, -3.7], 0.06, 2);
+
+  // HUGE straight unswept high-lift wings (16.4m wingspan — unmistakably heavy!).
+  m.addSolidSlab(
+    [-1.1, 0.22, -1.0], [-8.2, 0.18, -0.75], [-8.2, 0.16, 2.25], [-1.1, 0.22, 2.65],
+    [-1.1, -0.24, -1.0], [-8.2, -0.14, -0.75], [-8.2, -0.14, 2.25], [-1.1, -0.24, 2.65],
+    0,
+  );
+  m.addSolidSlab(
+    [1.1, 0.22, -1.0], [1.1, 0.22, 2.65], [8.2, 0.16, 2.25], [8.2, 0.18, -0.75],
+    [1.1, -0.24, -1.0], [1.1, -0.24, 2.65], [8.2, -0.14, 2.25], [8.2, -0.14, -0.75],
+    0,
+  );
+  // Wingtip drooped nav fairings & strobes.
+  m.addBox(-8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 2);
+  m.addBox(8.3, 0.02, 0.75, 0.12, 0.18, 1.4, 2);
+  m.addBox(-8.44, 0.04, 0.75, 0.10, 0.12, 0.45, 3);
+  m.addBox(8.44, 0.04, 0.75, 0.10, 0.12, 0.45, 4);
+
+  // 6 heavy underwing bomb/missile pylons!
+  for (const px of [-2.8, -4.6, -6.3, 2.8, 4.6, 6.3]) {
+    m.addBox(px, -0.34, 0.85, 0.11, 0.24, 1.15, 2);
+  }
+
+  // Twin MASSIVE high-mounted dorsal turbofan engine pods behind the wings!
+  for (const ex of [-1.85, 1.85]) {
+    m.addBox(ex * 0.65, 0.92, 3.0, 0.42, 0.22, 0.9, 2); // Mounting pylon strut
+    m.addCylinder(ex, 1.32, 1.5, 5.5, 0.92, 0.86, 16, 0); // Engine cowling
+    m.addCylinder(ex, 1.32, 1.25, 1.55, 0.84, 0.92, 16, 2); // Dark intake lip ring
+    m.addCylinder(ex, 1.32, 5.4, 6.25, 0.80, 0.62, 16, 2); // Burnt titanium exhaust
+  }
+
+  // Wide straight horizontal H-tail stabilizer.
+  m.addSolidSlab(
+    [-0.5, 0.36, 4.9], [-4.45, 0.34, 4.95], [-4.45, 0.32, 6.85], [-0.5, 0.34, 6.75],
+    [-0.5, 0.08, 4.9], [-4.45, 0.10, 4.95], [-4.45, 0.10, 6.85], [-0.5, 0.08, 6.75],
+    0,
+  );
+  m.addSolidSlab(
+    [0.5, 0.36, 4.9], [0.5, 0.34, 6.75], [4.45, 0.32, 6.85], [4.45, 0.34, 4.95],
+    [0.5, 0.08, 4.9], [0.5, 0.08, 6.75], [4.45, 0.10, 6.85], [4.45, 0.10, 4.95],
+    0,
+  );
+  // Iconic twin upright H-tail vertical fins perched at outer stabilizer tips!
+  for (const fx of [-4.45, 4.45]) {
+    m.addBox(fx, 1.55, 5.9, 0.16, 1.48, 1.05, 0);
+    m.addBox(fx, 3.06, 5.9, 0.14, 0.10, 0.95, 2);
+  }
+  return m.build();
+}
+
 /** Unit box centered on X/Z, resting on Y in [0, 1] for instanced WFC airbase buildings. */
 export function buildUnitBuildingBox(): ProceduralMesh {
   const m = new MeshBuilder();

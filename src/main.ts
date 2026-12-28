@@ -864,6 +864,7 @@ async function boot(): Promise<void> {
           cameraMode,
           screenShake: world.screenShake,
           liveryIndex: hangar.liveryIndex,
+          aircraftIndex: hangar.aircraftIndex,
           lockedTargetPos,
           stallActive: world.player.alive && world.player.stallActive,
           crashPos: world.crashPos,

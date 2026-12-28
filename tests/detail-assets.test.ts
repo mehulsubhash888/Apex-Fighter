@@ -6,7 +6,9 @@ import {
   buildFighterJetMesh,
   buildOilRigMesh,
   buildRadarDishMesh,
+  buildStrike10Mesh,
   buildUnderwingMissileMesh,
+  buildViper47Mesh,
 } from '../src/render/sceneGeometry';
 import {
   bakeBuildingTexture,
@@ -26,14 +28,12 @@ describe('High-detail Option A procedural meshes and PBR textures', () => {
     for (const tex of [det, nrm, skin, deck, bldg]) {
       expect(tex.length).toBe(64 * 64 * 4);
     }
-    // Verify normal map encodes non-flat tangent slopes & valid AO range.
     let slopeVariance = 0;
     for (let i = 0; i < nrm.length; i += 4) {
       slopeVariance += Math.abs((nrm[i] ?? 128) - 128) + Math.abs((nrm[i + 1] ?? 128) - 128);
       expect(nrm[i + 2] ?? 0).toBeGreaterThanOrEqual(80);
     }
     expect(slopeVariance).toBeGreaterThan(2000);
-    // Deterministic repeat.
     expect(bakeTerrainNormalTexture(32)).toEqual(bakeTerrainNormalTexture(32));
   });
 
@@ -46,16 +46,51 @@ describe('High-detail Option A procedural meshes and PBR textures', () => {
     const boulder = buildBoulderMesh();
     const ord = buildUnderwingMissileMesh();
 
-    // Sculpted jet has smooth lofts, LERX, canopy bow, pylons & twin nozzles (> 600 tris!).
     expect(jet.indices.length / 3).toBeGreaterThan(600);
-    // Carrier includes sponsons, island wings, blast deflectors & 3 parked deck aircraft.
     expect(carrier.indices.length / 3).toBeGreaterThan(200);
-    // Destroyer includes AEGIS bridge, turret barrel, VLS deck & helipad.
     expect(ddg.indices.length / 3).toBeGreaterThan(80);
-    // Oil rig includes X-braced lattice legs, derrick rings, tanks, crane & flare boom.
     expect(rig.indices.length / 3).toBeGreaterThan(250);
 
     for (const mesh of [jet, carrier, ddg, rig, radar, boulder, ord]) {
+      const maxVert = mesh.vertices.length / mesh.floatStride;
+      expect(mesh.indices.length % 3).toBe(0);
+      for (let i = 0; i < mesh.vertices.length; i++) {
+        expect(Number.isFinite(mesh.vertices[i] ?? NaN)).toBe(true);
+      }
+      for (const idx of mesh.indices) {
+        expect(idx).toBeGreaterThanOrEqual(0);
+        expect(idx).toBeLessThan(maxVert);
+      }
+    }
+  });
+
+  it('builds 3 distinctly silhouetted aircraft classes (Raptor, Viper-47 forward-swept, Strike-10 heavy)', () => {
+    const raptor = buildFighterJetMesh();
+    const viper = buildViper47Mesh();
+    const strike = buildStrike10Mesh();
+
+    const measure = (mesh: { readonly vertices: Float32Array; readonly indices: Uint32Array }) => {
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      for (let i = 0; i < mesh.vertices.length; i += 9) {
+        const x = mesh.vertices[i] ?? 0;
+        const z = mesh.vertices[i + 2] ?? 0;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+      }
+      return { halfSpan: maxX, noseZ: minZ, tris: mesh.indices.length / 3 };
+    };
+    const r = measure(raptor);
+    const v = measure(viper);
+    const s = measure(strike);
+
+    expect(v.noseZ).toBeLessThan(r.noseZ - 0.8); // Viper-47 longer needle nose
+    expect(s.halfSpan).toBeGreaterThan(r.halfSpan + 1.2); // Strike-10 wider straight wingspan
+    expect(v.tris).not.toBe(r.tris);
+    expect(s.tris).not.toBe(r.tris);
+    expect(s.tris).not.toBe(v.tris);
+
+    for (const mesh of [viper, strike]) {
       const maxVert = mesh.vertices.length / mesh.floatStride;
       expect(mesh.indices.length % 3).toBe(0);
       for (let i = 0; i < mesh.vertices.length; i++) {

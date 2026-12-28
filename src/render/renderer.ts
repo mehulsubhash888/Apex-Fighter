@@ -27,9 +27,11 @@ import {
   buildRadarDishMesh,
   buildRingGateMesh,
   buildShipWakeMesh,
+  buildStrike10Mesh,
   buildUnderwingMissileMesh,
   buildUnitBuildingBox,
   buildVfxConeMesh,
+  buildViper47Mesh,
 } from './sceneGeometry';
 import entitiesAndVfxWgsl from './shaders/entitiesAndVfx.wgsl?raw';
 import skyAndPostWgsl from './shaders/skyAndPost.wgsl?raw';
@@ -276,6 +278,7 @@ export interface RenderFrameExtra {
   readonly cameraMode: CameraViewMode;
   readonly screenShake: number;
   readonly liveryIndex: number;
+  readonly aircraftIndex?: number | undefined;
   readonly lockedTargetPos: Vec3Tuple | null;
   readonly stallActive: boolean;
   readonly crashPos: Vec3Tuple | null;
@@ -376,9 +379,9 @@ export async function tryCreateApexWebGpuRenderer(
     const clipVB = createBufferWith(clipMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'clip-vb');
     const clipIB = createBufferWith(clipMesh.indices, GPU_BUFFER_USAGE.INDEX, 'clip-ib');
 
-    const jetMesh = buildFighterJetMesh();
-    const jetVB = createBufferWith(jetMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'jet-vb');
-    const jetIB = createBufferWith(jetMesh.indices, GPU_BUFFER_USAGE.INDEX, 'jet-ib');
+    const jetMeshes = [buildFighterJetMesh(), buildViper47Mesh(), buildStrike10Mesh()];
+    const jetVBs = jetMeshes.map((jm, idx) => createBufferWith(jm.vertices, GPU_BUFFER_USAGE.VERTEX, `jet-vb-${idx}`));
+    const jetIBs = jetMeshes.map((jm, idx) => createBufferWith(jm.indices, GPU_BUFFER_USAGE.INDEX, `jet-ib-${idx}`));
 
     const bldgMesh = buildUnitBuildingBox();
     const bldgVB = createBufferWith(bldgMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'bldg-vb');
@@ -954,12 +957,27 @@ export async function tryCreateApexWebGpuRenderer(
         if (radarCount > 0) device.queue.writeBuffer(radarInstBuf, 0, radarInstData, 0, radarCount * 12);
 
         // Update visible underwing AIM-9 / AGM-65 hardpoint ordnance (disappears when fired!).
-        const ordLocalOffsets: readonly [number, number, number, boolean][] = [
-          [-4.6, -0.52, 2.8, false],
-          [4.6, -0.52, 2.8, false],
-          [-3.2, -0.54, 1.5, true],
-          [3.2, -0.54, 1.5, true],
-        ];
+        const playerAirIdx = Math.max(0, Math.min(2, extra.aircraftIndex ?? 0));
+        const ordLocalOffsets: readonly [number, number, number, boolean][] = playerAirIdx === 2
+          ? [
+              [-6.3, -0.62, 0.85, false],
+              [6.3, -0.62, 0.85, false],
+              [-4.6, -0.65, 0.85, true],
+              [4.6, -0.65, 0.85, true],
+            ]
+          : playerAirIdx === 1
+            ? [
+                [-5.0, -0.45, -0.1, false],
+                [5.0, -0.45, -0.1, false],
+                [-3.4, -0.48, 0.7, true],
+                [3.4, -0.48, 0.7, true],
+              ]
+            : [
+                [-4.6, -0.52, 2.8, false],
+                [4.6, -0.52, 2.8, false],
+                [-3.2, -0.54, 1.5, true],
+                [3.2, -0.54, 1.5, true],
+              ];
         const ordActive: boolean[] = [
           (extra.ammoMissiles ?? 0) >= 1,
           (extra.ammoMissiles ?? 0) >= 2,
@@ -1115,10 +1133,19 @@ export async function tryCreateApexWebGpuRenderer(
           hdrPass.setVertexBuffer(0, boulderVB); hdrPass.setVertexBuffer(1, boulderInstBuf); hdrPass.setIndexBuffer(boulderIB, 'uint32');
           hdrPass.drawIndexed(boulderMesh.indices.length, boulders.count);
         }
-        hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0); hdrPass.setVertexBuffer(0, jetVB); hdrPass.setIndexBuffer(jetIB, 'uint32');
+        hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0);
         for (let i = startIdx; i < drawCount; i++) {
+          const e = snapshot.entities[i];
+          // Player uses selected aircraft class (Raptor / Viper-47 forward-swept / Strike-10 heavy twin-boom);
+          // Enemy AI rivals use distinct forward-swept Viper-47 silhouette so they never look like clones!
+          const mIdx = i === 0 ? playerAirIdx : e?.kind === 'drone' ? 1 : 0;
+          const vb = jetVBs[mIdx] ?? jetVBs[0]!;
+          const ib = jetIBs[mIdx] ?? jetIBs[0]!;
+          const jm = jetMeshes[mIdx] ?? jetMeshes[0]!;
+          hdrPass.setVertexBuffer(0, vb);
+          hdrPass.setIndexBuffer(ib, 'uint32');
           hdrPass.setBindGroup(1, jetBG1[i]);
-          hdrPass.drawIndexed(jetMesh.indices.length);
+          hdrPass.drawIndexed(jm.indices.length);
         }
         if (player.alive && extra.cameraMode !== 'cockpit') {
           hdrPass.setVertexBuffer(0, ordVB); hdrPass.setIndexBuffer(ordIB, 'uint32');
@@ -1172,7 +1199,9 @@ export async function tryCreateApexWebGpuRenderer(
       dispose() {
         hdrTex?.destroy(); depthTex?.destroy(); shadowTex.destroy(); terrainTex.destroy(); envTex.destroy(); brdfTex.destroy();
         detailTex.destroy(); terrainNormalTex.destroy(); jetSkinTex.destroy(); buildingTex.destroy(); runwayTex.destroy();
-        clipVB.destroy(); clipIB.destroy(); jetVB.destroy(); jetIB.destroy();
+        clipVB.destroy(); clipIB.destroy();
+        for (const b of jetVBs) b.destroy();
+        for (const b of jetIBs) b.destroy();
         ordVB.destroy(); ordIB.destroy();
         bldgVB.destroy(); bldgIB.destroy(); bldgInstBuf.destroy();
         carrierVB.destroy(); carrierIB.destroy(); carrierInstBuf.destroy();
