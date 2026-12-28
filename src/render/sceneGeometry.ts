@@ -330,11 +330,11 @@ export function buildUnderwingMissileMesh(): ProceduralMesh {
 }
 
 /**
- * VIPER-47 DAGGER — Original forward-swept high-agility interceptor silhouette (facing -Z).
+ * VF-47 DAGGER — Original forward-swept high-agility interceptor silhouette (facing -Z).
  * Unmistakable forward-swept main wings, front maneuvering canards, needle radome,
  * sleek high-aspect twin tails, and narrow twin turbofan exhausts!
  */
-export function buildViper47Mesh(): ProceduralMesh {
+export function buildDagger47Mesh(): ProceduralMesh {
   const m = new MeshBuilder();
 
   // Longer, slimmer needle-nose interceptor fuselage.
@@ -431,7 +431,7 @@ export function buildViper47Mesh(): ProceduralMesh {
 }
 
 /**
- * STRIKE-10 TITAN — Original heavy twin-boom close-air-support attacker (facing -Z).
+ * ST-10 TITAN — Original heavy twin-boom close-air-support attacker (facing -Z).
  * Wide straight high-lift wings, protruding 30mm rotary nose cannon, massive high-mounted
  * twin turbofan engine pods behind the wings, and iconic twin vertical H-tail fins!
  */
@@ -668,7 +668,7 @@ export interface AircraftVfxAnchor {
 
 /**
  * Exact body-space wingtip vortex and engine exhaust anchors per aircraft class:
- * 0 = APEX-22 RAPTOR, 1 = VIPER-47 DAGGER (forward-swept), 2 = STRIKE-10 TITAN (dorsal turbofans).
+ * 0 = AF-22 KESTREL, 1 = VF-47 DAGGER (forward-swept), 2 = ST-10 TITAN (dorsal turbofans).
  */
 export const AIRCRAFT_VFX_ANCHORS: readonly AircraftVfxAnchor[] = [
   {
@@ -763,7 +763,7 @@ export function buildCarrierMesh(): ProceduralMesh {
 
 /**
  * Detailed stealth guided-missile Destroyer (~145 m long, facing -Z, waterline Y=0).
- * Razor clipper bow, AEGIS angled bridge superstructure, forward 5-inch gun turret
+ * Razor clipper bow, phased-array angled bridge superstructure, forward 5-inch gun turret
  * with barrel, VLS launch deck pad, aft helipad, twin funnels, and lattice mast!
  */
 export function buildDestroyerMesh(): ProceduralMesh {
@@ -784,7 +784,7 @@ export function buildDestroyerMesh(): ProceduralMesh {
   );
   m.addBeam([0, 10.6, -44], [0, 12.0, -54], 0.35, 0);
 
-  // Angled AEGIS bridge superstructure.
+  // Angled phased-array bridge superstructure.
   m.addSolidSlab(
     [-6.6, 19.5, -23], [6.6, 19.5, -23], [7.8, 19.5, 19], [-7.8, 19.5, 19],
     [-8.4, 8.6, -27], [8.4, 8.6, -27], [9.2, 8.6, 23], [-9.2, 8.6, 23],

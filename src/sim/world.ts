@@ -1090,7 +1090,7 @@ export class SimulationWorld {
       }
     }
 
-    // Rebuild F-16 / F-18 style priority-ordered Betty warning stack!
+    // Rebuild priority-ordered cockpit voice warning stack!
     const warnings: ActiveWarning[] = [];
     if (this.pullUpWarning) warnings.push({ code: 'PULL_UP', label: 'PULL UP', priority: 1 });
     if (forwardTerrainHit && !this.pullUpWarning) warnings.push({ code: 'TERRAIN', label: 'TERRAIN', priority: 1 });

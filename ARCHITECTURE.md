@@ -1,6 +1,6 @@
-# Project Contrail / APEX-HTML5 — Architecture Plan
+# Apex-Fighter — Architecture Plan
 
-Original browser-playable fighter jet game inspired by *Sky Fighter 3D* (fast arcade-sim sorties, dogfights, naval/ground strikes, hangar upgrades, solo offline + AI waves, and sharded multiplayer behind a clean transport adapter). Built with zero copied assets and zero runtime dependencies to target **Poki** and **CrazyGames**.
+Original browser-playable fighter jet game with fast arcade-sim sorties, dogfights, naval/ground strikes, hangar upgrades, solo offline + AI waves, and sharded multiplayer behind a clean transport adapter. Built with 100% original procedural assets and zero runtime dependencies to target **Poki** and **CrazyGames**.
 
 ## 1. Core Boundaries & Isolation
 - **`shared/` (Single Source of Truth):** Strictly typed versioned contracts — `StateSnapshot.ts`, `TerrainChunkMeta.ts`, `WfcSeedManifest.ts`, and `QualityTier.ts` (`'portal-fast' | 'standard' | 'cinema'`).
@@ -19,11 +19,11 @@ Original browser-playable fighter jet game inspired by *Sky Fighter 3D* (fast ar
 
 ## 3. Portal Compliance Checklist (Poki & CrazyGames)
 - Relative asset paths (`vite.config.ts` `base: './'`), `index.html` at zip root, POSIX `/` zip paths.
-- Packaged build: `apex-html5-crazygames.zip` (`~65.5 kB`, well below 50 MB Basic Launch / 20 MB mobile homepage / 1,500-file limits).
+- Packaged build: `apex-fighter-crazygames.zip` (`~76 kB`, well below 50 MB Basic Launch / 20 MB mobile homepage / 1,500-file limits).
 - 16:9 responsive full-viewport scaling, scroll prevention on `Space` / Arrow keys, gesture-unlocked Web Audio, `try/catch` storage wrapper, no custom fullscreen buttons, zero external ads/logins/network calls during Basic Launch.
 
 ## 4. Phased Status
 1. **Foundation & Contracts (Complete):** Clean Git baseline, 3 rules (13/13 keywords + Portal Build Profile), 5 BOM-free skills, `shared/` contracts + `QualityTier`, `src/platform/` adapters.
-2. **Core Flight, Physics, Ocean Strike & Sunset Canyon (Complete):** Quaternion 6-DOF with stall/induced-drag/G-load/crashes, GPWS/Betty warnings, `ARCADE` & `SIM INVERTED` controls, spring-arm chase / HUD / target-lock / crash cameras, naval fleet + wakes, curved glass HUD, Hangar upgrades & liveries (`createSafeStorage`), WFC airbase with Interior Mapping, AI waves/missiles/gates/flares, procedural audio, muted Edge WebGPU E2E.
+2. **Core Flight, Physics, Ocean Strike & Sunset Canyon (Complete):** Quaternion 6-DOF with stall/induced-drag/G-load/crashes, GPWS/cockpit voice warnings, `ARCADE` & `SIM INVERTED` controls, spring-arm chase / HUD / target-lock / crash cameras, naval fleet + wakes, curved glass HUD, Hangar upgrades & liveries (`createSafeStorage`), WFC airbase with Interior Mapping, AI waves/missiles/gates/flares, procedural audio, muted Edge WebGPU E2E.
 3. **WebGL2 Fallback & Live Portal SDKs (Next):** First-class WebGL2 3D renderer for Firefox/Safari/older mobile, offline-baked erosion/IBL binary packs, and live Poki/CrazyGames SDK hookups for Full Launch.
 4. **Live Multiplayer Relay (Optional):** External WebSocket shard relay speaking `APX2` for internet-wide matchmaking.

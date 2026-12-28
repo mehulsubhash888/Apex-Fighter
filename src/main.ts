@@ -117,7 +117,7 @@ async function buildSortie(
       id: isOcean ? 'base-pacific' : 'base-alpha',
       seed: WORLD_SEED,
       revision: 1,
-      baseName: isOcean ? 'APEX-FLEET' : 'APEX-ALPHA',
+      baseName: isOcean ? 'AF-FLEET' : 'AF-ALPHA',
       gridWidth: 8,
       gridDepth: 8,
       cellSizeMeters: 48,
@@ -127,7 +127,7 @@ async function buildSortie(
 
   const terrainHeightAt = createTerrainHeightSampler(terrain.heights, terrain.size, terrain.meta);
   const world = new SimulationWorld({
-    id: `apex-${mission.id}`,
+    id: `apex-fighter-${mission.id}`,
     seed: WORLD_SEED,
     sortie: mission.sortie,
     missionId: mission.id,
@@ -330,8 +330,8 @@ async function boot(): Promise<void> {
     if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM INVERTED (S=CLIMB)' : 'CONTROLS: ARCADE (W=CLIMB)';
     if (titleCtrlHint) {
       titleCtrlHint.innerHTML = isSim
-        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>C</kbd> Cam</span>'
-        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AIM-9 · <kbd>K</kbd> AGM-65 · <kbd>C</kbd> Cam · <kbd>V</kbd> Lock</span>';
+        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AAM · <kbd>K</kbd> ASM · <kbd>C</kbd> Cam</span>'
+        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Space</kbd> 30mm · <kbd>J</kbd> AAM · <kbd>K</kbd> ASM · <kbd>C</kbd> Cam · <kbd>V</kbd> Lock</span>';
     }
     if (camChip) {
       const lbl = preferredCam === 'cockpit' ? 'HUD' : preferredCam === 'target' ? 'LOCK' : 'CHASE';
@@ -409,7 +409,7 @@ async function boot(): Promise<void> {
       const defs: readonly { key: 'engineLevel' | 'armorLevel' | 'weaponsLevel'; title: string; sub: string }[] = [
         { key: 'engineLevel', title: 'ENGINE THRUST', sub: '+8% thrust & climb energy per level' },
         { key: 'armorLevel', title: 'HULL ARMOR', sub: '+18% flak & missile resistance per level' },
-        { key: 'weaponsLevel', title: 'WEAPONS RACK', sub: '+22% damage & extra AIM/AGM/30mm per level' },
+        { key: 'weaponsLevel', title: 'WEAPONS RACK', sub: '+22% damage & extra AAM/ASM/30mm per level' },
       ];
       for (const d of defs) {
         const lvl = hangar[d.key];

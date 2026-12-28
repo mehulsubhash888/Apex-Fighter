@@ -1,7 +1,7 @@
 {
-  "name": "game",
+  "name": "apex-fighter",
   "version": "1.0.0",
-  "description": "",
+  "description": "Apex-Fighter — original browser 3D air combat game",
   "main": "index.js",
   "scripts": {
     "dev": "vite",

@@ -1,7 +1,7 @@
 import type { WarningCode } from '../sim/worldEvents';
 
 /**
- * Zero-asset procedural Web Audio synthesizer + optional offline OS speech Betty callouts
+ * Zero-asset procedural Web Audio synthesizer + optional offline OS speech warning callouts
  * (strictly no external network requests; safe no-op in headless Node).
  */
 export class JetAudioEngine {
@@ -14,7 +14,7 @@ export class JetAudioEngine {
   private noiseBuf: AudioBuffer | null = null;
   private warnTimer = 0;
   private stallTimer = 0;
-  private bettyCooldowns = new Map<WarningCode, number>();
+  private voiceCooldowns = new Map<WarningCode, number>();
 
   public unlock(): void {
     if (this.ctx || typeof window === 'undefined') return;
@@ -74,9 +74,9 @@ export class JetAudioEngine {
     stallBuffet = false,
   ): void {
     // Decrement per-callout cooldowns.
-    for (const [k, v] of this.bettyCooldowns) {
-      if (v - dtSec <= 0) this.bettyCooldowns.delete(k);
-      else this.bettyCooldowns.set(k, v - dtSec);
+    for (const [k, v] of this.voiceCooldowns) {
+      if (v - dtSec <= 0) this.voiceCooldowns.delete(k);
+      else this.voiceCooldowns.set(k, v - dtSec);
     }
 
     if (!this.ctx || !this.turbineOsc || !this.turbineGain || !this.jetFilter || !this.jetGain) {
@@ -112,27 +112,27 @@ export class JetAudioEngine {
           case 'TERRAIN':
             this.warnTimer = 0.55;
             this.playPullUpWhoop();
-            this.speakBetty(activeWarningCode, activeWarningCode === 'PULL_UP' ? 'Pull up! Pull up!' : 'Terrain! Pull up!');
+            this.speakWarning(activeWarningCode, activeWarningCode === 'PULL_UP' ? 'Pull up! Pull up!' : 'Terrain! Pull up!');
             break;
           case 'STALL':
             this.warnTimer = 0.52;
             this.playBeep(1120, 0.08, 0.055);
-            this.speakBetty(activeWarningCode, 'Stall warning');
+            this.speakWarning(activeWarningCode, 'Stall warning');
             break;
           case 'OVER_G':
             this.warnTimer = 0.45;
             this.playBeep(1640, 0.07, 0.05);
-            this.speakBetty(activeWarningCode, 'Over G');
+            this.speakWarning(activeWarningCode, 'Over G');
             break;
           case 'MISSILE':
             this.warnTimer = 0.22;
             this.playBeep(1920, 0.06, 0.06);
-            this.speakBetty(activeWarningCode, 'Missile');
+            this.speakWarning(activeWarningCode, 'Missile');
             break;
           case 'CRITICAL_HP':
             this.warnTimer = 0.7;
             this.playBeep(820, 0.12, 0.055);
-            this.speakBetty(activeWarningCode, 'Warning, critical damage');
+            this.speakWarning(activeWarningCode, 'Warning, critical damage');
             break;
           case 'OVERSPEED':
             this.warnTimer = 0.48;
@@ -141,7 +141,7 @@ export class JetAudioEngine {
           case 'BINGO_FUEL':
             this.warnTimer = 1.4;
             this.playBeep(660, 0.14, 0.045);
-            this.speakBetty(activeWarningCode, 'Bingo fuel');
+            this.speakWarning(activeWarningCode, 'Bingo fuel');
             break;
           default:
             this.warnTimer = 0.35;
@@ -154,10 +154,10 @@ export class JetAudioEngine {
     }
   }
 
-  /** Optional offline OS SpeechSynthesis "Betty" callout (zero external calls, try/catch safe). */
-  private speakBetty(code: WarningCode, phrase: string): void {
-    if (this.muted || this.bettyCooldowns.has(code) || typeof window === 'undefined') return;
-    this.bettyCooldowns.set(code, 3.6);
+  /** Optional offline OS SpeechSynthesis cockpit warning callout (zero external calls, try/catch safe). */
+  private speakWarning(code: WarningCode, phrase: string): void {
+    if (this.muted || this.voiceCooldowns.has(code) || typeof window === 'undefined') return;
+    this.voiceCooldowns.set(code, 3.6);
     try {
       const synth = (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
       if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;

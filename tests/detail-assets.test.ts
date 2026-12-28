@@ -8,7 +8,7 @@ import {
   buildRadarDishMesh,
   buildStrike10Mesh,
   buildUnderwingMissileMesh,
-  buildViper47Mesh,
+  buildDagger47Mesh,
 } from '../src/render/sceneGeometry';
 import {
   bakeBuildingTexture,
@@ -64,9 +64,9 @@ describe('High-detail Option A procedural meshes and PBR textures', () => {
     }
   });
 
-  it('builds 3 distinctly silhouetted aircraft classes (Raptor, Viper-47 forward-swept, Strike-10 heavy)', () => {
-    const raptor = buildFighterJetMesh();
-    const viper = buildViper47Mesh();
+  it('builds 3 distinctly silhouetted aircraft classes (Kestrel, Dagger forward-swept, Titan heavy)', () => {
+    const kestrel = buildFighterJetMesh();
+    const dagger = buildDagger47Mesh();
     const strike = buildStrike10Mesh();
 
     const measure = (mesh: { readonly vertices: Float32Array; readonly indices: Uint32Array }) => {
@@ -80,17 +80,17 @@ describe('High-detail Option A procedural meshes and PBR textures', () => {
       }
       return { halfSpan: maxX, noseZ: minZ, tris: mesh.indices.length / 3 };
     };
-    const r = measure(raptor);
-    const v = measure(viper);
+    const r = measure(kestrel);
+    const v = measure(dagger);
     const s = measure(strike);
 
-    expect(v.noseZ).toBeLessThan(r.noseZ - 0.8); // Viper-47 longer needle nose
-    expect(s.halfSpan).toBeGreaterThan(r.halfSpan + 1.2); // Strike-10 wider straight wingspan
+    expect(v.noseZ).toBeLessThan(r.noseZ - 0.8); // VF-47 Dagger longer needle nose
+    expect(s.halfSpan).toBeGreaterThan(r.halfSpan + 1.2); // ST-10 Titan wider straight wingspan
     expect(v.tris).not.toBe(r.tris);
     expect(s.tris).not.toBe(r.tris);
     expect(s.tris).not.toBe(v.tris);
 
-    for (const mesh of [viper, strike]) {
+    for (const mesh of [dagger, strike]) {
       const maxVert = mesh.vertices.length / mesh.floatStride;
       expect(mesh.indices.length % 3).toBe(0);
       for (let i = 0; i < mesh.vertices.length; i++) {

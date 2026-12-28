@@ -114,7 +114,7 @@ function drawGlassCrack(
 }
 
 /**
- * Sky Fighter 3D-inspired curved translucent glass combat HUD:
+ * Curved translucent glass combat HUD:
  * - Curved left/right cockpit arcs with chamfered kph & altitude badges + reload gauges
  * - Top-right Heading-Up rotating radar with cyan sweep cone (player arrow fixed UP!)
  * - Red 4-corner ship/jet brackets + gold lock diamond + green gun pip
@@ -509,7 +509,7 @@ export function renderHudOverlay(
   }
   ctx.restore();
 
-  // Priority-Ordered F-16 / F-18 Betty Warning Banner Stack!
+  // Priority-Ordered Cockpit Voice Warning Banner Stack!
   if (meta.activeWarnings.length > 0) {
     ctx.save();
     ctx.textAlign = 'center';
@@ -626,7 +626,7 @@ export function renderHudOverlay(
     ctx.fillRect((nextGate.position[0] - px) * scale - 2.5, (nextGate.position[2] - pz) * scale - 2.5, 5, 5);
   }
 
-  // Naval ships & rigs as crisp RED triangles (exact Sky Fighter 3D look!).
+  // Naval ships & rigs as crisp RED radar triangles.
   const drawTri = (x: number, y: number, sz: number, col: string) => {
     ctx.fillStyle = col;
     ctx.beginPath();

@@ -104,8 +104,8 @@ export interface AircraftClassSpec {
 
 export const AIRCRAFT_CLASSES: readonly AircraftClassSpec[] = [
   {
-    id: 'apex-22',
-    name: 'APEX-22 RAPTOR',
+    id: 'af-22',
+    name: 'AF-22 KESTREL',
     role: 'Air Superiority · Balanced',
     speedStat: 88,
     agilityStat: 84,
@@ -119,9 +119,9 @@ export const AIRCRAFT_CLASSES: readonly AircraftClassSpec[] = [
     defaultLiveryIndex: 0,
   },
   {
-    id: 'viper-47',
-    name: 'VIPER-47 DAGGER',
-    role: 'Interceptor · Extra AIM-9',
+    id: 'vf-47',
+    name: 'VF-47 DAGGER',
+    role: 'Interceptor · Extra AAM',
     speedStat: 95,
     agilityStat: 96,
     armorStat: 66,
@@ -134,9 +134,9 @@ export const AIRCRAFT_CLASSES: readonly AircraftClassSpec[] = [
     defaultLiveryIndex: 1,
   },
   {
-    id: 'strike-10',
-    name: 'STRIKE-10 TITAN',
-    role: 'Fleet Attacker · Heavy AGM',
+    id: 'st-10',
+    name: 'ST-10 TITAN',
+    role: 'Fleet Attacker · Heavy ASM',
     speedStat: 76,
     agilityStat: 72,
     armorStat: 98,
@@ -204,7 +204,7 @@ export interface HangarProgress {
 }
 
 export const LIVERY_PRESETS: readonly { readonly name: string; readonly rgb: readonly [number, number, number]; readonly cost: number }[] = [
-  { name: 'Raptor Grey', rgb: [0.36, 0.40, 0.46], cost: 0 },
+  { name: 'Stealth Grey', rgb: [0.36, 0.40, 0.46], cost: 0 },
   { name: 'Pacific Blue', rgb: [0.18, 0.30, 0.48], cost: 0 },
   { name: 'Sunset Ace', rgb: [0.60, 0.26, 0.14], cost: 0 },
   { name: 'Arctic Stealth', rgb: [0.68, 0.74, 0.80], cost: 0 },

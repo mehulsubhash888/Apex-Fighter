@@ -10,7 +10,7 @@ import { SimulationWorld } from '../src/sim/world';
 import { AIRCRAFT_CLASSES, LIVERY_PRESETS, MISSION_PRESETS } from '../src/sim/worldEvents';
 import { generateErodedTerrainChunk } from '../src/terrain/erosion';
 
-describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes', () => {
+describe('Ocean Strike naval fleet, ASM strike, Hangar upgrades, and meshes', () => {
   it('generates eroded ocean archipelago terrain with waterLevel=90 and islands above sea level', () => {
     const t = generateErodedTerrainChunk({
       id: 'ocean-test',
@@ -40,7 +40,7 @@ describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes',
     expect(t.meta.heightMaxMeters).toBeGreaterThan(150);
   });
 
-  it('spawns naval fleet, moves warships, launches AGM-65, and grants credits & upgrades', () => {
+  it('spawns naval fleet, moves warships, launches ASM, and grants credits & upgrades', () => {
     const world = new SimulationWorld({
       id: 'ocean-combat',
       seed: 99,
@@ -57,7 +57,7 @@ describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes',
     });
     world.applyHangarProgress({
       credits: 0,
-      aircraftIndex: 2, // STRIKE-10 TITAN (+2 bonus AGMs!)
+      aircraftIndex: 2, // ST-10 TITAN (+2 bonus ASMs!)
       engineLevel: 2,
       armorLevel: 1,
       weaponsLevel: 2,

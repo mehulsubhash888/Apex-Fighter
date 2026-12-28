@@ -32,7 +32,7 @@ import {
   buildUnderwingMissileMesh,
   buildUnitBuildingBox,
   buildVfxConeMesh,
-  buildViper47Mesh,
+  buildDagger47Mesh,
 } from './sceneGeometry';
 import entitiesAndVfxWgsl from './shaders/entitiesAndVfx.wgsl?raw';
 import skyAndPostWgsl from './shaders/skyAndPost.wgsl?raw';
@@ -386,7 +386,7 @@ export async function tryCreateApexWebGpuRenderer(
     const clipVB = createBufferWith(clipMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'clip-vb');
     const clipIB = createBufferWith(clipMesh.indices, GPU_BUFFER_USAGE.INDEX, 'clip-ib');
 
-    const jetMeshes = [buildFighterJetMesh(), buildViper47Mesh(), buildStrike10Mesh()];
+    const jetMeshes = [buildFighterJetMesh(), buildDagger47Mesh(), buildStrike10Mesh()];
     const jetVBs = jetMeshes.map((jm, idx) => createBufferWith(jm.vertices, GPU_BUFFER_USAGE.VERTEX, `jet-vb-${idx}`));
     const jetIBs = jetMeshes.map((jm, idx) => createBufferWith(jm.indices, GPU_BUFFER_USAGE.INDEX, `jet-ib-${idx}`));
 
@@ -836,7 +836,7 @@ export async function tryCreateApexWebGpuRenderer(
           desiredFovDeg = clamp(62 + (speedMps - 180) * 0.048 + (player.vfx.afterburner ? 3.5 : 0), 60, 78);
           camInitialized = false;
         } else if (extra.cameraMode === 'target' && extra.lockedTargetPos) {
-          // Ace Combat-style Target Tracking Camera!
+          // Target-tracking camera!
           camQuat.x = player.orientationQuat[0]; camQuat.y = player.orientationQuat[1];
           camQuat.z = player.orientationQuat[2]; camQuat.w = player.orientationQuat[3];
           quatRotateVec3Into([camQuat.x, camQuat.y, camQuat.z, camQuat.w], 0, 0, 1, tmpBack);
@@ -858,7 +858,7 @@ export async function tryCreateApexWebGpuRenderer(
           renderQT = [camSmoothedQuat.x, camSmoothedQuat.y, camSmoothedQuat.z, camSmoothedQuat.w];
           desiredFovDeg = 60;
         } else {
-          // Researched Ace Combat / Sky Fighter 3D Spring-Arm Chase Camera:
+          // Spring-Arm Chase Camera:
           // Anchored to aircraft-relative offset (ZERO framerate-dependent runaway distance lag!)
           // while smoothly SLERPing attitude & subtle pullback kick under afterburner + speed-scaled FOV!
           camQuat.x = player.orientationQuat[0];
@@ -978,7 +978,7 @@ export async function tryCreateApexWebGpuRenderer(
         if (wakeCount > 0) device.queue.writeBuffer(wakeInstBuf, 0, wakeInstData, 0, wakeCount * 8);
         if (radarCount > 0) device.queue.writeBuffer(radarInstBuf, 0, radarInstData, 0, radarCount * 12);
 
-        // Update visible underwing AIM-9 / AGM-65 hardpoint ordnance (disappears when fired!).
+        // Update visible underwing AAM / ASM hardpoint ordnance (disappears when fired!).
         const playerAirIdx = Math.max(0, Math.min(2, extra.aircraftIndex ?? 0));
         const ordLocalOffsets: readonly [number, number, number, boolean][] = playerAirIdx === 2
           ? [
@@ -1168,8 +1168,8 @@ export async function tryCreateApexWebGpuRenderer(
         hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0);
         for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
-          // Player uses selected aircraft class (Raptor / Viper-47 forward-swept / Strike-10 heavy twin-boom);
-          // Enemy AI rivals use distinct forward-swept Viper-47 silhouette so they never look like clones!
+          // Player uses selected aircraft class (AF-22 Kestrel / VF-47 Dagger forward-swept / ST-10 Titan heavy);
+          // Enemy AI rivals use distinct forward-swept VF-47 silhouette so they never look like clones!
           const mIdx = i === 0 ? playerAirIdx : e?.kind === 'drone' ? 1 : 0;
           const vb = jetVBs[mIdx] ?? jetVBs[0]!;
           const ib = jetIBs[mIdx] ?? jetIBs[0]!;

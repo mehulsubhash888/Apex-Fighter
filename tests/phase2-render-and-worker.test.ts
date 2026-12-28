@@ -252,20 +252,20 @@ describe('Phase 2 rendering geometry, IBL, VFX pools, and bake fallback', () => 
 
   it('aligns per-aircraft VFX wingtip and dorsal nozzle anchors cleanly', () => {
     expect(AIRCRAFT_VFX_ANCHORS.length).toBe(3);
-    const [raptor, viper, strike] = AIRCRAFT_VFX_ANCHORS;
-    expect(raptor && viper && strike).toBeTruthy();
-    expect(viper!.wingtipLeft[2]).toBeLessThan(raptor!.wingtipLeft[2] - 4); // Forward-swept wingtips
-    expect(strike!.nozzleLeft[1]).toBeGreaterThan(1.0); // High-mounted dorsal turbofan pods
-    expect(Math.abs(strike!.wingtipLeft[0])).toBeGreaterThan(Math.abs(raptor!.wingtipLeft[0]) + 1.0);
+    const [kestrel, dagger, titan] = AIRCRAFT_VFX_ANCHORS;
+    expect(kestrel && dagger && titan).toBeTruthy();
+    expect(dagger!.wingtipLeft[2]).toBeLessThan(kestrel!.wingtipLeft[2] - 4); // Forward-swept wingtips
+    expect(titan!.nozzleLeft[1]).toBeGreaterThan(1.0); // High-mounted dorsal turbofan pods
+    expect(Math.abs(titan!.wingtipLeft[0])).toBeGreaterThan(Math.abs(kestrel!.wingtipLeft[0]) + 1.0);
 
     const pool = new WingtipVortexPool({ capacity: 12, minSegmentMeters: 1, halfWidthMeters: 0.3 });
-    pool.update([0, 200, 0], [0, 0, 0, 1], 0.9, 1 / 60, strike!.wingtipLeft, strike!.wingtipRight);
-    pool.update([0, 200, -10], [0, 0, 0, 1], 0.9, 1 / 60, strike!.wingtipLeft, strike!.wingtipRight);
+    pool.update([0, 200, 0], [0, 0, 0, 1], 0.9, 1 / 60, titan!.wingtipLeft, titan!.wingtipRight);
+    pool.update([0, 200, -10], [0, 0, 0, 1], 0.9, 1 / 60, titan!.wingtipLeft, titan!.wingtipRight);
     const count = pool.buildCameraRelativeVertices([0, 200, 20], [1, 0, 0]);
     expect(count).toBeGreaterThan(0);
-    // Verify emitted left ribbon X centers near Strike-10's -8.22 m wingtip, not Raptor's -6.65 m.
+    // Verify emitted left ribbon X centers near ST-10 Titan's -8.22 m wingtip, not AF-22 Kestrel's -6.65 m.
     const x0 = pool.vertexBuffer[0] ?? 0;
     const x1 = pool.vertexBuffer[6] ?? 0;
-    expect((x0 + x1) * 0.5).toBeCloseTo(strike!.wingtipLeft[0], 2);
+    expect((x0 + x1) * 0.5).toBeCloseTo(titan!.wingtipLeft[0], 2);
   });
 });

@@ -146,7 +146,7 @@ export function bakeJetSkinTexture(size = 512): Uint8Array {
       const camo = periodicFbm(u, v, 5, 4, 307);
       const cellX = Math.floor(u * 10);
       const cellY = Math.floor(v * 8);
-      // Distinct per-panel tonal variation (real F-22/F-35 look!).
+      // Distinct per-panel tonal variation (modern twin-tail stealth skin look).
       const panelVar = (hash2Periodic(cellX, cellY, 32, 353) - 0.5) * 0.14;
       let shade = 0.78 + (camo - 0.5) * 0.20 + panelVar;
       let rough = 0.42 + (camo - 0.5) * 0.14;

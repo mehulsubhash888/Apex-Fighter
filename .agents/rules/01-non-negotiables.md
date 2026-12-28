@@ -1,7 +1,7 @@
 ---
 trigger: always_on
 ---
-# 01 — Non-Negotiables (Project Contrail / APEX-HTML5)
+# 01 — Non-Negotiables (Apex-Fighter)
 
 All work in `D:\Game` targets an HTML5/WebGPU fighter jet game using a right-handed, Y-up, meters-based coordinate frame and fixed-dt simulation.
 

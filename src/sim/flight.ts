@@ -168,7 +168,7 @@ export function stepFighter6Dof(
   let targetWz = 0;
 
   if (autoLevel) {
-    // Arcade (Sky Fighter 3D style):
+    // Arcade mode:
     // 1. Bank ONLY up to ±38° while steering left/right — NEVER barrel roll upside down!
     // 2. Smoothly snap wings straight back to 0° level the moment steering is released!
     // 3. Apply turn yaw around WORLD +Y so turning stays crisp & level instead of nosing down!
