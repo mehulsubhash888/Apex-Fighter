@@ -418,6 +418,60 @@
         border-radius: 8px;
       }
       .upg-buy:disabled { opacity: 0.4; cursor: default; }
+      .free-pill {
+        background: rgba(16, 185, 129, 0.22);
+        border: 1px solid rgba(52, 211, 153, 0.72);
+        color: #6ee7b7;
+        font-family: ui-monospace, monospace;
+        font-weight: 800;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        padding: 4px 12px;
+        border-radius: 999px;
+      }
+      .tab-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .tab-btn {
+        cursor: pointer;
+        border: 1px solid rgba(125, 246, 255, 0.25);
+        background: rgba(12, 34, 54, 0.65);
+        color: rgba(215, 245, 255, 0.75);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        padding: 7px 6px;
+        border-radius: 8px;
+      }
+      .tab-btn.active {
+        border-color: #7df6ff;
+        background: rgba(14, 116, 144, 0.75);
+        color: #ffffff;
+      }
+      .jet-card {
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        border-radius: 10px;
+        background: rgba(12, 38, 60, 0.68);
+        border: 1px solid rgba(125, 246, 255, 0.24);
+      }
+      .jet-card.active {
+        border-color: #34d399;
+        box-shadow: 0 0 14px rgba(52, 211, 153, 0.25);
+      }
+      .jet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+      .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 10px; color: rgba(210, 242, 255, 0.8); }
+      .stat-bar { height: 5px; background: rgba(255,255,255,0.12); border-radius: 99px; overflow: hidden; margin-top: 2px; }
+      .stat-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); }
+      .mission-brief {
+        font-size: 12px;
+        color: rgba(235, 250, 255, 0.9);
+        margin-bottom: 12px;
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+      }
       .livery-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
       .livery-btn {
         cursor: pointer;
@@ -430,8 +484,22 @@
         border-radius: 8px;
         text-align: center;
       }
-      .livery-btn.active { border-color: #7df6ff; box-shadow: 0 0 12px rgba(125, 246, 255, 0.35); }
+      .livery-btn.active { border-color: #34d399; box-shadow: 0 0 12px rgba(52, 211, 153, 0.35); }
       .swatch { display: block; width: 22px; height: 8px; border-radius: 4px; margin: 0 auto 4px; }
+      .lvl-ctl { display: flex; align-items: center; gap: 6px; }
+      .lvl-btn {
+        cursor: pointer;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        border: 1px solid rgba(52, 211, 153, 0.7);
+        background: rgba(16, 185, 129, 0.22);
+        color: #a7f3d0;
+        font-weight: 900;
+        font-size: 14px;
+      }
+      .lvl-btn:disabled { opacity: 0.35; cursor: default; }
+      .star-row { font-size: 28px; letter-spacing: 6px; color: #ffd84d; margin: 4px 0 12px; text-shadow: 0 0 14px rgba(255, 216, 77, 0.55); }
     </style>
   </head>
   <body>
@@ -495,14 +563,16 @@
     <div id="title-overlay">
       <div class="title-badge">Project Contrail</div>
       <h1>APEX-HTML5</h1>
-      <div class="sortie-row">
-        <button id="sortie-ocean" class="sortie-pill active" type="button">OCEAN STRIKE</button>
-        <button id="sortie-canyon" class="sortie-pill" type="button">SUNSET CANYON</button>
+      <div class="sortie-row" style="flex-wrap:wrap; justify-content:center;">
+        <button id="mission-m1" class="sortie-pill active" type="button">M1: OCEAN STRIKE</button>
+        <button id="mission-m2" class="sortie-pill" type="button">M2: VALLEY INTERCEPT</button>
+        <button id="mission-m3" class="sortie-pill" type="button">M3: IRON ARMADA</button>
         <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
       </div>
+      <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs · All jets &amp; upgrades FREE</div>
       <div class="action-row">
         <button id="play-btn" type="button">LAUNCH SORTIE</button>
-        <button id="hangar-open-btn" type="button">HANGAR · $<span id="title-credits">0</span></button>
+        <button id="hangar-open-btn" type="button">HANGAR · ALL FREE</button>
       </div>
       <div class="controls-strip" id="title-ctrl-hint">
         <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span>
@@ -515,7 +585,7 @@
       <div class="modal-card">
         <div class="modal-head">
           <h2>SORTIE PAUSED</h2>
-          <span class="credits-pill">$<span id="pause-credits">0</span></span>
+          <span class="free-pill">ALL FREE</span>
         </div>
         <div class="menu-list">
           <button id="resume-btn" class="menu-btn primary" type="button">RESUME FLIGHT</button>
@@ -530,17 +600,42 @@
       </div>
     </div>
 
-    <!-- Hangar Upgrades & Liveries Modal -->
+    <!-- Free 3-Tab Hangar (Aircraft, Upgrades, Liveries — ALL UNLOCKED!) -->
     <div id="hangar-modal" class="modal-backdrop hidden">
-      <div class="modal-card">
+      <div class="modal-card" style="width:min(94vw, 520px);">
         <div class="modal-head">
           <h2>HANGAR</h2>
-          <span class="credits-pill">$<span id="hangar-credits">0</span></span>
+          <span class="free-pill">EVERYTHING FREE</span>
         </div>
-        <div id="hangar-upgrades"></div>
-        <div class="upg-sub" style="margin-top:6px;">AIRCRAFT LIVERY</div>
-        <div id="hangar-liveries" class="livery-row"></div>
-        <button id="hangar-close-btn" class="menu-btn primary" style="width:100%;" type="button">DONE</button>
+        <div class="tab-row">
+          <button id="tab-aircraft" class="tab-btn active" type="button">AIRCRAFT (3)</button>
+          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES</button>
+          <button id="tab-livery" class="tab-btn" type="button">LIVERIES (5)</button>
+        </div>
+        <div id="panel-aircraft"></div>
+        <div id="panel-upgrades" class="hidden" style="display:none;"></div>
+        <div id="panel-livery" class="hidden" style="display:none;"></div>
+        <button id="hangar-close-btn" class="menu-btn primary" style="width:100%; margin-top:8px;" type="button">DONE</button>
+      </div>
+    </div>
+
+    <!-- Mission Complete Victory Debrief Modal -->
+    <div id="victory-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="text-align:center;">
+        <h2 style="margin:0 0 4px; letter-spacing:0.16em; color:#34d399;">MISSION COMPLETE</h2>
+        <div id="vic-stars" class="star-row">★★★</div>
+        <div id="vic-title" class="upg-sub" style="margin-bottom:12px;">OCEAN STRIKE CLEARED</div>
+        <div class="debrief-grid">
+          <div class="debrief-cell"><div class="debrief-lbl">SCORE</div><div id="vic-score" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">HULL LEFT</div><div id="vic-hp" class="debrief-val">100%</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TIME</div><div id="vic-time" class="debrief-val">0s</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">MAX G / MACH</div><div id="vic-gm" class="debrief-val">1.0G / M0.8</div></div>
+        </div>
+        <div class="menu-list">
+          <button id="next-mission-btn" class="menu-btn primary" type="button">NEXT MISSION</button>
+          <button id="replay-mission-btn" class="menu-btn" type="button">REPLAY MISSION</button>
+          <button id="vic-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+        </div>
       </div>
     </div>
 

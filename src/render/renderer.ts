@@ -275,7 +275,7 @@ export interface RenderFrameExtra {
   readonly particles: ParticlePool;
   readonly cameraMode: CameraViewMode;
   readonly screenShake: number;
-  readonly liveryIndex: 0 | 1 | 2;
+  readonly liveryIndex: number;
   readonly lockedTargetPos: Vec3Tuple | null;
   readonly stallActive: boolean;
   readonly crashPos: Vec3Tuple | null;

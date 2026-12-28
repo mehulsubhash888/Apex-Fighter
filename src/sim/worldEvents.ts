@@ -1,6 +1,7 @@
 import type { Vec3Tuple } from '../../shared/StateSnapshot';
 
 export type SortieId = 'ocean-strike' | 'sunset-canyon';
+export type MissionId = 'm1-ocean-strike' | 'm2-valley-intercept' | 'm3-iron-armada';
 export type WorldBiome = 'ocean' | 'canyon';
 export type ControlScheme = 'arcade' | 'sim-inverted';
 
@@ -33,6 +34,7 @@ export type WorldEventKind =
   | 'ship-explosion'
   | 'crash'
   | 'splashdown'
+  | 'mission-complete'
   | 'hit'
   | 'missile-launch'
   | 'agm-launch'
@@ -84,16 +86,127 @@ export interface TracerBolt {
   fromPlayer: boolean;
 }
 
+export interface AircraftClassSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly speedStat: number;
+  readonly agilityStat: number;
+  readonly armorStat: number;
+  readonly firepowerStat: number;
+  readonly engineBonus: number;
+  readonly armorBonus: number;
+  readonly dmgBonus: number;
+  readonly aimBonus: number;
+  readonly agmBonus: number;
+  readonly defaultLiveryIndex: number;
+}
+
+export const AIRCRAFT_CLASSES: readonly AircraftClassSpec[] = [
+  {
+    id: 'apex-22',
+    name: 'APEX-22 RAPTOR',
+    role: 'Air Superiority · Balanced',
+    speedStat: 88,
+    agilityStat: 84,
+    armorStat: 78,
+    firepowerStat: 82,
+    engineBonus: 1.0,
+    armorBonus: 1.0,
+    dmgBonus: 1.0,
+    aimBonus: 0,
+    agmBonus: 0,
+    defaultLiveryIndex: 0,
+  },
+  {
+    id: 'viper-47',
+    name: 'VIPER-47 DAGGER',
+    role: 'Interceptor · Extra AIM-9',
+    speedStat: 95,
+    agilityStat: 96,
+    armorStat: 66,
+    firepowerStat: 80,
+    engineBonus: 1.12,
+    armorBonus: 0.9,
+    dmgBonus: 0.96,
+    aimBonus: 2,
+    agmBonus: 0,
+    defaultLiveryIndex: 1,
+  },
+  {
+    id: 'strike-10',
+    name: 'STRIKE-10 TITAN',
+    role: 'Fleet Attacker · Heavy AGM',
+    speedStat: 76,
+    agilityStat: 72,
+    armorStat: 98,
+    firepowerStat: 96,
+    engineBonus: 0.94,
+    armorBonus: 1.45,
+    dmgBonus: 1.32,
+    aimBonus: 0,
+    agmBonus: 2,
+    defaultLiveryIndex: 2,
+  },
+];
+
+export interface MissionSpec {
+  readonly id: MissionId;
+  readonly code: string;
+  readonly title: string;
+  readonly sortie: SortieId;
+  readonly biome: WorldBiome;
+  readonly timeOfDayHours: number;
+  readonly aiCount: number;
+  readonly brief: string;
+}
+
+export const MISSION_PRESETS: readonly MissionSpec[] = [
+  {
+    id: 'm1-ocean-strike',
+    code: 'M1',
+    title: 'OCEAN STRIKE',
+    sortie: 'ocean-strike',
+    biome: 'ocean',
+    timeOfDayHours: 15.15,
+    aiCount: 3,
+    brief: 'Sink the carrier, 3 destroyers & 2 oil rigs',
+  },
+  {
+    id: 'm2-valley-intercept',
+    code: 'M2',
+    title: 'VALLEY INTERCEPT',
+    sortie: 'sunset-canyon',
+    biome: 'canyon',
+    timeOfDayHours: 17.28,
+    aiCount: 3,
+    brief: 'Clear all 6 canyon gates & strike airbase sites',
+  },
+  {
+    id: 'm3-iron-armada',
+    code: 'M3',
+    title: 'IRON ARMADA',
+    sortie: 'ocean-strike',
+    biome: 'ocean',
+    timeOfDayHours: 16.45,
+    aiCount: 5,
+    brief: 'Heavy dusk fleet assault vs 5 enemy fighters',
+  },
+];
+
 export interface HangarProgress {
   credits: number;
+  aircraftIndex: number;
   engineLevel: number;
   armorLevel: number;
   weaponsLevel: number;
-  liveryIndex: 0 | 1 | 2;
+  liveryIndex: number;
 }
 
 export const LIVERY_PRESETS: readonly { readonly name: string; readonly rgb: readonly [number, number, number]; readonly cost: number }[] = [
   { name: 'Raptor Grey', rgb: [0.36, 0.40, 0.46], cost: 0 },
-  { name: 'Pacific Blue', rgb: [0.18, 0.30, 0.48], cost: 800 },
-  { name: 'Sunset Ace', rgb: [0.60, 0.26, 0.14], cost: 1600 },
+  { name: 'Pacific Blue', rgb: [0.18, 0.30, 0.48], cost: 0 },
+  { name: 'Sunset Ace', rgb: [0.60, 0.26, 0.14], cost: 0 },
+  { name: 'Arctic Stealth', rgb: [0.68, 0.74, 0.80], cost: 0 },
+  { name: 'Crimson Wing', rgb: [0.62, 0.16, 0.18], cost: 0 },
 ];

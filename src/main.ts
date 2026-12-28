@@ -11,16 +11,24 @@ import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC } from './sim/constants';
 import type { PilotInput } from './sim/flight';
 import { SimulationWorld } from './sim/world';
-import { LIVERY_PRESETS, type ControlScheme, type HangarProgress, type SortieId } from './sim/worldEvents';
+import {
+  AIRCRAFT_CLASSES,
+  LIVERY_PRESETS,
+  MISSION_PRESETS,
+  type ControlScheme,
+  type HangarProgress,
+  type MissionId,
+  type MissionSpec,
+} from './sim/worldEvents';
 import { WorldBakeClient } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
-const STORAGE_KEY_HANGAR = 'apex_hangar_v1';
+const STORAGE_KEY_HANGAR = 'apex_hangar_v2';
 const STORAGE_KEY_CTRL = 'apex_ctrl_v1';
 
 interface LoadedSortie {
-  readonly id: SortieId;
+  readonly mission: MissionSpec;
   readonly terrain: Awaited<ReturnType<WorldBakeClient['bakeTerrain']>>;
   readonly wfcManifest: Awaited<ReturnType<WorldBakeClient['bakeWfc']>>;
   readonly terrainHeightAt: (x: number, z: number) => number;
@@ -31,19 +39,30 @@ interface LoadedSortie {
   readonly renderer: ApexWebGpuRenderer | null;
 }
 
+function getMissionSpec(id: MissionId): MissionSpec {
+  return MISSION_PRESETS.find((m) => m.id === id) ?? MISSION_PRESETS[0]!;
+}
+
 function loadHangar(storage: { getItem(k: string): string | null }): HangarProgress {
-  const fallback: HangarProgress = { credits: 400, engineLevel: 0, armorLevel: 0, weaponsLevel: 0, liveryIndex: 0 };
+  const fallback: HangarProgress = {
+    credits: 0,
+    aircraftIndex: 0,
+    engineLevel: 2,
+    armorLevel: 2,
+    weaponsLevel: 2,
+    liveryIndex: 0,
+  };
   const raw = storage.getItem(STORAGE_KEY_HANGAR);
   if (!raw) return fallback;
   try {
     const p = JSON.parse(raw) as Partial<HangarProgress>;
-    const liv = p.liveryIndex === 1 || p.liveryIndex === 2 ? p.liveryIndex : 0;
     return {
-      credits: typeof p.credits === 'number' && Number.isFinite(p.credits) ? Math.max(0, Math.floor(p.credits)) : 400,
-      engineLevel: typeof p.engineLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.engineLevel))) : 0,
-      armorLevel: typeof p.armorLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.armorLevel))) : 0,
-      weaponsLevel: typeof p.weaponsLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.weaponsLevel))) : 0,
-      liveryIndex: liv,
+      credits: 0,
+      aircraftIndex: typeof p.aircraftIndex === 'number' ? Math.max(0, Math.min(AIRCRAFT_CLASSES.length - 1, Math.floor(p.aircraftIndex))) : 0,
+      engineLevel: typeof p.engineLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.engineLevel))) : 2,
+      armorLevel: typeof p.armorLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.armorLevel))) : 2,
+      weaponsLevel: typeof p.weaponsLevel === 'number' ? Math.max(0, Math.min(4, Math.floor(p.weaponsLevel))) : 2,
+      liveryIndex: typeof p.liveryIndex === 'number' ? Math.max(0, Math.min(LIVERY_PRESETS.length - 1, Math.floor(p.liveryIndex))) : 0,
     };
   } catch {
     return fallback;
@@ -51,28 +70,27 @@ function loadHangar(storage: { getItem(k: string): string | null }): HangarProgr
 }
 
 async function buildSortie(
-  sortie: SortieId,
+  mission: MissionSpec,
   baker: WorldBakeClient,
   gpuCanvas: HTMLCanvasElement,
   hangar: HangarProgress,
   quality: QualityTier,
 ): Promise<LoadedSortie> {
-  const isOcean = sortie === 'ocean-strike';
+  const isOcean = mission.biome === 'ocean';
   const airbaseX = isOcean ? -1280 : 0;
   const airbaseZ = isOcean ? -680 : -480;
   const airbaseH = isOcean ? 128 : 96;
-  const tod = isOcean ? 15.15 : 17.28; // Upper-right dazzling sun on ocean vs golden-hour alpine canyon!
 
   const [terrain, wfcManifest] = await Promise.all([
     baker.bakeTerrain({
-      id: isOcean ? 'ocean-0-0' : 'canyon-0-0',
+      id: `${mission.id}-0-0`,
       seed: isOcean ? WORLD_SEED + 7 : WORLD_SEED,
       revision: 1,
       size: 256,
       chunkX: 0,
       chunkZ: 0,
       worldExtentMeters: WORLD_EXTENT_METERS,
-      biome: isOcean ? 'ocean' : 'canyon',
+      biome: mission.biome,
       erosion: {
         iterations: isOcean ? 26000 : 48000,
         inertia: 0.08,
@@ -108,18 +126,19 @@ async function buildSortie(
 
   const terrainHeightAt = createTerrainHeightSampler(terrain.heights, terrain.size, terrain.meta);
   const world = new SimulationWorld({
-    id: `apex-${sortie}`,
+    id: `apex-${mission.id}`,
     seed: WORLD_SEED,
-    sortie,
+    sortie: mission.sortie,
+    missionId: mission.id,
     mode: 'solo-offline',
     shardId: null,
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
-    timeOfDayHours: tod,
+    timeOfDayHours: mission.timeOfDayHours,
     humidity: isOcean ? 0.62 : 0.85,
     turbidity: isOcean ? 2.4 : 3.4,
     terrainHeightAt,
-    spawnAiCount: 3,
+    spawnAiCount: mission.aiCount,
   });
   world.applyHangarProgress(hangar);
   world.syncGroundTargetsFromManifest(wfcManifest);
@@ -128,7 +147,7 @@ async function buildSortie(
     seed: WORLD_SEED,
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
-    timeOfDayHours: tod,
+    timeOfDayHours: mission.timeOfDayHours,
     humidity: isOcean ? 0.62 : 0.85,
     turbidity: isOcean ? 2.4 : 3.4,
     terrainHeightAt,
@@ -158,7 +177,7 @@ async function buildSortie(
   );
   if (renderer) renderer.quality = quality;
 
-  return { id: sortie, terrain, wfcManifest, terrainHeightAt, world, shardServer, loopback, predictor, renderer };
+  return { mission, terrain, wfcManifest, terrainHeightAt, world, shardServer, loopback, predictor, renderer };
 }
 
 async function boot(): Promise<void> {
@@ -173,14 +192,24 @@ async function boot(): Promise<void> {
   const pauseModal = document.getElementById('pause-modal');
   const hangarModal = document.getElementById('hangar-modal');
   const crashModal = document.getElementById('crash-modal');
+  const victoryModal = document.getElementById('victory-modal');
 
   const playBtn = document.getElementById('play-btn');
-  const sortieOceanBtn = document.getElementById('sortie-ocean');
-  const sortieCanyonBtn = document.getElementById('sortie-canyon');
+  const m1Btn = document.getElementById('mission-m1');
+  const m2Btn = document.getElementById('mission-m2');
+  const m3Btn = document.getElementById('mission-m3');
+  const missionBriefEl = document.getElementById('mission-brief');
   const titleCtrlBtn = document.getElementById('title-ctrl-toggle');
   const titleCtrlHint = document.getElementById('title-ctrl-hint');
   const hangarOpenBtn = document.getElementById('hangar-open-btn');
   const hangarCloseBtn = document.getElementById('hangar-close-btn');
+  const tabAircraft = document.getElementById('tab-aircraft');
+  const tabUpgrades = document.getElementById('tab-upgrades');
+  const tabLivery = document.getElementById('tab-livery');
+  const panelAircraft = document.getElementById('panel-aircraft');
+  const panelUpgrades = document.getElementById('panel-upgrades');
+  const panelLivery = document.getElementById('panel-livery');
+
   const pauseBtn = document.getElementById('pause-btn');
   const camChip = document.getElementById('cam-chip');
   const resumeBtn = document.getElementById('resume-btn');
@@ -193,6 +222,9 @@ async function boot(): Promise<void> {
   const switchSortieBtn = document.getElementById('switch-sortie-btn');
   const retryBtn = document.getElementById('retry-btn');
   const crashHangarBtn = document.getElementById('crash-hangar-btn');
+  const nextMissionBtn = document.getElementById('next-mission-btn');
+  const replayMissionBtn = document.getElementById('replay-mission-btn');
+  const vicHangarBtn = document.getElementById('vic-hangar-btn');
 
   const cntFlare = document.getElementById('cnt-flare');
   const cntAim = document.getElementById('cnt-aim');
@@ -225,25 +257,16 @@ async function boot(): Promise<void> {
   const hangar = loadHangar(platform.storage);
   const saveHangar = () => {
     platform.storage.setItem(STORAGE_KEY_HANGAR, JSON.stringify(hangar));
-    const total = String(hangar.credits);
-    const tc = document.getElementById('title-credits');
-    const pc = document.getElementById('pause-credits');
-    const hc = document.getElementById('hangar-credits');
-    if (tc) tc.textContent = total;
-    if (pc) pc.textContent = total;
-    if (hc) hc.textContent = total;
   };
   saveHangar();
 
   let quality: QualityTier = platform.recommendedQuality === 'portal-fast' ? 'portal-fast' : 'cinema';
-  let activeSortieId: SortieId = 'ocean-strike';
-  let active = await buildSortie(activeSortieId, baker, gpuCanvas, hangar, quality);
-  let lastCreditsBanked = 0;
+  let activeMissionId: MissionId = 'm1-ocean-strike';
+  let active = await buildSortie(getMissionSpec(activeMissionId), baker, gpuCanvas, hangar, quality);
 
   const seedVisuals = (s: LoadedSortie) => {
     for (const vp of vortexPools) vp.clear();
     particles.clear();
-    lastCreditsBanked = 0;
     for (let pre = 0; pre < 18; pre++) {
       s.world.stepFixed({ seq: pre, pitch: 0.015, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC);
       const snap = s.world.createSnapshot();
@@ -252,7 +275,6 @@ async function boot(): Promise<void> {
         if (e && e.kind !== 'missile') vortexPools[i]?.update(e.positionMeters, e.orientationQuat, 0.72, FIXED_DT_SEC);
       }
     }
-    // Pre-seed towering HDR fire + billowing black smoke plumes on burning rigs & warships on frame 1!
     for (const gt of s.world.groundTargets) {
       if (gt.burning) {
         const sc = gt.kind === 'oilrig' ? 1.35 : 0.95;
@@ -269,6 +291,8 @@ async function boot(): Promise<void> {
   let isPlaying = false;
   let isPaused = false;
   let crashModalShown = false;
+  let victoryModalShown = false;
+  let activeHangarTab: 'aircraft' | 'upgrades' | 'livery' = 'aircraft';
   let firstInputFired = false;
   let controlScheme: ControlScheme = platform.storage.getItem(STORAGE_KEY_CTRL) === 'sim-inverted' ? 'sim-inverted' : 'arcade';
   active.world.controlScheme = controlScheme;
@@ -284,9 +308,17 @@ async function boot(): Promise<void> {
   let afterburner = true;
   let seq = 0;
 
+  const nextMissionSpec = (): MissionSpec => {
+    const idx = MISSION_PRESETS.findIndex((m) => m.id === activeMissionId);
+    return MISSION_PRESETS[(idx + 1) % MISSION_PRESETS.length] ?? MISSION_PRESETS[0]!;
+  };
+
   const updateSortieUi = () => {
-    sortieOceanBtn?.classList.toggle('active', activeSortieId === 'ocean-strike');
-    sortieCanyonBtn?.classList.toggle('active', activeSortieId === 'sunset-canyon');
+    const spec = getMissionSpec(activeMissionId);
+    m1Btn?.classList.toggle('active', activeMissionId === 'm1-ocean-strike');
+    m2Btn?.classList.toggle('active', activeMissionId === 'm2-valley-intercept');
+    m3Btn?.classList.toggle('active', activeMissionId === 'm3-iron-armada');
+    if (missionBriefEl) missionBriefEl.textContent = `${spec.brief} · All jets & upgrades FREE`;
     const isSim = controlScheme === 'sim-inverted';
     if (titleCtrlBtn) {
       titleCtrlBtn.textContent = isSim ? 'CTRL: SIM INVERTED' : 'CTRL: ARCADE';
@@ -303,7 +335,8 @@ async function boot(): Promise<void> {
       camChip.textContent = `CAM: ${lbl} [C]`;
     }
     if (switchSortieBtn) {
-      switchSortieBtn.textContent = activeSortieId === 'ocean-strike' ? 'SWITCH TO SUNSET CANYON' : 'SWITCH TO OCEAN STRIKE';
+      const nxt = nextMissionSpec();
+      switchSortieBtn.textContent = `NEXT: ${nxt.code} ${nxt.title}`;
     }
     if (qualityBtn) qualityBtn.textContent = `QUALITY: ${quality.toUpperCase()}`;
     if (muteBtn) muteBtn.textContent = `AUDIO: ${audio.muted ? 'OFF' : 'ON'}`;
@@ -323,85 +356,123 @@ async function boot(): Promise<void> {
     if (isPlaying && active.world.player.alive) cameraMode = preferredCam;
     updateSortieUi();
   };
-  const doRetry = () => {
-    active.world.resetPlayer();
-    active.world.controlScheme = controlScheme;
-    seedVisuals(active);
-    throttle = active.world.player.throttle;
-    afterburner = true;
-    crashModalShown = false;
-    cameraMode = preferredCam;
-    crashModal?.classList.add('hidden');
-    hudChrome?.classList.remove('hidden');
-    setPaused(false);
-    active.predictor.clear();
+
+  const setHangarTab = (tab: 'aircraft' | 'upgrades' | 'livery') => {
+    activeHangarTab = tab;
+    tabAircraft?.classList.toggle('active', tab === 'aircraft');
+    tabUpgrades?.classList.toggle('active', tab === 'upgrades');
+    tabLivery?.classList.toggle('active', tab === 'livery');
+    if (panelAircraft) panelAircraft.style.display = tab === 'aircraft' ? 'block' : 'none';
+    if (panelUpgrades) panelUpgrades.style.display = tab === 'upgrades' ? 'block' : 'none';
+    if (panelLivery) panelLivery.style.display = tab === 'livery' ? 'block' : 'none';
   };
 
   const renderHangarUi = () => {
     saveHangar();
-    const upgRoot = document.getElementById('hangar-upgrades');
-    if (upgRoot) {
-      upgRoot.innerHTML = '';
-      const defs: readonly { key: 'engineLevel' | 'armorLevel' | 'weaponsLevel'; title: string; sub: string; baseCost: number }[] = [
-        { key: 'engineLevel', title: 'ENGINE THRUST', sub: '+8% top cruise / climb energy', baseCost: 300 },
-        { key: 'armorLevel', title: 'HULL ARMOR', sub: '+18% flak & missile resistance', baseCost: 350 },
-        { key: 'weaponsLevel', title: 'WEAPONS RACK', sub: '+22% damage & extra AIM/AGM/30mm', baseCost: 400 },
+    setHangarTab(activeHangarTab);
+
+    if (panelAircraft) {
+      panelAircraft.innerHTML = '';
+      AIRCRAFT_CLASSES.forEach((cls, idx) => {
+        const equipped = hangar.aircraftIndex === idx;
+        const card = document.createElement('div');
+        card.className = `jet-card${equipped ? ' active' : ''}`;
+        const mkStat = (lbl: string, val: number) =>
+          `<div>${lbl} ${val}<div class="stat-bar"><div class="stat-fill" style="width:${val}%"></div></div></div>`;
+        card.innerHTML = `
+          <div class="jet-head">
+            <div><div class="upg-title">${cls.name}</div><div class="upg-sub">${cls.role}</div></div>
+            <button type="button" class="upg-buy" data-jet="${idx}">${equipped ? 'EQUIPPED' : 'EQUIP FREE'}</button>
+          </div>
+          <div class="stat-grid">
+            ${mkStat('SPD', cls.speedStat)}${mkStat('AGI', cls.agilityStat)}
+            ${mkStat('ARM', cls.armorStat)}${mkStat('PWR', cls.firepowerStat)}
+          </div>`;
+        const btn = card.querySelector('button');
+        if (btn) {
+          btn.onclick = () => {
+            hangar.aircraftIndex = idx;
+            hangar.liveryIndex = cls.defaultLiveryIndex;
+            active.world.applyHangarProgress(hangar);
+            renderHangarUi();
+          };
+        }
+        panelAircraft.appendChild(card);
+      });
+    }
+
+    if (panelUpgrades) {
+      panelUpgrades.innerHTML = '';
+      const defs: readonly { key: 'engineLevel' | 'armorLevel' | 'weaponsLevel'; title: string; sub: string }[] = [
+        { key: 'engineLevel', title: 'ENGINE THRUST', sub: '+8% thrust & climb energy per level' },
+        { key: 'armorLevel', title: 'HULL ARMOR', sub: '+18% flak & missile resistance per level' },
+        { key: 'weaponsLevel', title: 'WEAPONS RACK', sub: '+22% damage & extra AIM/AGM/30mm per level' },
       ];
       for (const d of defs) {
         const lvl = hangar[d.key];
-        const cost = d.baseCost * (lvl + 1);
         const row = document.createElement('div');
         row.className = 'upg-row';
         row.innerHTML = `<div><div class="upg-title">${d.title} · Lv ${lvl}/4</div><div class="upg-sub">${d.sub}</div></div>`;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'upg-buy';
-        btn.textContent = lvl >= 4 ? 'MAXED' : `BUY $${cost}`;
-        btn.disabled = lvl >= 4 || hangar.credits < cost;
-        btn.onclick = () => {
-          if (lvl < 4 && hangar.credits >= cost) {
-            hangar.credits -= cost;
-            hangar[d.key] = lvl + 1;
-            active.world.applyHangarProgress(hangar);
-            renderHangarUi();
-          }
-        };
-        row.appendChild(btn);
-        upgRoot.appendChild(row);
+        const ctl = document.createElement('div');
+        ctl.className = 'lvl-ctl';
+        const minus = document.createElement('button');
+        minus.type = 'button'; minus.className = 'lvl-btn'; minus.textContent = '−'; minus.disabled = lvl <= 0;
+        minus.onclick = () => { hangar[d.key] = Math.max(0, lvl - 1); active.world.applyHangarProgress(hangar); renderHangarUi(); };
+        const plus = document.createElement('button');
+        plus.type = 'button'; plus.className = 'lvl-btn'; plus.textContent = '+'; plus.disabled = lvl >= 4;
+        plus.onclick = () => { hangar[d.key] = Math.min(4, lvl + 1); active.world.applyHangarProgress(hangar); renderHangarUi(); };
+        ctl.appendChild(minus); ctl.appendChild(plus);
+        row.appendChild(ctl);
+        panelUpgrades.appendChild(row);
       }
+      const maxAll = document.createElement('button');
+      maxAll.type = 'button';
+      maxAll.className = 'menu-btn';
+      maxAll.style.width = '100%';
+      maxAll.textContent = 'MAX ALL UPGRADES (FREE)';
+      maxAll.onclick = () => {
+        hangar.engineLevel = 4; hangar.armorLevel = 4; hangar.weaponsLevel = 4;
+        active.world.applyHangarProgress(hangar);
+        renderHangarUi();
+      };
+      panelUpgrades.appendChild(maxAll);
     }
-    const livRoot = document.getElementById('hangar-liveries');
-    if (livRoot) {
-      livRoot.innerHTML = '';
+
+    if (panelLivery) {
+      panelLivery.innerHTML = '';
+      const row = document.createElement('div');
+      row.className = 'livery-row';
       LIVERY_PRESETS.forEach((p, idx) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `livery-btn${hangar.liveryIndex === idx ? ' active' : ''}`;
         const cssRgb = `rgb(${Math.round(p.rgb[0] * 255)}, ${Math.round(p.rgb[1] * 255)}, ${Math.round(p.rgb[2] * 255)})`;
-        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}`;
+        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}<br><span style="color:#6ee7b7;font-size:9px;">${hangar.liveryIndex === idx ? 'EQUIPPED' : 'FREE'}</span>`;
         b.onclick = () => {
-          hangar.liveryIndex = idx as 0 | 1 | 2;
+          hangar.liveryIndex = idx;
           active.world.applyHangarProgress(hangar);
           renderHangarUi();
         };
-        livRoot.appendChild(b);
+        row.appendChild(b);
       });
+      panelLivery.appendChild(row);
     }
   };
 
-  const switchSortie = async (target: SortieId) => {
-    if (loadingSortie || target === activeSortieId) return;
+  const switchMission = async (missionId: MissionId) => {
+    if (loadingSortie || missionId === activeMissionId) return;
     loadingSortie = true;
-    if (switchSortieBtn) switchSortieBtn.textContent = 'LOADING SORTIE...';
+    if (switchSortieBtn) switchSortieBtn.textContent = 'LOADING...';
     const old = active;
-    // Dispose previous WebGPU device cleanly BEFORE acquiring a new context on the same canvas.
     old.renderer?.dispose();
     old.loopback.dispose();
-    activeSortieId = target;
-    active = await buildSortie(target, baker, gpuCanvas, hangar, quality);
+    activeMissionId = missionId;
+    active = await buildSortie(getMissionSpec(missionId), baker, gpuCanvas, hangar, quality);
     active.world.controlScheme = controlScheme;
     crashModalShown = false;
+    victoryModalShown = false;
     crashModal?.classList.add('hidden');
+    victoryModal?.classList.add('hidden');
     seedVisuals(active);
     throttle = active.world.player.throttle;
     if (shardLoopbackActive) {
@@ -410,6 +481,23 @@ async function boot(): Promise<void> {
     }
     updateSortieUi();
     loadingSortie = false;
+  };
+
+  const doRetry = () => {
+    active.world.resetPlayer();
+    active.world.controlScheme = controlScheme;
+    active.world.applyHangarProgress(hangar);
+    seedVisuals(active);
+    throttle = active.world.player.throttle;
+    afterburner = true;
+    crashModalShown = false;
+    victoryModalShown = false;
+    cameraMode = preferredCam;
+    crashModal?.classList.add('hidden');
+    victoryModal?.classList.add('hidden');
+    hudChrome?.classList.remove('hidden');
+    setPaused(false);
+    active.predictor.clear();
   };
 
   const startPlay = () => {
@@ -422,6 +510,8 @@ async function boot(): Promise<void> {
     titleOverlay?.classList.add('hidden');
     pauseModal?.classList.add('hidden');
     hangarModal?.classList.add('hidden');
+    crashModal?.classList.add('hidden');
+    victoryModal?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
   };
   const setPaused = (paused: boolean) => {
@@ -433,23 +523,38 @@ async function boot(): Promise<void> {
   };
 
   playBtn?.addEventListener('click', startPlay);
-  sortieOceanBtn?.addEventListener('click', () => { void switchSortie('ocean-strike'); });
-  sortieCanyonBtn?.addEventListener('click', () => { void switchSortie('sunset-canyon'); });
+  m1Btn?.addEventListener('click', () => { void switchMission('m1-ocean-strike'); });
+  m2Btn?.addEventListener('click', () => { void switchMission('m2-valley-intercept'); });
+  m3Btn?.addEventListener('click', () => { void switchMission('m3-iron-armada'); });
   titleCtrlBtn?.addEventListener('click', toggleControls);
   ctrlBtn?.addEventListener('click', toggleControls);
   camChip?.addEventListener('click', cycleCamera);
+  tabAircraft?.addEventListener('click', () => setHangarTab('aircraft'));
+  tabUpgrades?.addEventListener('click', () => setHangarTab('upgrades'));
+  tabLivery?.addEventListener('click', () => setHangarTab('livery'));
   hangarOpenBtn?.addEventListener('click', () => { renderHangarUi(); hangarModal?.classList.remove('hidden'); });
   pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
   crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
+  vicHangarBtn?.addEventListener('click', () => { victoryModal?.classList.add('hidden'); renderHangarUi(); hangarModal?.classList.remove('hidden'); });
   hangarCloseBtn?.addEventListener('click', () => {
     hangarModal?.classList.add('hidden');
     if (isPaused) pauseModal?.classList.remove('hidden');
     else if (!active.world.player.alive) crashModal?.classList.remove('hidden');
+    else if (active.world.missionComplete) victoryModal?.classList.remove('hidden');
   });
   pauseBtn?.addEventListener('click', () => setPaused(!isPaused));
   resumeBtn?.addEventListener('click', () => setPaused(false));
   restartBtn?.addEventListener('click', doRetry);
   retryBtn?.addEventListener('click', doRetry);
+  replayMissionBtn?.addEventListener('click', doRetry);
+  nextMissionBtn?.addEventListener('click', () => {
+    const nxt = nextMissionSpec();
+    void switchMission(nxt.id).then(() => {
+      cameraMode = preferredCam;
+      hudChrome?.classList.remove('hidden');
+      setPaused(false);
+    });
+  });
   muteBtn?.addEventListener('click', () => { audio.muted = !audio.muted; updateSortieUi(); });
   qualityBtn?.addEventListener('click', () => {
     const order: QualityTier[] = ['portal-fast', 'standard', 'cinema'];
@@ -465,11 +570,10 @@ async function boot(): Promise<void> {
     updateSortieUi();
   });
   switchSortieBtn?.addEventListener('click', () => {
-    const next: SortieId = activeSortieId === 'ocean-strike' ? 'sunset-canyon' : 'ocean-strike';
-    void switchSortie(next).then(() => setPaused(false));
+    const nxt = nextMissionSpec();
+    void switchMission(nxt.id).then(() => setPaused(false));
   });
 
-  // Wire clickable/touchable weapon slots + D-pad + boost/brake (ZERO mouse steering!).
   const bindHold = (el: HTMLElement | null, key: keyof typeof touchFlags) => {
     if (!el) return;
     el.addEventListener('pointerdown', (e) => {
@@ -516,9 +620,7 @@ async function boot(): Promise<void> {
     if (e.code === 'KeyF' && !e.repeat) afterburner = !afterburner;
     if (e.code === 'KeyM' && !e.repeat) { audio.muted = !audio.muted; updateSortieUi(); }
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
-    if (e.code === 'KeyC' && !e.repeat) {
-      cycleCamera();
-    }
+    if (e.code === 'KeyC' && !e.repeat) cycleCamera();
     if (e.code === 'KeyV' && !e.repeat && isPlaying && active.world.player.alive) {
       preferredCam = preferredCam === 'target' ? 'chase' : 'target';
       cameraMode = preferredCam;
@@ -540,9 +642,7 @@ async function boot(): Promise<void> {
       active.predictor.clear();
       updateSortieUi();
     }
-    if (e.code === 'KeyR' && !e.repeat && isPlaying) {
-      doRetry();
-    }
+    if (e.code === 'KeyR' && !e.repeat && isPlaying) doRetry();
     if (e.code === 'Digit1') { quality = 'portal-fast'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
     else if (e.code === 'Digit2') { quality = 'standard'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
     else if (e.code === 'Digit3') { quality = 'cinema'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
@@ -581,7 +681,6 @@ async function boot(): Promise<void> {
     const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft') || touchFlags.left;
     const rightHeld = keys.has('KeyD') || keys.has('ArrowRight') || touchFlags.right;
 
-    // Reflect live input states on translucent D-pad & boost/brake chevrons.
     dpadUp?.classList.toggle('lit', isPlaying && upHeld);
     dpadDown?.classList.toggle('lit', isPlaying && downHeld);
     dpadLeft?.classList.toggle('lit', isPlaying && leftHeld);
@@ -590,7 +689,7 @@ async function boot(): Promise<void> {
     btnBrake?.classList.toggle('lit', isPlaying && brakeHeld);
 
     if (!isPaused && !loadingSortie) {
-      if (isPlaying) {
+      if (isPlaying && !world.missionComplete) {
         if (boostHeld) { throttle = Math.min(1, throttle + 0.55 * clampedFrameDt); afterburner = true; }
         if (brakeHeld) throttle = Math.max(0.25, throttle - 0.55 * clampedFrameDt);
         if (keys.has('KeyT')) world.advanceTimeOfDay(clampedFrameDt * 2.5);
@@ -599,11 +698,8 @@ async function boot(): Promise<void> {
         }
       }
 
-      // Control Mapping:
-      // - ARCADE (default): W/↑ climbs UP, S/↓ dives DOWN, A/D/←/→ banks & turns left/right
-      // - SIM INVERTED (authentic stick): W/↑ pushes nose DOWN (dive), S/↓ pulls stick UP (climb), A/D/←/→ roll, Q/E rudder
       let pitchCmd = 0; let rollCmd = 0; let yawCmd = 0;
-      if (isPlaying && world.player.alive) {
+      if (isPlaying && world.player.alive && !world.missionComplete) {
         const upVal = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
         const sideDir = (leftHeld ? 1 : 0) - (rightHeld ? 1 : 0);
         if (controlScheme === 'sim-inverted') {
@@ -613,10 +709,9 @@ async function boot(): Promise<void> {
         } else {
           pitchCmd = upVal;
           yawCmd = Math.max(-1, Math.min(1, sideDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
-          rollCmd = -sideDir; // Capped cleanly to ±38° inside flight.ts & auto-levels to 0° when released!
+          rollCmd = -sideDir;
         }
-      } else if (!isPlaying) {
-        // Gentle majestic hero cruise over fleet / canyon on title screen!
+      } else if (!isPlaying || world.missionComplete) {
         pitchCmd = Math.sin(world.simTimeSec * 0.35) * 0.05;
         rollCmd = Math.sin(world.simTimeSec * 0.22) * 0.16;
         yawCmd = 0;
@@ -626,11 +721,6 @@ async function boot(): Promise<void> {
 
       const input: PilotInput = { seq: ++seq, pitch: pitchCmd, roll: rollCmd, yaw: yawCmd, throttle, afterburner };
       const steps = world.advanceFrame(rawDt, input);
-      if (world.creditsEarned > lastCreditsBanked) {
-        hangar.credits += world.creditsEarned - lastCreditsBanked;
-        lastCreditsBanked = world.creditsEarned;
-        saveHangar();
-      }
       if (isPlaying && shardLoopbackActive) {
         active.predictor.recordPredictedInput(input);
         active.loopback.sendInput(input);
@@ -652,6 +742,11 @@ async function boot(): Promise<void> {
             audio.playExplosion();
             platform.happyTime();
             break;
+          case 'mission-complete':
+            audio.playGateChime();
+            platform.happyTime();
+            platform.gameplayStop();
+            break;
           case 'crash':
           case 'splashdown':
             particles.spawnExplosion(ev.position, ev.intensity);
@@ -668,6 +763,7 @@ async function boot(): Promise<void> {
           default: break;
         }
       }
+
       smokePulseTimer -= clampedFrameDt;
       if (smokePulseTimer <= 0) {
         smokePulseTimer = 0.18;
@@ -676,13 +772,10 @@ async function boot(): Promise<void> {
             particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.3 : gt.kind === 'carrier' ? 1.4 : 0.9);
           }
         }
-        if (!world.player.alive && world.crashPos) {
-          particles.spawnShipFirePlume(world.crashPos, 1.65);
-        }
+        if (!world.player.alive && world.crashPos) particles.spawnShipFirePlume(world.crashPos, 1.65);
       }
       particles.update(clampedFrameDt);
 
-      // Show Mission Failed debrief card after 1.6 s of dramatic orbiting crash cam!
       if (!world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
         crashModalShown = true;
         const rEl = document.getElementById('crash-reason-badge');
@@ -697,6 +790,24 @@ async function boot(): Promise<void> {
         if (gEl) gEl.textContent = `${world.maxGLoad.toFixed(1)}G / M${world.maxMach.toFixed(2)}`;
         crashModal?.classList.remove('hidden');
       }
+
+      if (world.missionComplete && !victoryModalShown) {
+        victoryModalShown = true;
+        hudChrome?.classList.add('hidden');
+        const stEl = document.getElementById('vic-stars');
+        const tiEl = document.getElementById('vic-title');
+        const scEl = document.getElementById('vic-score');
+        const hpEl = document.getElementById('vic-hp');
+        const tmEl = document.getElementById('vic-time');
+        const gmEl = document.getElementById('vic-gm');
+        if (stEl) stEl.textContent = `${'★'.repeat(world.missionStars)}${'☆'.repeat(3 - world.missionStars)}`;
+        if (tiEl) tiEl.textContent = `${active.mission.title} CLEARED`;
+        if (scEl) scEl.textContent = String(world.score);
+        if (hpEl) hpEl.textContent = `${Math.round(world.player.health)}%`;
+        if (tmEl) tmEl.textContent = `${Math.floor(world.airborneSec)}s`;
+        if (gmEl) gmEl.textContent = `${world.maxGLoad.toFixed(1)}G / M${world.maxMach.toFixed(2)}`;
+        victoryModal?.classList.remove('hidden');
+      }
     }
 
     const remoteEntities = isPlaying && shardLoopbackActive ? active.predictor.sampleRemoteEntities(world.simTimeSec) : undefined;
@@ -710,7 +821,6 @@ async function boot(): Promise<void> {
       }
     }
 
-    // Update HTML HUD weapon slot badges.
     if (cntFlare) cntFlare.textContent = String(world.ammoFlares);
     if (cntAim) cntAim.textContent = String(world.ammoMissiles);
     if (cntAgm) cntAgm.textContent = String(world.ammoAgm);
@@ -723,12 +833,12 @@ async function boot(): Promise<void> {
     if (playerSnap && isPlaying && !isPaused) {
       const topWarn = world.activeWarnings[0]?.code ?? null;
       audio.update(
-        world.player.alive ? playerSnap.throttle : 0,
-        world.player.alive && playerSnap.vfx.afterburner,
+        world.player.alive && !world.missionComplete ? playerSnap.throttle : 0,
+        world.player.alive && !world.missionComplete && playerSnap.vfx.afterburner,
         playerSnap.vfx.mach,
-        world.player.alive ? topWarn : null,
+        world.player.alive && !world.missionComplete ? topWarn : null,
         clampedFrameDt,
-        world.player.alive && world.player.stallActive,
+        world.player.alive && !world.missionComplete && world.player.stallActive,
       );
     }
 
@@ -766,6 +876,7 @@ async function boot(): Promise<void> {
     }
 
     if (loadingSortie) { requestAnimationFrame(frame); return; }
+    const obj = world.getMissionObjective();
     const netStats = active.loopback.getStats();
     renderHudOverlay(hudCtx, hudCanvas.width, hudCanvas.height, snapshot, {
       backend: active.renderer ? 'webgpu' : 'canvas2d-fallback',
@@ -800,7 +911,9 @@ async function boot(): Promise<void> {
       redoutFactor: world.player.redoutFactor,
       activeWarnings: world.activeWarnings,
       cameraMode,
-      isCrashed: !world.player.alive,
+      isCrashed: !world.player.alive || world.missionComplete,
+      missionLabel: active.mission.code,
+      objectiveText: `${obj.label} ${obj.done}/${obj.total}`,
       rttMs: shardLoopbackActive ? netStats.rttMs : 0,
       packetsRx: shardLoopbackActive ? netStats.packetsReceived : 0,
       handoffs: shardLoopbackActive ? active.shardServer.handoffCount : 0,

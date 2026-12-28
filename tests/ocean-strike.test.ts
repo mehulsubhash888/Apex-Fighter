@@ -7,6 +7,7 @@ import {
 } from '../src/render/sceneGeometry';
 import { FIXED_DT_SEC } from '../src/sim/constants';
 import { SimulationWorld } from '../src/sim/world';
+import { AIRCRAFT_CLASSES, LIVERY_PRESETS, MISSION_PRESETS } from '../src/sim/worldEvents';
 import { generateErodedTerrainChunk } from '../src/terrain/erosion';
 
 describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes', () => {
@@ -55,15 +56,16 @@ describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes',
       spawnAiCount: 2,
     });
     world.applyHangarProgress({
-      credits: 1000,
+      credits: 0,
+      aircraftIndex: 2, // STRIKE-10 TITAN (+2 bonus AGMs!)
       engineLevel: 2,
       armorLevel: 1,
       weaponsLevel: 2,
-      liveryIndex: 1,
+      liveryIndex: 3,
     });
     expect(world.maxAmmoMissiles).toBe(6);
-    expect(world.maxAmmoAgm).toBe(3);
-    expect(world.liveryIndex).toBe(1);
+    expect(world.maxAmmoAgm).toBe(5);
+    expect(world.liveryIndex).toBe(3);
 
     const carrier = world.groundTargets.find((g) => g.kind === 'carrier');
     const destroyers = world.groundTargets.filter((g) => g.kind === 'destroyer');
@@ -76,13 +78,45 @@ describe('Ocean Strike naval fleet, AGM-65 strike, Hangar upgrades, and meshes',
     const cx0 = carrier!.position[0];
     const cz0 = carrier!.position[2];
     expect(world.fireAgm()).toBe(true);
-    expect(world.ammoAgm).toBe(2);
+    expect(world.ammoAgm).toBe(4);
 
     for (let i = 0; i < 180; i++) {
       world.stepFixed({ seq: i + 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC);
     }
     const moved = Math.hypot(carrier!.position[0] - cx0, carrier!.position[2] - cz0);
     expect(moved).toBeGreaterThan(8);
+  });
+
+  it('unlocks all aircraft classes, missions, and liveries for free and triggers missionComplete on clear', () => {
+    expect(AIRCRAFT_CLASSES.length).toBe(3);
+    expect(MISSION_PRESETS.length).toBe(3);
+    expect(LIVERY_PRESETS.length).toBe(5);
+    expect(LIVERY_PRESETS.every((l) => l.cost === 0)).toBe(true);
+
+    const world = new SimulationWorld({
+      id: 'vic-test',
+      seed: 42,
+      sortie: 'ocean-strike',
+      missionId: 'm1-ocean-strike',
+      mode: 'solo-offline',
+      shardId: null,
+      terrainRevision: 1,
+      wfcRevision: 1,
+      timeOfDayHours: 15.15,
+      humidity: 0.62,
+      turbidity: 2.4,
+      terrainHeightAt: () => 90,
+      waterLevelMeters: 90,
+    });
+    expect(world.getMissionObjective()).toEqual({ label: 'FLEET', done: 0, total: 6 });
+    for (const gt of world.groundTargets) {
+      gt.alive = false;
+      gt.health = 0;
+    }
+    world.stepFixed({ seq: 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: false }, FIXED_DT_SEC);
+    expect(world.missionComplete).toBe(true);
+    expect(world.missionStars).toBe(3);
+    expect(world.drainEvents().some((e) => e.kind === 'mission-complete')).toBe(true);
   });
 
   it('builds valid naval ship, oil rig, and V-wake procedural meshes', () => {

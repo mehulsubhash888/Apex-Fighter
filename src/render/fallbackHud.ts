@@ -40,6 +40,8 @@ export interface HudRenderMeta {
   readonly activeWarnings: readonly ActiveWarning[];
   readonly cameraMode: string;
   readonly isCrashed: boolean;
+  readonly missionLabel: string;
+  readonly objectiveText: string;
   readonly rttMs: number;
   readonly packetsRx: number;
   readonly handoffs: number;
@@ -446,9 +448,9 @@ export function renderHudOverlay(
     ctx.stroke();
   }
 
-  // Compact top score/wave/hull bar tucked discreetly center-top.
+  // Compact top score/wave/hull bar + subtle mission objective chip tucked center-top.
   ctx.save();
-  const topW = 290 * dprScale;
+  const topW = 300 * dprScale;
   ctx.fillStyle = 'rgba(4, 18, 32, 0.68)';
   ctx.fillRect(cx - topW * 0.5, 10 * dprScale, topW, 24 * dprScale);
   ctx.strokeStyle = 'rgba(125, 246, 255, 0.55)';
@@ -463,6 +465,16 @@ export function renderHudOverlay(
     cx,
     22 * dprScale,
   );
+  if (meta.objectiveText) {
+    const ow = 200 * dprScale;
+    ctx.fillStyle = 'rgba(6, 36, 48, 0.68)';
+    ctx.fillRect(cx - ow * 0.5, 38 * dprScale, ow, 18 * dprScale);
+    ctx.strokeStyle = 'rgba(125, 246, 255, 0.42)';
+    ctx.strokeRect(cx - ow * 0.5, 38 * dprScale, ow, 18 * dprScale);
+    ctx.fillStyle = '#7df6ff';
+    ctx.font = `bold ${Math.round(9.5 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, 47 * dprScale);
+  }
   ctx.restore();
 
   // Priority-Ordered F-16 / F-18 Betty Warning Banner Stack!

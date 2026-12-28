@@ -16,16 +16,18 @@ import {
   type MutableEntityState,
   type PilotInput,
 } from './flight';
-import type {
-  ActiveWarning,
-  ControlScheme,
-  CrashReason,
-  GroundTarget,
-  HangarProgress,
-  SkyGate,
-  SortieId,
-  TracerBolt,
-  WorldEvent,
+import {
+  AIRCRAFT_CLASSES,
+  type ActiveWarning,
+  type ControlScheme,
+  type CrashReason,
+  type GroundTarget,
+  type HangarProgress,
+  type MissionId,
+  type SkyGate,
+  type SortieId,
+  type TracerBolt,
+  type WorldEvent,
 } from './worldEvents';
 
 export interface SimulationTransport {
@@ -40,6 +42,7 @@ export interface WorldConfig {
   readonly mode: SimulationMode;
   readonly shardId: string | null;
   readonly sortie?: SortieId | undefined;
+  readonly missionId?: MissionId | undefined;
   readonly terrainRevision: number;
   readonly wfcRevision: number;
   readonly timeOfDayHours: number;
@@ -88,6 +91,7 @@ export class SimulationWorld {
   public readonly id: string;
   public readonly seed: number;
   public readonly sortie: SortieId;
+  public readonly missionId: MissionId;
   public readonly waterLevelMeters: number | null;
   public mode: SimulationMode;
   public shardId: string | null;
@@ -129,7 +133,10 @@ export class SimulationWorld {
   public pullUpWarning = false;
   public incomingWarning = false;
   public gatesClearedCount = 0;
-  public liveryIndex: 0 | 1 | 2 = 0;
+  public liveryIndex = 0;
+  public aircraftIndex = 0;
+  public missionComplete = false;
+  public missionStars = 0;
   public crashReason: CrashReason | null = null;
   public crashTimerSec = 0;
   public crashPos: Vec3Tuple | null = null;
@@ -167,6 +174,7 @@ export class SimulationWorld {
     this.id = config.id;
     this.seed = config.seed;
     this.sortie = config.sortie ?? 'sunset-canyon';
+    this.missionId = config.missionId ?? (this.sortie === 'ocean-strike' ? 'm1-ocean-strike' : 'm2-valley-intercept');
     this.waterLevelMeters = config.waterLevelMeters !== undefined
       ? config.waterLevelMeters
       : (this.sortie === 'ocean-strike' ? 90 : null);
@@ -195,16 +203,47 @@ export class SimulationWorld {
   }
 
   public applyHangarProgress(progress: HangarProgress): void {
-    this.engineMult = 1 + Math.max(0, progress.engineLevel) * 0.08;
-    this.armorMult = 1 + Math.max(0, progress.armorLevel) * 0.18;
-    this.weaponDmgMult = 1 + Math.max(0, progress.weaponsLevel) * 0.22;
-    this.maxAmmoMissiles = 4 + Math.min(4, Math.max(0, progress.weaponsLevel));
-    this.maxAmmoAgm = 2 + Math.min(2, Math.floor(Math.max(0, progress.weaponsLevel) / 2));
+    const clsIdx = Math.max(0, Math.min(AIRCRAFT_CLASSES.length - 1, Math.floor(progress.aircraftIndex ?? 0)));
+    const cls = AIRCRAFT_CLASSES[clsIdx] ?? AIRCRAFT_CLASSES[0]!;
+    this.aircraftIndex = clsIdx;
+    this.engineMult = cls.engineBonus * (1 + Math.max(0, progress.engineLevel) * 0.08);
+    this.armorMult = cls.armorBonus * (1 + Math.max(0, progress.armorLevel) * 0.18);
+    this.weaponDmgMult = cls.dmgBonus * (1 + Math.max(0, progress.weaponsLevel) * 0.22);
+    this.maxAmmoMissiles = 4 + cls.aimBonus + Math.min(4, Math.max(0, progress.weaponsLevel));
+    this.maxAmmoAgm = 2 + cls.agmBonus + Math.min(2, Math.floor(Math.max(0, progress.weaponsLevel) / 2));
     this.maxAmmoCannon = 120 + Math.max(0, progress.weaponsLevel) * 30;
     this.ammoMissiles = this.maxAmmoMissiles;
     this.ammoAgm = this.maxAmmoAgm;
     this.ammoCannon = this.maxAmmoCannon;
-    this.liveryIndex = progress.liveryIndex;
+    this.liveryIndex = Math.max(0, Math.floor(progress.liveryIndex));
+  }
+
+  public getMissionObjective(): { readonly label: string; readonly done: number; readonly total: number } {
+    if (this.sortie === 'ocean-strike') {
+      const total = this.groundTargets.length;
+      const done = this.groundTargets.filter((g) => !g.alive).length;
+      return { label: 'FLEET', done, total };
+    }
+    const gTotal = this.gates.length;
+    const gDone = this.gates.filter((g) => g.cleared).length;
+    const tTotal = this.groundTargets.length;
+    const tDone = this.groundTargets.filter((g) => !g.alive).length;
+    return { label: 'OBJ', done: gDone + tDone, total: gTotal + tTotal };
+  }
+
+  private checkMissionComplete(): void {
+    if (this.missionComplete || !this.player.alive) return;
+    const obj = this.getMissionObjective();
+    if (obj.total > 0 && obj.done >= obj.total) {
+      this.missionComplete = true;
+      this.missionStars = this.player.health >= 70 ? 3 : this.player.health >= 40 ? 2 : 1;
+      this.activeWarnings = [];
+      this.pendingEvents.push({
+        kind: 'mission-complete',
+        position: [this.player.position.x, this.player.position.y, this.player.position.z],
+        intensity: 1,
+      });
+    }
   }
 
   private spawnNavalFleet(): void {
@@ -422,6 +461,8 @@ export class SimulationWorld {
     this.missiles.length = 0;
     this.tracers.length = 0;
     this.activeWarnings = [];
+    this.missionComplete = false;
+    this.missionStars = 0;
     this.crashReason = null;
     this.crashTimerSec = 0;
     this.crashPos = null;
@@ -429,6 +470,7 @@ export class SimulationWorld {
     this.maxMach = 0;
     this.airborneSec = 0;
     this.killCamTimerSec = 0;
+    for (const g of this.gates) g.cleared = false;
     this.ammoMissiles = this.maxAmmoMissiles;
     this.ammoAgm = this.maxAmmoAgm;
     this.ammoCannon = this.maxAmmoCannon;
@@ -757,7 +799,11 @@ export class SimulationWorld {
     }
     if (this.gates.length > 0 && this.gates.every((g) => g.cleared)) {
       this.wave += 1;
-      for (const g of this.gates) g.cleared = false;
+      if (this.sortie === 'sunset-canyon' && this.groundTargets.every((gt) => !gt.alive)) {
+        this.checkMissionComplete();
+      } else {
+        for (const g of this.gates) g.cleared = false;
+      }
     }
 
     // Move warships across the sea basin & fire naval anti-air flak at low-flying player.
@@ -1057,6 +1103,7 @@ export class SimulationWorld {
     warnings.sort((a, b) => a.priority - b.priority);
     this.activeWarnings = warnings;
 
+    this.checkMissionComplete();
     this.tick += 1;
     this.simTimeSec += clampedDt;
     this.lastProcessedInputSeq = input.seq;
