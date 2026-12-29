@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:poki": "vite build --mode poki",
+    "build:crazygames": "vite build --mode crazygames",
+    "bake:packs": "node scripts/bake-packs.mjs",
+    "package:portals": "node scripts/package-portals.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

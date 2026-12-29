@@ -289,3 +289,42 @@ export function bakeBuildingTexture(size = 512): Uint8Array {
   }
   return out;
 }
+
+export interface ProceduralTextureSet {
+  readonly size: number;
+  readonly terrainDetail: Uint8Array;
+  readonly terrainNormal: Uint8Array;
+  readonly jetSkin: Uint8Array;
+  readonly building: Uint8Array;
+  readonly runway: Uint8Array;
+}
+
+let cachedTextures: ProceduralTextureSet | null = null;
+let textureBakeCount = 0;
+
+/**
+ * Returns process-cached 512px procedural PBR textures so switching missions
+ * never re-bakes 5 MiB synchronously on the main thread.
+ */
+export function getCachedProceduralTextures(size = 512): ProceduralTextureSet {
+  if (cachedTextures && cachedTextures.size === size) return cachedTextures;
+  textureBakeCount += 1;
+  cachedTextures = {
+    size,
+    terrainDetail: bakeTerrainDetailTexture(size),
+    terrainNormal: bakeTerrainNormalTexture(size),
+    jetSkin: bakeJetSkinTexture(size),
+    building: bakeBuildingTexture(size),
+    runway: bakeRunwayTexture(size),
+  };
+  return cachedTextures;
+}
+
+export function getProceduralTextureBakeCount(): number {
+  return textureBakeCount;
+}
+
+export function clearProceduralTextureCache(): void {
+  cachedTextures = null;
+  textureBakeCount = 0;
+}

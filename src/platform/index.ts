@@ -3,14 +3,34 @@ import { PokiPlatformAdapter } from './poki';
 import { StandalonePlatformAdapter } from './standalone';
 import type { PlatformAdapter, PlatformTarget } from './types';
 
-export type { PlatformAdapter, PlatformTarget, SafeStorage } from './types';
-export { createSafeStorage } from './types';
+export type {
+  AdLifecycleHandlers,
+  DeviceEnvProbe,
+  DeviceType,
+  InputMode,
+  PlatformAdapter,
+  PlatformEnvironment,
+  PlatformTarget,
+  SafeStorage,
+} from './types';
+export {
+  createSafeStorage,
+  detectFallbackDeviceType,
+  INTERSTITIAL_COOLDOWN_MS,
+  normalizeDeviceType,
+  resolveInitialInputMode,
+  shouldTriggerInterstitialAd,
+} from './types';
 
 export function detectPlatformTarget(): PlatformTarget {
   if (typeof window === 'undefined') return 'standalone';
   const w = window as unknown as { PokiSDK?: unknown; CrazyGames?: unknown };
   if (w.PokiSDK) return 'poki';
   if (w.CrazyGames) return 'crazygames';
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector('meta[name="apex-platform"]')?.getAttribute('content');
+    if (meta === 'poki' || meta === 'crazygames') return meta;
+  }
   return 'standalone';
 }
 

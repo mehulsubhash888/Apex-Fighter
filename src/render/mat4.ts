@@ -5,9 +5,13 @@ const _fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
 const _right: MutableVec3 = { x: 1, y: 0, z: 0 };
 const _up: MutableVec3 = { x: 0, y: 1, z: 0 };
 
+export type ClipDepthMode = 'webgpu' | 'webgl';
+
 /**
- * Builds a camera-relative WebGPU View-Projection matrix (column-major, RH Y-up, Z in [0, 1])
+ * Builds a camera-relative View-Projection matrix (column-major, RH Y-up)
  * where the camera sits at the origin [0, 0, 0] to prevent float32 jitter at supersonic speeds.
+ * - 'webgpu' (default): NDC Z in [0, 1]
+ * - 'webgl':            NDC Z in [-1, 1]
  */
 export function writeCameraRelativeViewProj(
   camQuat: QuatTuple,
@@ -17,6 +21,7 @@ export function writeCameraRelativeViewProj(
   far: number,
   out: Float32Array,
   offset = 0,
+  clipDepth: ClipDepthMode = 'webgpu',
 ): void {
   quatRotateVec3Into(camQuat, 1, 0, 0, _right);
   quatRotateVec3Into(camQuat, 0, 1, 0, _up);
@@ -26,11 +31,11 @@ export function writeCameraRelativeViewProj(
   const f = 1 / Math.tan(Math.max(fovYRad, 0.1) * 0.5);
   const rangeInv = 1 / (near - far);
 
-  // Perspective matrix (column-major, WebGPU clip depth [0, 1]).
+  // Perspective matrix (column-major).
   const p00 = f / safeAspect;
   const p11 = f;
-  const p22 = far * rangeInv;
-  const p32 = far * near * rangeInv;
+  const p22 = clipDepth === 'webgl' ? (far + near) * rangeInv : far * rangeInv;
+  const p32 = clipDepth === 'webgl' ? 2 * far * near * rangeInv : far * near * rangeInv;
 
   // View matrix rows = right, up, -fwd (pure rotation since camera sits at origin).
   const v00 = _right.x;
@@ -82,7 +87,9 @@ export function projectDirectionToNdc(
 
 /**
  * Builds a camera-relative orthographic directional sun shadow view-projection matrix
- * (column-major, WebGPU clip Z in [0, 1]) covering [-halfExtent, +halfExtent] around camera.
+ * (column-major) covering [-halfExtent, +halfExtent] around camera.
+ * - 'webgpu' (default): NDC Z in [0, 1]
+ * - 'webgl':            NDC Z in [-1, 1]
  */
 export function writeSunOrthoViewProj(
   sunDirTowardSun: readonly [number, number, number],
@@ -91,6 +98,7 @@ export function writeSunOrthoViewProj(
   farZ: number,
   out: Float32Array,
   offset = 0,
+  clipDepth: ClipDepthMode = 'webgpu',
 ): void {
   const sLen = Math.max(Math.hypot(sunDirTowardSun[0], sunDirTowardSun[1], sunDirTowardSun[2]), 1e-4);
   const fx = -sunDirTowardSun[0] / sLen;
@@ -124,24 +132,29 @@ export function writeSunOrthoViewProj(
   const tvy = -(tx * eyeX + ty * eyeY + tz * eyeZ);
   const tvz = -(bx * eyeX + by * eyeY + bz * eyeZ);
 
-  // Ortho * View (column-major, Z mapped [nearZ, farZ] -> [0, 1]).
+  // Ortho * View (column-major).
+  const zScale = clipDepth === 'webgl' ? 2 * depthInv : depthInv;
+  const zBias = clipDepth === 'webgl'
+    ? (-2 * tvz - (farZ + nearZ)) * depthInv
+    : (-tvz - nearZ) * depthInv;
+
   out[offset + 0] = rx * invExt;
   out[offset + 1] = tx * invExt;
-  out[offset + 2] = -bx * depthInv;
+  out[offset + 2] = -bx * zScale;
   out[offset + 3] = 0;
 
   out[offset + 4] = ry * invExt;
   out[offset + 5] = ty * invExt;
-  out[offset + 6] = -by * depthInv;
+  out[offset + 6] = -by * zScale;
   out[offset + 7] = 0;
 
   out[offset + 8] = rz * invExt;
   out[offset + 9] = tz * invExt;
-  out[offset + 10] = -bz * depthInv;
+  out[offset + 10] = -bz * zScale;
   out[offset + 11] = 0;
 
   out[offset + 12] = tvx * invExt;
   out[offset + 13] = tvy * invExt;
-  out[offset + 14] = (-tvz - nearZ) * depthInv;
+  out[offset + 14] = zBias;
   out[offset + 15] = 1;
 }

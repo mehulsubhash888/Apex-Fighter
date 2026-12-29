@@ -6,6 +6,11 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
+const flags = new Set(process.argv.slice(2));
+const forceWebGl2 = flags.has('--webgl2');
+const mockPoki = flags.has('--mock-poki');
+const mockCrazyGames = flags.has('--mock-crazygames');
+
 const distDir = path.resolve('dist');
 const shotDir = process.env.E2E_SHOT_DIR || '';
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
@@ -21,6 +26,7 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.bin': 'application/octet-stream',
   '.png': 'image/png',
 };
 
@@ -43,44 +49,78 @@ const url = `http://127.0.0.1:${port}/`;
 
 const consoleErrors = [];
 const pageErrors = [];
+const glWarnings = [];
+const launchArgs = [
+  '--mute-audio',
+  '--ignore-gpu-blocklist',
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-webgl',
+];
+if (!forceWebGl2) launchArgs.push('--enable-unsafe-webgpu');
 
 let browser;
 try {
   browser = await chromium.launch({
     channel: 'msedge',
     headless: true,
-    args: [
-      '--mute-audio',
-      '--enable-unsafe-webgpu',
-      '--ignore-gpu-blocklist',
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-webgl',
-    ],
+    args: launchArgs,
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   // Disable OS speechSynthesis during automated runs (SAPI can bypass Chromium --mute-audio on Windows).
-  await page.addInitScript(() => {
-    try {
-      Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true });
-    } catch {
-      // ignore
+  await page.addInitScript(({ disableGpu, usePoki, useCg }) => {
+    try { Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true }); } catch {}
+    if (disableGpu) {
+      try { Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true }); } catch {}
     }
-  });
+    window.__apexSdkLog = [];
+    if (usePoki) {
+      window.PokiSDK = {
+        init: async () => { window.__apexSdkLog.push('poki:init'); },
+        gameLoadingFinished: () => { window.__apexSdkLog.push('poki:loadingFinished'); },
+        gameplayStart: () => { window.__apexSdkLog.push('poki:gameplayStart'); },
+        gameplayStop: () => { window.__apexSdkLog.push('poki:gameplayStop'); },
+        commercialBreak: async (onStart) => { onStart?.(); window.__apexSdkLog.push('poki:commercialBreak'); },
+        rewardedBreak: async (onStart) => { onStart?.(); window.__apexSdkLog.push('poki:rewardedBreak'); return true; },
+      };
+    }
+    if (useCg) {
+      window.CrazyGames = {
+        SDK: {
+          environment: 'local',
+          init: async () => { window.__apexSdkLog.push('cg:init'); },
+          game: {
+            loadingStart: () => { window.__apexSdkLog.push('cg:loadingStart'); },
+            loadingStop: () => { window.__apexSdkLog.push('cg:loadingStop'); },
+            gameplayStart: () => { window.__apexSdkLog.push('cg:gameplayStart'); },
+            gameplayStop: () => { window.__apexSdkLog.push('cg:gameplayStop'); },
+            happytime: () => { window.__apexSdkLog.push('cg:happytime'); },
+          },
+          ad: {
+            requestAd: (type, cbs) => {
+              cbs?.adStarted?.();
+              window.__apexSdkLog.push(`cg:ad:${type}`);
+              cbs?.adFinished?.();
+            },
+          },
+        },
+      };
+    }
+  }, { disableGpu: forceWebGl2, usePoki: mockPoki, useCg: mockCrazyGames });
+
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
+    if (msg.type() === 'warning' && msg.text().includes('WEBGL2_INIT_FAILED')) glWarnings.push(msg.text());
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2400);
-
-  // 1) Title screen with new Control Mode toggle!
+  await page.waitForTimeout(1600);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
-  // 2) Spring-arm Chase Camera + FPM Velocity Vector + G/AoA/Fuel HUD!
   await page.click('#play-btn');
   await page.waitForTimeout(600);
+  await page.keyboard.press('F3');
   await page.keyboard.down('KeyD');
   await page.waitForTimeout(220);
   await page.keyboard.up('KeyD');
@@ -88,39 +128,99 @@ try {
   await page.waitForTimeout(380);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_chase_hud.png') });
 
-  // 3) Cockpit FPV with real Pitch Ladder + Velocity Vector!
   await page.keyboard.press('KeyC');
   await page.waitForTimeout(450);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_cockpit.png') });
 
-  // 4) Switch back to Chase (cockpit -> lock -> chase), dive steeply until crash or screenshot mid-dive!
+  // Return to chase view and hold dive (KeyS in ARCADE mode) continuously until real impact triggers #crash-modal.
+  // Use portal-fast (Digit1) + 640x360 during the dive only so headless SwiftShader executes the ~95 fixed-dt
+  // frames needed under GAME_TIME_SCALE=0.58 + 1.6s debrief delay in ~18-22s instead of ~95s.
+  // Flight physics, clampedFrameDt, input handling, and crash assertions remain completely unchanged.
   await page.keyboard.press('KeyC');
   await page.keyboard.press('KeyC');
   await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.keyboard.press('Digit1');
+  await page.evaluate(() => {
+    window.__smokeRafs = 0;
+    const orig = window.requestAnimationFrame.bind(window);
+    window.__smokeOrigRaf = orig;
+    window.requestAnimationFrame = (cb) => orig((ts) => {
+      window.__smokeRafs += 1;
+      cb(ts);
+    });
+  });
+  const diveStartMs = Date.now();
   await page.keyboard.down('KeyS');
-  await page.waitForTimeout(2200);
-  await page.keyboard.up('KeyS');
-  await page.waitForTimeout(1600);
-  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_pullup_dive.png') });
-  const crashInfo = await page.evaluate(() => ({
-    hidden: document.getElementById('crash-modal')?.classList.contains('hidden'),
-    reason: document.getElementById('crash-reason-badge')?.textContent,
-    pauseHidden: document.getElementById('pause-modal')?.classList.contains('hidden'),
-    hudHidden: document.getElementById('hud-chrome')?.classList.contains('hidden'),
-  }));
-  console.log('CRASH_STATE_CHECK_1:', JSON.stringify(crashInfo));
-  await page.waitForSelector('#crash-modal:not(.hidden)', { state: 'visible', timeout: 30000 });
-  await page.waitForTimeout(500);
+  try {
+    await page.waitForSelector('#crash-modal:not(.hidden)', { state: 'visible', timeout: 60000 });
+  } catch (err) {
+    const diag = await page.evaluate(() => ({
+      rafs: window.__smokeRafs ?? -1,
+      canvasW: document.getElementById('gpu-canvas')?.width ?? -1,
+      canvasH: document.getElementById('gpu-canvas')?.height ?? -1,
+      qualityBtn: (document.getElementById('quality-btn')?.textContent ?? '').trim(),
+      hudHidden: document.getElementById('hud-chrome')?.classList.contains('hidden') ?? true,
+      crashHidden: document.getElementById('crash-modal')?.classList.contains('hidden') ?? true,
+      reason: (document.getElementById('crash-reason-badge')?.textContent ?? '').trim(),
+    }));
+    throw new Error(`Timed out waiting for #crash-modal after ${Date.now() - diveStartMs}ms: ${JSON.stringify(diag)}`, { cause: err });
+  } finally {
+    await page.keyboard.up('KeyS');
+    await page.evaluate(() => {
+      if (window.__smokeOrigRaf) {
+        window.requestAnimationFrame = window.__smokeOrigRaf;
+        delete window.__smokeOrigRaf;
+      }
+    });
+  }
+  const diveElapsedMs = Date.now() - diveStartMs;
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(250);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_crash_debrief.png') });
 
-  // Verify Retry cleanly recovers!
-  await page.click('#retry-btn');
-  await page.waitForTimeout(450);
+  const crashState = await page.evaluate(() => ({
+    crashHidden: document.getElementById('crash-modal')?.classList.contains('hidden') ?? true,
+    reason: (document.getElementById('crash-reason-badge')?.textContent ?? '').trim(),
+    hudHidden: document.getElementById('hud-chrome')?.classList.contains('hidden') ?? true,
+    diveRafs: window.__smokeRafs ?? -1,
+  }));
+  console.log('CRASH_STATE:', JSON.stringify({ ...crashState, diveElapsedMs }));
+  if (crashState.crashHidden || crashState.reason.length === 0) {
+    throw new Error(`Crash modal verification failed: ${JSON.stringify(crashState)}`);
+  }
 
+  // Verify Retry cleanly recovers (and triggers post-first-sortie interstitial hook on mocked portals).
+  await page.click('#retry-btn');
+  await page.waitForTimeout(500);
+  const retryState = await page.evaluate(() => ({
+    crashHidden: document.getElementById('crash-modal')?.classList.contains('hidden') ?? false,
+    hudHidden: document.getElementById('hud-chrome')?.classList.contains('hidden') ?? true,
+  }));
+  console.log('RETRY_STATE:', JSON.stringify(retryState));
+  if (!retryState.crashHidden || retryState.hudHidden) {
+    throw new Error(`Retry recovery verification failed: ${JSON.stringify(retryState)}`);
+  }
+
+  const sdkLog = await page.evaluate(() => window.__apexSdkLog || []);
+  if (mockPoki) {
+    for (const ev of ['poki:init', 'poki:loadingFinished', 'poki:gameplayStart', 'poki:gameplayStop', 'poki:commercialBreak']) {
+      if (!sdkLog.includes(ev)) throw new Error(`Missing expected Poki SDK event: ${ev} in ${JSON.stringify(sdkLog)}`);
+    }
+  }
+  if (mockCrazyGames) {
+    for (const ev of ['cg:init', 'cg:loadingStart', 'cg:loadingStop', 'cg:gameplayStart', 'cg:gameplayStop', 'cg:ad:midgame']) {
+      if (!sdkLog.includes(ev)) throw new Error(`Missing expected CrazyGames SDK event: ${ev} in ${JSON.stringify(sdkLog)}`);
+    }
+  }
+
+  console.log('MODE:', forceWebGl2 ? 'webgl2' : 'webgpu', mockPoki ? '+mock-poki' : mockCrazyGames ? '+mock-crazygames' : '');
+  console.log('SDK_LOG:', JSON.stringify(sdkLog));
   console.log('RELATIVE_PATHS_OK: true');
+  console.log('GL_WARNINGS:', glWarnings.length, JSON.stringify(glWarnings));
   console.log('CONSOLE_ERRORS:', consoleErrors.length, JSON.stringify(consoleErrors));
   console.log('PAGE_ERRORS:', pageErrors.length, JSON.stringify(pageErrors));
-  if (consoleErrors.length > 0 || pageErrors.length > 0) process.exitCode = 1;
+  if (consoleErrors.length > 0 || pageErrors.length > 0 || glWarnings.length > 0) process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
   server.close();

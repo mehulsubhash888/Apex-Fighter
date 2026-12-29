@@ -1,0 +1,96 @@
+# Apex-Fighter — Phase 3 Progress Log
+
+Local recovery checkpoint before Phase 3 edits: Git tag `checkpoint-pre-phase3` (`acbc8f1`).
+Pre-existing user items preserved untouched: `M .gitignore` (`.promp/`), `?? prompt/`.
+No commits pushed, no packages installed, no portal submissions or external uploads made.
+
+---
+
+## Baseline Audit (Verified)
+- `main`, local `origin/main`, and live GitHub `refs/heads/main` matched at `acbc8f1` (Phase 1 aircraft + Phase 1.1 continuous amber-orange/blue exhaust flame).
+- Verified gaps against `ARCHITECTURE.md`:
+  - No WebGL2 3D renderer existed (`src/` fell back directly to a flat Canvas2D sky/ground gradient without 3D geometry or HUD target projection).
+  - `src/render/renderer.ts` hardcoded `SHADOW_MAP_SIZE = 2048` and ran the shadow pass unconditionally even on `'portal-fast'` (`shadowMapSize: 0`) and `'standard'` (`1024`).
+  - `src/main.ts` upgraded `platform.recommendedQuality === 'standard'` up to `'cinema'`.
+  - Five static 512px procedural textures re-baked synchronously on every mission switch.
+  - `src/platform/` stubs lacked `loadingStart`/`loadingFinished`, ad-start mute/pause callbacks, separate system mute in `src/audio/jetAudio.ts`, `visibilitychange` handling, mode-gated SDK script injection, CrazyGames `environment`, and between-sortie `showInterstitialAd()` calls.
+  - Offline-baked erosion/IBL/BRDF binary packs did not exist yet.
+
+---
+
+## Task 1 — F-Key Afterburner Toggle (Complete)
+- **Root cause:** Auto-acceleration forced `afterburner = true` every frame when not boosting/braking, canceling `KeyF`. The pre-existing local `afterburnerOverride` draft in `src/main.ts` prevented the main cancel bug, and we tightened three edge cases:
+  1. `switchMission()` now resets `afterburner` / `afterburnerOverride`.
+  2. `KeyF` only toggles during active flight (`isPlaying && !isPaused && alive && !missionComplete`).
+  3. Holding `Shift` (boost) clears a manual OFF override to engage AB; braking below `0.62` drops AB and clears a forced-ON override.
+- **Files:** `src/sim/flight.ts`, `src/main.ts`, `src/render/fallbackHud.ts` (`AB:ON/OFF` in `F3` debug panel only), `tests/afterburner-control.test.ts`.
+- **Verification:** `tsc`, targeted `vitest` (`2/2` files, `9/9` tests), `vite build` (`267 ms`), and live muted Edge WebGPU check on M2 Valley Intercept (`AB:ON SHK 90%` → press `F`, wait `1.2 s` with `AUTO-ACCEL: ON` → `AB:OFF SHK 17%` → press `F` → `AB:ON SHK 96%`, `0` errors).
+
+---
+
+## M3.1 — Shared Render Foundation & Quality Fixes (Complete)
+- **Files:** Added `src/render/renderTypes.ts`, `src/render/sceneData.ts`, `tests/m3-render-foundation.test.ts`; updated `src/render/mat4.ts` (`clipDepth: 'webgpu' | 'webgl' = 'webgpu'`), `src/render/textures.ts` (`getCachedProceduralTextures()`), `src/render/renderer.ts` (shared types/camera/packers, cached textures, `device.lost` flag, tier-sized shadow maps skipping pass on `0`), `src/render/fallbackHud.ts` (`'webgl2'` union), `src/main.ts` (honor `recommendedQuality`, cap DPR at `1.5` on `'portal-fast'`).
+- **Verification:** `14/14` test files, `59/59` tests, `vite build` (`161 ms`).
+
+---
+
+## M3.2 & M3.3 — Full WebGL2 3D Fallback & Post-FX (Complete)
+- **Files:** Added `src/glsl.d.ts`, `src/render/createRenderer.ts` (`WebGPU → WebGL2 → Canvas2D`), `src/render/webgl2Renderer.ts`, `src/render/shaders/gl/{fullscreen.vert,sky.frag,terrain.vert,terrain.frag,jet.vert,jet.frag,cone.vert,cone.frag,vortex.vert,vortex.frag,instBldg.vert,bldg.frag,ship.frag,instSimple.vert,instSimple.frag,post.frag}.glsl`, `tests/m3-webgl2-fallback.test.ts`; wired `src/main.ts` (`createApexRenderer` + `contextLost` canvas replacement recovery).
+- **Coverage:** Sky (Rayleigh/Mie), clipmap terrain/ocean (manual bilinear `texelFetch` on `RGBA32F`), Phase 1 aircraft shading/models, continuous Phase 1.1 exhaust flame (amber-orange → blue in Sunset Canyon, feathered white-blue in Ocean Strike), vapor cone, wingtip vortices, WFC buildings + ship bridges (Interior Mapping), carrier/destroyers/oil rigs/radars/wakes, alpine trees, boulders, clouds, gates, particles, and optional `EXT_color_buffer_float` HDR bloom/crepuscular composite with clean inline-ACES LDR fallback.
+- **Bugs caught & fixed during live visual verification:**
+  1. `gl-inst` link error: `uMode` int uniform precision mismatch between vertex (`highp`) and fragment (`mediump`) — fixed with `precision highp int;` in `instSimple.vert.glsl`, `instSimple.frag.glsl`, and `post.frag.glsl`.
+  2. Frame 2+ depth buffer was not cleared after the HDR post pass left `gl.depthMask(false)` — fixed by calling `glCtx.depthMask(true)` before `clear()` and after the post pass.
+  3. Unshadowed WebGL2 canyon cliffs flared against bloom threshold `1.15` — raised canyon WebGL2 bloom threshold to `1.75` (`1.85` ocean).
+- **Verification (muted headless Edge, WebGPU disabled):**
+  - `gl_v2_m1_ocean.png` (`WEBGL2`, `81 FPS` SwiftShader, `0` errors/warnings): solid AF-22 Kestrel, continuous white-blue flame, fleet, wakes, burning rig, islands, ocean shimmer.
+  - `gl_v2_m2_canyon.png` (`WEBGL2`, `70 FPS` SwiftShader, `0` errors/warnings): solid valley floor & mountains, gates, forest, Phase 1 jet, continuous amber-orange → blue flame.
+
+---
+
+## M3.4 — Offline-Baked Erosion, IBL & BRDF Packs (Complete)
+- **Justification:** Runtime 48k-droplet canyon erosion took `> 1.6 s` during mission switch (and `~2–4.8 s` under CPU contention).
+- **Files:** Added `scripts/bake-packs.mjs`, `src/render/bakedPackLoader.ts`, `public/packs/{manifest.json,terrain-ocean.bin,terrain-canyon.bin,ibl-ocean-15p15.bin,ibl-ocean-16p45.bin,ibl-canyon-17p28.bin,brdf-lut.bin}`, `tests/m3-baked-packs.test.ts`; wired `src/main.ts`, `src/render/renderer.ts`, `src/render/webgl2Renderer.ts`, `package.json` (`bake:packs`).
+- **Parity & safety:** Exact bit-for-bit hash/byte parity verified against `generateErodedTerrainChunk()`, `bakeIblRadianceMipChain()`, and `bakeBrdfLut()`. Corrupt or mismatched-seed buffers are rejected and fall back seamlessly to `WorldBakeClient`. Total pack raw size `~636 kB` (`551.7 KiB` zipped total app!).
+- **Fix:** Raised `tests/m3-baked-packs.test.ts` erosion-parity test timeout to `15_000 ms` after parallel load hit `5.66 s` against the `5 s` default.
+
+---
+
+## M3.5 — Portal SDK Adapters & Build Modes (Complete Locally)
+- **Official SDK docs verified:**
+  - CrazyGames HTML5 SDK v3: `https://sdk.crazygames.com/crazygames-sdk-v3.js` (`init`, `environment`, `game.loadingStart/loadingStop/gameplayStart/gameplayStop/happytime`, `ad.requestAd` with `adStarted/adFinished/adError`).
+  - Poki SDK v2: `https://game-cdn.poki.com/scripts/v2/poki-sdk.js` (`init`, `gameLoadingFinished`, `gameplayStart/gameplayStop`, `commercialBreak/rewardedBreak`).
+- **Files:** Updated `vite.config.ts` (mode-gated script injection: standalone zero-network, `poki` → `dist-poki/`, `crazygames` → `dist-crazygames/`), `src/audio/jetAudio.ts` (`setSystemMuted()` separate from user `muted`, cancels `speechSynthesis`), `src/platform/{types,standalone,poki,crazygames,index}.ts`, `src/main.ts` (`loadingStart`/`loadingFinished`, `onAdStart`/`onAdEnd` pause+mute+restore, `visibilitychange`, safe `90 s` interstitial cooldown never before first sortie ends), added `tests/m3-portal-sdks.test.ts`.
+- **Verification:**
+  - Unit mocks (`tests/m3-portal-sdks.test.ts`): passed.
+  - Built HTML tag check: `dist` (`poki=False cg=False`), `dist-poki` (`poki=True cg=False`), `dist-crazygames` (`poki=False cg=True`).
+  - Live muted Edge mock-SDK runs:
+    - `webgpu_m1`: `Q:cinema`, `errors=0`, `glWarns=0`, `sdk=[]`.
+    - `webgl2_poki_m1`: `Q:standard`, `errors=0`, `glWarns=0`, `sdk=["poki:init","poki:loadingFinished","poki:gameplayStart","poki:gameplayStop"]`.
+    - `webgl2_cg_m2_bloomfix`: `Q:standard`, `errors=0`, `glWarns=0`, `sdk=["cg:init","cg:loadingStart","cg:loadingStop","cg:gameplayStart","cg:gameplayStop"]`.
+
+---
+
+## M3.6 — Packaging, Docs & Final Checks (Complete)
+- **Files:** Added `scripts/package-portals.mjs`; updated `package.json` (`build:poki`, `build:crazygames`, `package:portals`), `tests/e2e/smoke.mjs` (`--webgl2`, `--mock-poki`, `--mock-crazygames`), `ARCHITECTURE.md`, `README.md`, `docs/PROGRESS.md`.
+- **Final checks:**
+  - `npx tsc --noEmit`: passed (`0` errors).
+  - `npx vitest run`: `17/17` test files, `67/67` tests passed (`6.17 s`).
+  - `npm run package:portals`:
+    - `apex-fighter-standalone.zip`: `564,918` bytes (`551.7 KiB`), `10` files.
+    - `apex-fighter-poki.zip`: `564,972` bytes (`551.7 KiB`), `10` files.
+    - `apex-fighter-crazygames.zip`: `564,970` bytes (`551.7 KiB`), `10` files.
+- **Known limitations / remaining items:**
+  - Full `tests/e2e/smoke.mjs` now passes end-to-end across all 4 modes (muted Edge, SwiftShader, zero console/page/GL errors), including continuous `KeyS` dive → real `OCEAN SPLASHDOWN` → `#crash-modal` → `#retry-btn` recovery and post-first-sortie interstitial assertions:
+    - **Why it previously timed out:** At `1280×720` default quality under SwiftShader, WebGPU rendered at `~1 rAF/sec`. With `clampedFrameDt = 0.05` and `GAME_TIME_SCALE = 0.58`, each frame advances `0.029 s` of sim time, so the `~1.15 s` dive + `1.6 s` debrief delay (`~95–99` frames) took `~95 s` wall-clock.
+    - **Fix (test-only, zero physics changes):** `tests/e2e/smoke.mjs` keeps full `1280×720` default quality for Title, Chase HUD, and Cockpit checks, switches to `portal-fast` (`Digit1`) + `640×360` during the dive, holds `KeyS` continuously until `#crash-modal:not(.hidden)` opens (with diagnostic timeout logging), restores `1280×720` for the crash debrief capture, and verifies `#crash-reason-badge` and `#retry-btn` recovery.
+    - **Verified E2E results (`ALL_DONE_EXIT=0`):**
+      - WebGPU: `OCEAN SPLASHDOWN`, `diveRafs=99`, `17.9 s`, `retry` OK, `sdk=[]`, `0` errors/warnings.
+      - WebGL2: `OCEAN SPLASHDOWN`, `diveRafs=98`, `19.1 s`, `retry` OK, `sdk=[]`, `0` errors/warnings.
+      - WebGL2 + mock Poki: `OCEAN SPLASHDOWN`, `diveRafs=97`, `19.1 s`, `retry` OK, `sdk=["poki:init","poki:loadingFinished","poki:gameplayStart","poki:gameplayStop","poki:commercialBreak","poki:gameplayStart"]`, `0` errors/warnings.
+      - WebGL2 + mock CrazyGames: `OCEAN SPLASHDOWN`, `diveRafs=98`, `21.0 s`, `retry` OK, `sdk=["cg:init","cg:loadingStart","cg:loadingStop","cg:gameplayStart","cg:happytime","cg:gameplayStop","cg:ad:midgame","cg:gameplayStart"]`, `0` errors/warnings.
+    - **Fresh re-verification:** `npx tsc --noEmit` (`0`), `npx vitest run` (`17/17` files, `67/67` tests, `4.74 s`), `npm run build` (`243 ms`), `npm run package:portals` (`standalone 564918 B`, `poki 564972 B`, `crazygames 564970 B`, `10` files each).
+  - Real audio playback was intentionally **not** tested (strictly muted checks only per user preference).
+  - WebGL2 does not include a directional sun shadow map pass (keeps low-tier mobile GPUs fast); WebGPU retains tier-sized `1024/2048` PCF shadows.
+  - Real mobile devices, Safari/Firefox native WebGL2, and live Poki Inspector / CrazyGames QA environments have **not** been tested yet (requires user portal accounts/submission).
+  - Mobile touch steering remains absent since the circle D-pad was previously removed by user request.
+  - `dist-poki/` and `dist-crazygames/` are untracked build output folders (pre-existing `.gitignore` was left untouched).

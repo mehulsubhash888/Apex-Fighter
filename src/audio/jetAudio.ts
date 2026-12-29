@@ -6,6 +6,7 @@ import type { WarningCode } from '../sim/worldEvents';
  */
 export class JetAudioEngine {
   public muted = false;
+  private systemMuted = false;
   private ctx: AudioContext | null = null;
   private turbineOsc: OscillatorNode | null = null;
   private turbineGain: GainNode | null = null;
@@ -15,6 +16,27 @@ export class JetAudioEngine {
   private warnTimer = 0;
   private stallTimer = 0;
   private voiceCooldowns = new Map<WarningCode, number>();
+
+  public get isEffectivelyMuted(): boolean {
+    return this.muted || this.systemMuted;
+  }
+
+  /** Temporary system mute for portal ads or hidden browser tabs; never overwrites user mute choice. */
+  public setSystemMuted(mute: boolean): void {
+    this.systemMuted = mute;
+    if (mute) {
+      if (this.ctx && this.turbineGain && this.jetGain) {
+        this.turbineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+        this.jetGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      }
+      try {
+        const synth = typeof window !== 'undefined' ? (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis : null;
+        synth?.cancel();
+      } catch {
+        // Safe no-op if speechSynthesis is restricted.
+      }
+    }
+  }
 
   public unlock(): void {
     if (this.ctx || typeof window === 'undefined') return;
@@ -82,7 +104,7 @@ export class JetAudioEngine {
     if (!this.ctx || !this.turbineOsc || !this.turbineGain || !this.jetFilter || !this.jetGain) {
       return;
     }
-    if (this.muted) {
+    if (this.isEffectivelyMuted) {
       this.turbineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       this.jetGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       return;
@@ -156,7 +178,7 @@ export class JetAudioEngine {
 
   /** Optional offline OS SpeechSynthesis cockpit warning callout (zero external calls, try/catch safe). */
   private speakWarning(code: WarningCode, phrase: string): void {
-    if (this.muted || this.voiceCooldowns.has(code) || typeof window === 'undefined') return;
+    if (this.isEffectivelyMuted || this.voiceCooldowns.has(code) || typeof window === 'undefined') return;
     this.voiceCooldowns.set(code, 3.6);
     try {
       const synth = (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
@@ -173,7 +195,7 @@ export class JetAudioEngine {
   }
 
   private playPullUpWhoop(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -188,7 +210,7 @@ export class JetAudioEngine {
   }
 
   private playBeep(freq: number, dur: number, vol: number): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'square';
@@ -202,7 +224,7 @@ export class JetAudioEngine {
   }
 
   public playBoomThump(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
@@ -217,7 +239,7 @@ export class JetAudioEngine {
   }
 
   public playCannonShot(): void {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    if (!this.ctx || this.isEffectivelyMuted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -233,7 +255,7 @@ export class JetAudioEngine {
   }
 
   public playMissileLaunch(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -248,7 +270,7 @@ export class JetAudioEngine {
   }
 
   public playAgmLaunch(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -264,7 +286,7 @@ export class JetAudioEngine {
   }
 
   public playExplosion(): void {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    if (!this.ctx || this.isEffectivelyMuted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -282,7 +304,7 @@ export class JetAudioEngine {
   }
 
   public playCrashImpact(): void {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    if (!this.ctx || this.isEffectivelyMuted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -300,7 +322,7 @@ export class JetAudioEngine {
   }
 
   public playPlayerHit(): void {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    if (!this.ctx || this.isEffectivelyMuted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -317,7 +339,7 @@ export class JetAudioEngine {
   }
 
   public playGateChime(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.isEffectivelyMuted) return;
     const now = this.ctx.currentTime;
     const freqs = [587.33, 880, 1174.66];
     freqs.forEach((f, idx) => {

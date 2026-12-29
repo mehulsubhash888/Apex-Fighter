@@ -32,6 +32,72 @@ export interface PilotInput {
   readonly afterburner: boolean;
 }
 
+export interface AfterburnerControlState {
+  throttle: number;
+  afterburner: boolean;
+  /** Explicit pilot F-key preference; null follows automatic boost/brake/auto-accel behavior. */
+  afterburnerOverride: boolean | null;
+}
+
+export function resolveInitialAutoAccel(stored: string | null | undefined): boolean {
+  if (stored === 'on') return true;
+  if (stored === 'off') return false;
+  return false;
+}
+
+export function resetAfterburnerControl(
+  state: AfterburnerControlState,
+  initialThrottle: number,
+): void {
+  state.throttle = clamp(initialThrottle, 0.22, 1);
+  state.afterburner = true;
+  state.afterburnerOverride = null;
+}
+
+export function toggleAfterburnerKey(
+  state: AfterburnerControlState,
+  isRepeat = false,
+): boolean {
+  if (isRepeat) return state.afterburner;
+  const next = !(state.afterburnerOverride ?? state.afterburner);
+  state.afterburnerOverride = next;
+  state.afterburner = next;
+  return next;
+}
+
+export function stepAfterburnerControl(
+  state: AfterburnerControlState,
+  params: {
+    readonly boostHeld: boolean;
+    readonly brakeHeld: boolean;
+    readonly autoAccel: boolean;
+    readonly dtSec: number;
+  },
+): void {
+  const dt = clamp(params.dtSec, 0, 0.1);
+  if (params.boostHeld) {
+    state.throttle = Math.min(1, state.throttle + 0.68 * dt);
+    state.afterburnerOverride = null;
+    state.afterburner = true;
+  } else if (params.brakeHeld) {
+    state.throttle = Math.max(0.22, state.throttle - 0.68 * dt);
+    if (state.throttle < 0.62) {
+      state.afterburner = false;
+      if (state.afterburnerOverride === true) state.afterburnerOverride = null;
+    }
+  } else if (params.autoAccel) {
+    if (state.throttle < 0.92) {
+      state.throttle = Math.min(0.92, state.throttle + 0.24 * dt);
+    }
+    if (state.afterburnerOverride === null) {
+      state.afterburner = true;
+    }
+  }
+  if (state.afterburnerOverride !== null) {
+    state.afterburner = state.afterburnerOverride;
+  }
+}
+
 export interface FlightStepOptions {
   /** Enable real aerodynamic stall, gravity bleed, and G-load simulation (default true). */
   readonly realAero?: boolean | undefined;

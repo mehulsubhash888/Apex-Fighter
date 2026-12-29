@@ -5,10 +5,22 @@ import { quatNorm, quatToHudAttitudeRad, vec3Length } from '../math/quat';
 import { SHARD_CELL_XZ_METERS } from '../net/shardServer';
 import { DISPLAY_SPEED_SCALE, GAME_TIME_SCALE } from '../sim/constants';
 import type { ActiveWarning, GroundTarget, SkyGate } from '../sim/worldEvents';
-import type { ProjectedPoint } from './renderer';
+import type { ProjectedPoint } from './renderTypes';
+import {
+  ALT_TAPE_MAJOR_M,
+  ALT_TAPE_MINOR_M,
+  drawMovingTape,
+  SPEED_TAPE_MAJOR_KPH,
+  SPEED_TAPE_MINOR_KPH,
+} from './hudTapes';
+import {
+  drawTutorialCallouts,
+  type TutorialOverlayInput,
+  type TutorialTargetHint,
+} from './tutorialCallouts';
 
 export interface HudRenderMeta {
-  readonly backend: 'webgpu' | 'canvas2d-fallback';
+  readonly backend: 'webgpu' | 'webgl2' | 'canvas2d-fallback';
   readonly terrainMeta: TerrainChunkMeta;
   readonly wfcManifest: WfcSeedManifest;
   readonly fps: number;
@@ -51,6 +63,7 @@ export interface HudRenderMeta {
   readonly isPlaying: boolean;
   readonly gates: readonly SkyGate[];
   readonly groundTargets: readonly GroundTarget[];
+  readonly tutorialOverlay?: TutorialOverlayInput | null | undefined;
   readonly projectWorld: (pos: Vec3Tuple) => ProjectedPoint;
 }
 
@@ -136,10 +149,15 @@ export function renderHudOverlay(
   const cx = width * 0.5;
   const cy = height * 0.48;
   const speedMps = vec3Length(entity.velocityMps[0], entity.velocityMps[1], entity.velocityMps[2]);
-  const speedKph = Math.round(speedMps * 3.6 * DISPLAY_SPEED_SCALE);
+  const speedKphRaw = speedMps * 3.6 * DISPLAY_SPEED_SCALE;
+  const speedKph = Math.round(speedKphRaw);
+  const altMetersRaw = entity.positionMeters[1];
   const displayMach = entity.vfx.mach * DISPLAY_SPEED_SCALE;
   const hdgDeg = ((headingRad * 180) / Math.PI + 360) % 360;
   const dprScale = Math.max(0.75, Math.min(2, height / 720));
+  // Enforce CrazyGames >=11px text readability floor on compact 800x450 iframes without altering >=720p sizing.
+  const hudPx = (base: number): number => Math.max(11, Math.round(base * dprScale));
+  const pillScale = height < 540 ? Math.max(dprScale, 0.94) : dprScale;
 
   if (meta.backend === 'canvas2d-fallback') {
     ctx.save();
@@ -197,13 +215,28 @@ export function renderHudOverlay(
   }
 
   // 1) Dynamic 3D Projected Ship / Jet / Rig 4-Corner Reticles & Active Gold Lock Diamond!
-  ctx.font = `bold ${Math.round(10 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+  let tutTargetHint: TutorialTargetHint | null = null;
+  let tutBestScore = Infinity;
+  const considerTutTarget = (x: number, y: number, locked: boolean) => {
+    if (!meta.tutorialOverlay) return;
+    if (x < width * 0.08 || x > width * 0.88 || y < height * 0.14 || y > height * 0.84) return;
+    // Prefer locked targets; otherwise pick nearest visible marker outside the jet silhouette.
+    const distCenter = Math.hypot(x - cx, y - cy);
+    if (!locked && distCenter < 72 * dprScale) return;
+    const score = locked ? -10000 + distCenter : distCenter;
+    if (score < tutBestScore) {
+      tutBestScore = score;
+      tutTargetHint = { x, y, locked };
+    }
+  };
+  ctx.font = `bold ${hudPx(10)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   for (let i = 1; i < snapshot.entities.length; i++) {
     const e = snapshot.entities[i];
     if (!e || e.kind === 'missile') continue;
     const pt = meta.projectWorld(e.positionMeters);
     if (!pt.visible) continue;
     const locked = e.id === meta.lockedTargetId;
+    considerTutTarget(pt.x, pt.y, locked);
     const d = vec3Length(
       e.positionMeters[0] - entity.positionMeters[0],
       e.positionMeters[1] - entity.positionMeters[1],
@@ -234,6 +267,7 @@ export function renderHudOverlay(
     const pt = meta.projectWorld(labelPos);
     if (!pt.visible) continue;
     const locked = gt.id === meta.lockedTargetId;
+    considerTutTarget(pt.x, pt.y, locked);
     const d = vec3Length(
       gt.position[0] - entity.positionMeters[0],
       gt.position[1] - entity.positionMeters[1],
@@ -287,22 +321,46 @@ export function renderHudOverlay(
   ctx.beginPath(); ctx.arc(cx, cy, arcR, leftStart, leftEnd); ctx.stroke();
   ctx.beginPath(); ctx.arc(cx, cy, arcR, rightStart, rightEnd); ctx.stroke();
 
-  // Subtle inward tick marks along both arcs.
-  for (let i = -5; i <= 5; i++) {
-    const frac = i / 5;
-    const isMajor = i === 0 || Math.abs(i) === 5;
-    const tickLen = (isMajor ? 11 : 6) * dprScale;
-    const aL = Math.PI + frac * 0.66;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(aL) * arcR, cy + Math.sin(aL) * arcR);
-    ctx.lineTo(cx + Math.cos(aL) * (arcR - tickLen), cy + Math.sin(aL) * (arcR - tickLen));
-    ctx.stroke();
-    const aR = frac * 0.66;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(aR) * arcR, cy + Math.sin(aR) * arcR);
-    ctx.lineTo(cx + Math.cos(aR) * (arcR - tickLen), cy + Math.sin(aR) * (arcR - tickLen));
-    ctx.stroke();
-  }
+  // Moving curved speed & altitude tapes gliding past stationary arrow pointers on the arcs.
+  const pillY = cy - 10 * dprScale;
+  const pillOffset = 28 * pillScale;
+  const tapeScale = Math.max(0.78, dprScale);
+  const tapeHalfSpan = Math.min(arcR * 0.48, (height < 540 ? 124 : 196) * Math.max(1, dprScale));
+  const tapeFontPx = hudPx(10.5);
+
+  drawMovingTape(
+    ctx,
+    {
+      value: speedKphRaw,
+      minValue: 0,
+      maxValue: 3600,
+      minorStep: SPEED_TAPE_MINOR_KPH,
+      majorStep: SPEED_TAPE_MAJOR_KPH,
+      pxPerUnit: 0.56 * tapeScale,
+      halfSpanPx: tapeHalfSpan,
+      side: 'left',
+      maskMinDy: -22 * pillScale,
+      maskMaxDy: 68 * pillScale,
+    },
+    { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
+  );
+  drawMovingTape(
+    ctx,
+    {
+      value: altMetersRaw,
+      minValue: 0,
+      maxValue: 4500,
+      minorStep: ALT_TAPE_MINOR_M,
+      majorStep: ALT_TAPE_MAJOR_M,
+      pxPerUnit: 1.12 * tapeScale,
+      halfSpanPx: tapeHalfSpan,
+      side: 'right',
+      datumWarnValue: 0,
+      maskMinDy: -22 * pillScale,
+      maskMaxDy: 40 * pillScale,
+    },
+    { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
+  );
 
   // Curved cyan reload / ammo gauge arcs hugging the left (flare) and right (AIM/AGM/30mm) slots!
   const drawReloadArc = (a0: number, a1: number, ratio: number, col: string) => {
@@ -343,17 +401,17 @@ export function renderHudOverlay(
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${Math.round(14 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.font = `bold ${hudPx(14)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, alignLeft ? x + w * 0.5 : x - w * 0.5, y);
 
     if (sub) {
       ctx.fillStyle = '#e8ffff';
-      ctx.font = `bold ${Math.round(10 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+      ctx.font = `bold ${hudPx(10)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
       ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
       ctx.shadowBlur = 4;
-      ctx.fillText(sub, alignLeft ? x + w * 0.5 : x - w * 0.5, y + h * 0.5 + 11 * dprScale);
+      ctx.fillText(sub, alignLeft ? x + w * 0.5 : x - w * 0.5, y + h * 0.5 + 11 * pillScale);
       ctx.shadowBlur = 0;
     }
     ctx.restore();
@@ -429,38 +487,38 @@ export function renderHudOverlay(
   }
 
   drawArcPill(
-    cx - arcR + 18 * dprScale,
-    cy - 10 * dprScale,
-    88 * dprScale,
-    26 * dprScale,
+    cx - arcR + pillOffset,
+    pillY,
+    88 * pillScale,
+    26 * pillScale,
     `${speedKph}kph`,
     `M ${displayMach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
     true,
   );
   drawArcPill(
-    cx + arcR - 18 * dprScale,
-    cy - 10 * dprScale,
-    84 * dprScale,
-    26 * dprScale,
-    `${Math.round(entity.positionMeters[1])}m`,
+    cx + arcR - pillOffset,
+    pillY,
+    84 * pillScale,
+    26 * pillScale,
+    `${Math.round(altMetersRaw)}m`,
     `RA ${Math.round(meta.aglMeters)}m  α${((entity.vfx.angleOfAttackRad * 180) / Math.PI).toFixed(0)}°`,
     false,
   );
 
   // Subtle Fuel Gauge Pill tucked beneath Left Speed Pill!
   ctx.save();
-  const fw = 76 * dprScale;
-  const fx = cx - arcR + 22 * dprScale;
-  const fy = cy + 30 * dprScale;
+  const fw = 76 * pillScale;
+  const fx = cx - arcR + pillOffset + 4 * pillScale;
+  const fy = pillY + 38 * pillScale;
   ctx.fillStyle = 'rgba(6, 26, 40, 0.62)';
-  ctx.fillRect(fx, fy, fw, 6 * dprScale);
+  ctx.fillRect(fx, fy, fw, 6 * pillScale);
   ctx.fillStyle = meta.fuel < 20 ? hudRed : meta.fuel < 40 ? hudGold : '#7df6ff';
-  ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * dprScale);
+  ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * pillScale);
   ctx.fillStyle = '#e8ffff';
-  ctx.font = `bold ${Math.round(9 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+  ctx.font = `bold ${hudPx(9)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   ctx.textAlign = 'left';
   ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3;
-  ctx.fillText(`FUEL ${Math.round(meta.fuel)}%`, fx, fy + 16 * dprScale);
+  ctx.fillText(`FUEL ${Math.round(meta.fuel)}%`, fx, fy + 16 * pillScale);
   ctx.shadowBlur = 0;
   ctx.restore();
 
@@ -482,30 +540,31 @@ export function renderHudOverlay(
 
   // Compact top score/wave/hull bar + subtle mission objective chip tucked center-top.
   ctx.save();
-  const topW = 300 * dprScale;
+  const topW = Math.max(300 * dprScale, height < 540 ? 310 : 0);
   ctx.fillStyle = 'rgba(4, 18, 32, 0.68)';
-  ctx.fillRect(cx - topW * 0.5, 10 * dprScale, topW, 24 * dprScale);
+  ctx.fillRect(cx - topW * 0.5, 10 * dprScale, topW, 24 * pillScale);
   ctx.strokeStyle = 'rgba(125, 246, 255, 0.55)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(cx - topW * 0.5, 10 * dprScale, topW, 24 * dprScale);
+  ctx.strokeRect(cx - topW * 0.5, 10 * dprScale, topW, 24 * pillScale);
   ctx.fillStyle = '#e8ffff';
-  ctx.font = `bold ${Math.round(11 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+  ctx.font = `bold ${hudPx(11)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
     `HDG ${hdgDeg.toFixed(0).padStart(3, '0')}°  |  SCORE ${meta.score}${meta.combo > 1 ? ` x${meta.combo}` : ''}  |  HP ${Math.round(entity.health)}%`,
     cx,
-    22 * dprScale,
+    10 * dprScale + 12 * pillScale,
   );
   if (meta.objectiveText) {
-    const ow = 200 * dprScale;
+    const ow = Math.max(200 * dprScale, height < 540 ? 200 : 0);
+    const oy = 10 * dprScale + 24 * pillScale + 4;
     ctx.fillStyle = 'rgba(6, 36, 48, 0.68)';
-    ctx.fillRect(cx - ow * 0.5, 38 * dprScale, ow, 18 * dprScale);
+    ctx.fillRect(cx - ow * 0.5, oy, ow, 18 * pillScale);
     ctx.strokeStyle = 'rgba(125, 246, 255, 0.42)';
-    ctx.strokeRect(cx - ow * 0.5, 38 * dprScale, ow, 18 * dprScale);
+    ctx.strokeRect(cx - ow * 0.5, oy, ow, 18 * pillScale);
     ctx.fillStyle = '#7df6ff';
-    ctx.font = `bold ${Math.round(9.5 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, 47 * dprScale);
+    ctx.font = `bold ${hudPx(9.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, oy + 9 * pillScale);
   }
   ctx.restore();
 
@@ -611,7 +670,7 @@ export function renderHudOverlay(
 
   // Rotating North marker.
   ctx.fillStyle = '#ffe173';
-  ctx.font = `bold ${Math.round(9 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+  ctx.font = `bold ${hudPx(9)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   ctx.textAlign = 'center';
   ctx.fillText('N', 0, -rSize * 0.40);
 
@@ -680,24 +739,51 @@ export function renderHudOverlay(
   ctx.fill();
   ctx.restore();
 
+  // Optional diegetic green leader-line tutorial callouts (only active step's relevant hints).
+  if (meta.tutorialOverlay) {
+    drawTutorialCallouts(ctx, meta.tutorialOverlay, {
+      width,
+      height,
+      dprScale,
+      cx,
+      cy,
+      pipY,
+      fpmX: fpmPt.visible ? fpmPt.x : cx,
+      fpmY: fpmPt.visible ? fpmPt.y : cy,
+      speedPillX: cx - arcR + pillOffset + 44 * pillScale,
+      speedPillY: pillY,
+      altPillX: cx + arcR - pillOffset - 42 * pillScale,
+      altPillY: pillY,
+      radarLeft: rx,
+      radarCy: rcy,
+      arcR,
+      targetHint: tutTargetHint,
+    });
+  }
+
   // Optional Developer Telemetry Panel (toggled via F3).
   if (meta.showDebug) {
     const qNorm = quatNorm(entity.orientationQuat);
+    const dbgFont = hudPx(10.5);
+    const lineH = Math.max(15, Math.round(16 * dprScale));
+    const boxW = Math.max(310 * dprScale, height < 540 ? 320 : 0);
+    const boxH = lineH * 7 + 16;
+    const boxY = Math.round(64 * dprScale);
     ctx.fillStyle = 'rgba(6, 14, 24, 0.82)';
     ctx.strokeStyle = 'rgba(125, 246, 255, 0.5)';
-    ctx.fillRect(14 * dprScale, 64 * dprScale, 310 * dprScale, 128 * dprScale);
-    ctx.strokeRect(14 * dprScale, 64 * dprScale, 310 * dprScale, 128 * dprScale);
+    ctx.fillRect(14 * dprScale, boxY, boxW, boxH);
+    ctx.strokeRect(14 * dprScale, boxY, boxW, boxH);
     ctx.fillStyle = '#d7ffe5';
     ctx.textAlign = 'left';
-    ctx.font = `${Math.round(10.5 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.font = `${dbgFont}px ui-monospace, SFMono-Regular, Consolas, monospace`;
     [
       `MODE : ${snapshot.mode.toUpperCase()}${snapshot.shardId ? ` [${snapshot.shardId}]` : ''}`,
       `GPU  : ${meta.backend.toUpperCase()} (${meta.fps.toFixed(0)} FPS) Q:${meta.quality}`,
       `QUAT : |q|=${qNorm.toFixed(6)}  PACE:x${GAME_TIME_SCALE.toFixed(2)}  REAL:${Math.round(speedMps)}m/s`,
-      `VFX  : VRT ${(entity.vfx.wingtipVortexIntensity * 100).toFixed(0)}%  SHK ${(entity.vfx.shockDiamondIntensity * 100).toFixed(0)}%  VPR ${(entity.vfx.vaporConeIntensity * 100).toFixed(0)}%`,
+      `VFX  : AB:${entity.vfx.afterburner ? 'ON' : 'OFF'} VRT ${(entity.vfx.wingtipVortexIntensity * 100).toFixed(0)}% SHK ${(entity.vfx.shockDiamondIntensity * 100).toFixed(0)}% VPR ${(entity.vfx.vaporConeIntensity * 100).toFixed(0)}%`,
       `TERR : ${meta.terrainMeta.heightfieldHash}  ${meta.terrainMeta.erosion.iterations} drops`,
       `WFC  : ${meta.wfcManifest.baseName} ${meta.wfcManifest.manifestHash}  TOD:${snapshot.atmosphere.timeOfDayHours.toFixed(2)}h`,
       `NET  : RTT ${meta.rttMs}ms  RX ${meta.packetsRx}  HO ${meta.handoffs}`,
-    ].forEach((l, i) => ctx.fillText(l, 22 * dprScale, (80 + i * 16) * dprScale));
+    ].forEach((l, i) => ctx.fillText(l, 22 * dprScale, boxY + 14 + i * lineH));
   }
 }

@@ -1,0 +1,483 @@
+import type { EntityState, StateSnapshot, Vec3Tuple } from '../../shared/StateSnapshot';
+import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
+import { createSeededRng } from '../math/prng';
+import {
+  clamp,
+  quatMultiplyInto,
+  quatRotateVec3Into,
+  quatSlerpInto,
+  type MutableQuat,
+  type MutableVec3,
+} from '../math/quat';
+import type { GroundTarget, SkyGate } from '../sim/worldEvents';
+import type { CameraViewMode, ProjectedPoint, RenderFrameExtra } from './renderTypes';
+
+export const SCENE_UNIFORM_BYTES = 256; // 64 floats
+export const ENTITY_UNIFORM_BYTES = 80; // 20 floats
+export const MAX_RENDER_ENTITIES = 18;
+export const MAX_TREE_INSTANCES = 5200;
+export const MAX_BOULDER_INSTANCES = 420;
+export const MAX_RADAR_INSTANCES = 16;
+export const MAX_ORDNANCE_SLOTS = 4;
+export const MAX_CLOUD_INSTANCES = 36;
+export const MAX_GATE_INSTANCES = 12;
+export const MAX_VORTEX_TRAILS = 4;
+export const MAX_CARRIER_INSTANCES = 4;
+export const MAX_DESTROYER_INSTANCES = 12;
+export const MAX_RIG_INSTANCES = 8;
+export const MAX_WAKE_INSTANCES = 16;
+
+export function writeLookAtQuat(
+  eye: Vec3Tuple,
+  target: Vec3Tuple,
+  upHint: readonly [number, number, number],
+  out: MutableQuat,
+): void {
+  let zx = eye[0] - target[0];
+  let zy = eye[1] - target[1];
+  let zz = eye[2] - target[2];
+  const zLen = Math.max(Math.hypot(zx, zy, zz), 1e-5);
+  zx /= zLen; zy /= zLen; zz /= zLen;
+
+  let rx = upHint[1] * zz - upHint[2] * zy;
+  let ry = upHint[2] * zx - upHint[0] * zz;
+  let rz = upHint[0] * zy - upHint[1] * zx;
+  let rLen = Math.hypot(rx, ry, rz);
+  if (rLen < 1e-4) {
+    rx = 1; ry = 0; rz = 0; rLen = 1;
+  }
+  rx /= rLen; ry /= rLen; rz /= rLen;
+
+  const ux = zy * rz - zz * ry;
+  const uy = zz * rx - zx * rz;
+  const uz = zx * ry - zy * rx;
+
+  const m00 = rx; const m01 = ux; const m02 = zx;
+  const m10 = ry; const m11 = uy; const m12 = zy;
+  const m20 = rz; const m21 = uz; const m22 = zz;
+  const trace = m00 + m11 + m22;
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1.0);
+    out.w = 0.25 / s;
+    out.x = (m21 - m12) * s;
+    out.y = (m02 - m20) * s;
+    out.z = (m10 - m01) * s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m00 - m11 - m22));
+    out.w = (m21 - m12) / s;
+    out.x = 0.25 * s;
+    out.y = (m01 + m10) / s;
+    out.z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m11 - m00 - m22));
+    out.w = (m02 - m20) / s;
+    out.x = (m01 + m10) / s;
+    out.y = 0.25 * s;
+    out.z = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(Math.max(1e-6, 1.0 + m22 - m00 - m11));
+    out.w = (m10 - m01) / s;
+    out.x = (m02 + m20) / s;
+    out.y = (m12 + m21) / s;
+    out.z = 0.25 * s;
+  }
+}
+
+export function projectWorldPoint(
+  wp: Vec3Tuple,
+  camPos: Vec3Tuple,
+  viewProj: Float32Array,
+  width: number,
+  height: number,
+): ProjectedPoint {
+  const rx = wp[0] - camPos[0];
+  const ry = wp[1] - camPos[1];
+  const rz = wp[2] - camPos[2];
+  const cx = (viewProj[0] ?? 0) * rx + (viewProj[4] ?? 0) * ry + (viewProj[8] ?? 0) * rz + (viewProj[12] ?? 0);
+  const cy = (viewProj[1] ?? 0) * rx + (viewProj[5] ?? 0) * ry + (viewProj[9] ?? 0) * rz + (viewProj[13] ?? 0);
+  const cw = (viewProj[3] ?? 0) * rx + (viewProj[7] ?? 0) * ry + (viewProj[11] ?? 0) * rz + (viewProj[15] ?? 0);
+  if (cw <= 0.1) return { x: 0, y: 0, visible: false };
+  const nx = cx / cw;
+  const ny = cy / cw;
+  return {
+    x: (nx * 0.5 + 0.5) * width,
+    y: (0.5 - ny * 0.5) * height,
+    visible: nx >= -1.1 && nx <= 1.1 && ny >= -1.1 && ny <= 1.1,
+  };
+}
+
+export interface CameraRigResult {
+  readonly camWorldPos: Vec3Tuple;
+  readonly renderQuat: readonly [number, number, number, number];
+  readonly fovDeg: number;
+  readonly right: readonly [number, number, number];
+}
+
+/** Shared camera rig identical across WebGPU and WebGL2 backends. */
+export class SharedCameraRig {
+  private readonly camQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly camRenderQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly camSmoothedQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly camTargetQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly camPitchDown: MutableQuat = { x: Math.sin(-0.08 * 0.5), y: 0, z: 0, w: Math.cos(-0.08 * 0.5) };
+  private readonly tmpRight: MutableVec3 = { x: 1, y: 0, z: 0 };
+  private readonly tmpBack: MutableVec3 = { x: 0, y: 0, z: 1 };
+  private readonly tmpUp: MutableVec3 = { x: 0, y: 1, z: 0 };
+  public readonly lastCamPos: MutableVec3 = { x: 0, y: 315, z: 650 };
+  private smoothDistBack = 21.5;
+  private smoothFovDeg = 60;
+  private initialized = false;
+
+  public update(
+    player: EntityState,
+    snapshot: StateSnapshot,
+    cameraMode: CameraViewMode,
+    extra: RenderFrameExtra,
+  ): CameraRigResult {
+    let camWorldPos: Vec3Tuple;
+    let renderQT: [number, number, number, number];
+    const speedMps = Math.hypot(player.velocityMps[0], player.velocityMps[1], player.velocityMps[2]);
+    let desiredFovDeg = 60;
+
+    if (cameraMode === 'crash' && extra.crashPos) {
+      const ang = extra.crashTimerSec * 0.42 + 0.5;
+      const rad = 52 + Math.min(28, extra.crashTimerSec * 8);
+      camWorldPos = [
+        extra.crashPos[0] + Math.sin(ang) * rad,
+        extra.crashPos[1] + 24 + Math.min(18, extra.crashTimerSec * 4),
+        extra.crashPos[2] + Math.cos(ang) * rad,
+      ];
+      writeLookAtQuat(camWorldPos, [extra.crashPos[0], extra.crashPos[1] + 6, extra.crashPos[2]], [0, 1, 0], this.camTargetQuat);
+      renderQT = [this.camTargetQuat.x, this.camTargetQuat.y, this.camTargetQuat.z, this.camTargetQuat.w];
+      desiredFovDeg = 58;
+      this.initialized = false;
+    } else if (cameraMode === 'orbit') {
+      camWorldPos = [player.positionMeters[0] - 8.5, player.positionMeters[1] + 2.4, player.positionMeters[2] + 25];
+      const yaw = Math.atan2(-8.5, 25) * 0.5;
+      const pitch = -0.10;
+      const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
+      const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
+      renderQT = [cy * sp, sy * cp, -sy * sp, cy * cp];
+      desiredFovDeg = 60;
+      this.initialized = false;
+    } else if (cameraMode === 'cockpit') {
+      renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
+      quatRotateVec3Into(renderQT, 0, 1.55, -2.0, this.tmpUp);
+      camWorldPos = [player.positionMeters[0] + this.tmpUp.x, player.positionMeters[1] + this.tmpUp.y, player.positionMeters[2] + this.tmpUp.z];
+      desiredFovDeg = clamp(62 + (speedMps - 180) * 0.048 + (player.vfx.afterburner ? 3.5 : 0), 60, 78);
+      this.initialized = false;
+    } else if (cameraMode === 'target' && extra.lockedTargetPos) {
+      this.camQuat.x = player.orientationQuat[0]; this.camQuat.y = player.orientationQuat[1];
+      this.camQuat.z = player.orientationQuat[2]; this.camQuat.w = player.orientationQuat[3];
+      quatRotateVec3Into([this.camQuat.x, this.camQuat.y, this.camQuat.z, this.camQuat.w], 0, 0, 1, this.tmpBack);
+      quatRotateVec3Into([this.camQuat.x, this.camQuat.y, this.camQuat.z, this.camQuat.w], 0, 1, 0, this.tmpUp);
+      const desiredEye: Vec3Tuple = [
+        player.positionMeters[0] + this.tmpBack.x * 22 + this.tmpUp.x * 5.6,
+        player.positionMeters[1] + this.tmpBack.y * 22 + this.tmpUp.y * 5.6,
+        player.positionMeters[2] + this.tmpBack.z * 22 + this.tmpUp.z * 5.6,
+      ];
+      writeLookAtQuat(desiredEye, extra.lockedTargetPos, [this.tmpUp.x, this.tmpUp.y, this.tmpUp.z], this.camTargetQuat);
+      if (!this.initialized) {
+        this.camSmoothedQuat.x = this.camTargetQuat.x; this.camSmoothedQuat.y = this.camTargetQuat.y;
+        this.camSmoothedQuat.z = this.camTargetQuat.z; this.camSmoothedQuat.w = this.camTargetQuat.w;
+        this.initialized = true;
+      } else {
+        quatSlerpInto(
+          [this.camSmoothedQuat.x, this.camSmoothedQuat.y, this.camSmoothedQuat.z, this.camSmoothedQuat.w],
+          [this.camTargetQuat.x, this.camTargetQuat.y, this.camTargetQuat.z, this.camTargetQuat.w],
+          0.22,
+          this.camSmoothedQuat,
+        );
+      }
+      camWorldPos = desiredEye;
+      renderQT = [this.camSmoothedQuat.x, this.camSmoothedQuat.y, this.camSmoothedQuat.z, this.camSmoothedQuat.w];
+      desiredFovDeg = 60;
+    } else {
+      this.camQuat.x = player.orientationQuat[0];
+      this.camQuat.y = player.orientationQuat[1];
+      this.camQuat.z = player.orientationQuat[2];
+      this.camQuat.w = player.orientationQuat[3];
+      quatMultiplyInto(this.camQuat, this.camPitchDown, this.camRenderQuat);
+      const camQT: [number, number, number, number] = [this.camQuat.x, this.camQuat.y, this.camQuat.z, this.camQuat.w];
+      quatRotateVec3Into(camQT, 0, 0, 1, this.tmpBack);
+      quatRotateVec3Into(camQT, 0, 1, 0, this.tmpUp);
+      quatRotateVec3Into(camQT, 1, 0, 0, this.tmpRight);
+      const targetDistBack = 20.8 + clamp((speedMps - 220) * 0.022, -0.8, 4.4) + (player.vfx.afterburner ? 1.6 : 0);
+      this.smoothDistBack += (targetDistBack - this.smoothDistBack) * 0.14;
+      const desiredEye: Vec3Tuple = [
+        player.positionMeters[0] + this.tmpBack.x * this.smoothDistBack + this.tmpUp.x * 5.2,
+        player.positionMeters[1] + this.tmpBack.y * this.smoothDistBack + this.tmpUp.y * 5.2,
+        player.positionMeters[2] + this.tmpBack.z * this.smoothDistBack + this.tmpUp.z * 5.2,
+      ];
+      if (!this.initialized) {
+        this.camSmoothedQuat.x = this.camRenderQuat.x; this.camSmoothedQuat.y = this.camRenderQuat.y;
+        this.camSmoothedQuat.z = this.camRenderQuat.z; this.camSmoothedQuat.w = this.camRenderQuat.w;
+        this.initialized = true;
+      } else {
+        quatSlerpInto(
+          [this.camSmoothedQuat.x, this.camSmoothedQuat.y, this.camSmoothedQuat.z, this.camSmoothedQuat.w],
+          [this.camRenderQuat.x, this.camRenderQuat.y, this.camRenderQuat.z, this.camRenderQuat.w],
+          0.28,
+          this.camSmoothedQuat,
+        );
+      }
+      const abShake = player.vfx.afterburner && speedMps > 240 ? 0.055 : 0;
+      const buffet = extra.stallActive ? 0.24 : extra.screenShake > 0.45 ? 0.18 : abShake;
+      const bx = buffet > 0 ? Math.sin(snapshot.simTimeSec * 61.3) * buffet : 0;
+      const by = buffet > 0 ? Math.cos(snapshot.simTimeSec * 73.7) * buffet : 0;
+      camWorldPos = [desiredEye[0] + bx, desiredEye[1] + by, desiredEye[2]];
+      renderQT = [this.camSmoothedQuat.x, this.camSmoothedQuat.y, this.camSmoothedQuat.z, this.camSmoothedQuat.w];
+      desiredFovDeg = clamp(61 + (speedMps - 180) * 0.068 + (player.vfx.afterburner ? 5.5 : 0), 59, 84);
+    }
+
+    this.smoothFovDeg += (desiredFovDeg - this.smoothFovDeg) * 0.12;
+    this.lastCamPos.x = camWorldPos[0];
+    this.lastCamPos.y = camWorldPos[1];
+    this.lastCamPos.z = camWorldPos[2];
+    quatRotateVec3Into(renderQT, 1, 0, 0, this.tmpRight);
+    return {
+      camWorldPos,
+      renderQuat: renderQT,
+      fovDeg: this.smoothFovDeg,
+      right: [this.tmpRight.x, this.tmpRight.y, this.tmpRight.z],
+    };
+  }
+}
+
+export function buildBuildingInstances(
+  manifest: WfcSeedManifest,
+  terrainHeightAt: (x: number, z: number) => number,
+): { readonly data: Float32Array; readonly count: number; readonly beacons: Vec3Tuple[] } {
+  const rows: number[] = [];
+  const beacons: Vec3Tuple[] = [];
+  for (const m of manifest.modules) {
+    if (m.category === 'empty') continue;
+    let w = 24; let h = 8; let d = 24;
+    let r = 0.58; let g = 0.60; let b = 0.62;
+    let interiorFlag = 0; let emissiveRatio = 0;
+    const groundY = terrainHeightAt(m.worldPositionMeters[0], m.worldPositionMeters[2]);
+    switch (m.category) {
+      case 'runway':
+        w = manifest.cellSizeMeters * 0.96; h = 1.0; d = manifest.cellSizeMeters * 0.98;
+        r = 0.14; g = 0.15; b = 0.17;
+        beacons.push(
+          [m.worldPositionMeters[0] - w * 0.48, groundY + 2.2, m.worldPositionMeters[2]],
+          [m.worldPositionMeters[0] + w * 0.48, groundY + 2.2, m.worldPositionMeters[2]],
+        );
+        break;
+      case 'road':
+        w = manifest.cellSizeMeters * 0.44; h = 0.7; d = manifest.cellSizeMeters * 0.98;
+        r = 0.20; g = 0.21; b = 0.23;
+        break;
+      case 'hangar':
+        w = 32; h = 16; d = 36; r = 0.46; g = 0.50; b = 0.54;
+        interiorFlag = 1; emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.52;
+        break;
+      case 'tower':
+        w = 15; h = 42; d = 15; r = 0.68; g = 0.70; b = 0.74;
+        interiorFlag = 1; emissiveRatio = m.interior?.emissiveWindowRatio ?? 0.92;
+        break;
+      case 'fuel':
+        w = 19; h = 11; d = 19; r = 0.80; g = 0.75; b = 0.66;
+        break;
+      default:
+        w = 18; h = 9; d = 18;
+        break;
+    }
+    rows.push(
+      m.worldPositionMeters[0], groundY - 0.4, m.worldPositionMeters[2], (m.rotationStep * Math.PI) / 2,
+      w, h, d, interiorFlag,
+      r, g, b, emissiveRatio,
+    );
+  }
+  return { data: new Float32Array(rows), count: rows.length / 12, beacons };
+}
+
+export function buildForestInstances(
+  seed: number,
+  airbaseX: number,
+  airbaseZ: number,
+  waterLevelMeters: number | null,
+  terrainHeightAt: (x: number, z: number) => number,
+): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x51a7b3);
+  const rows: number[] = [];
+  const minLandH = waterLevelMeters !== null ? waterLevelMeters + 12 : 50;
+  for (let attempt = 0; attempt < 22000 && rows.length / 8 < MAX_TREE_INSTANCES; attempt++) {
+    const wx = rng.range(-1800, 1800);
+    const wz = rng.range(-2400, 1500);
+    if (Math.abs(wx - airbaseX) < 270 && Math.abs(wz - airbaseZ) < 270) continue;
+    const h = terrainHeightAt(wx, wz);
+    if (h < minLandH || h > 390) continue;
+    const hx = terrainHeightAt(wx + 8, wz) - h;
+    const hz = terrainHeightAt(wx, wz + 8) - h;
+    if (Math.sqrt(hx * hx + hz * hz) > 7.8) continue;
+    const scale = rng.range(16, 38);
+    const shade = rng.range(0.72, 1.25);
+    rows.push(wx, h - 1.5, wz, scale, shade * 0.88, shade * 1.08, shade * 0.78, rng.range(0, Math.PI * 2));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
+export function buildBoulderInstances(
+  seed: number,
+  airbaseX: number,
+  airbaseZ: number,
+  waterLevelMeters: number | null,
+  terrainHeightAt: (x: number, z: number) => number,
+): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x91e10d);
+  const rows: number[] = [];
+  const minH = waterLevelMeters !== null ? waterLevelMeters - 1 : 90;
+  const maxH = waterLevelMeters !== null ? waterLevelMeters + 45 : 440;
+  for (let attempt = 0; attempt < 9000 && rows.length / 8 < MAX_BOULDER_INSTANCES; attempt++) {
+    const wx = rng.range(-1700, 1700);
+    const wz = rng.range(-2200, 1200);
+    if (Math.abs(wx - airbaseX) < 260 && Math.abs(wz - airbaseZ) < 260) continue;
+    const h = terrainHeightAt(wx, wz);
+    if (h < minH || h > maxH) continue;
+    const scale = rng.range(4.5, 14.5);
+    const shade = rng.range(0.68, 1.18);
+    rows.push(wx, h - scale * 0.18, wz, scale, shade * 0.96, shade * 0.92, shade * 0.88, rng.range(0, Math.PI * 2));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
+export function buildCloudInstances(seed: number): { readonly data: Float32Array; readonly count: number } {
+  const rng = createSeededRng(seed ^ 0x77c0de);
+  const rows: number[] = [];
+  for (let i = 0; i < MAX_CLOUD_INSTANCES; i++) {
+    rows.push(rng.range(-3200, 3200), rng.range(920, 1450), rng.range(-3400, 1600), rng.range(115, 250), 1, 1, 1, rng.range(0, 1));
+  }
+  return { data: new Float32Array(rows), count: rows.length / 8 };
+}
+
+export interface PackedFleetBuffers {
+  readonly carrierInstData: Float32Array;
+  readonly ddgInstData: Float32Array;
+  readonly rigInstData: Float32Array;
+  readonly wakeInstData: Float32Array;
+  readonly radarInstData: Float32Array;
+  readonly gateInstData: Float32Array;
+}
+
+export function createPackedFleetBuffers(): PackedFleetBuffers {
+  return {
+    carrierInstData: new Float32Array(MAX_CARRIER_INSTANCES * 12),
+    ddgInstData: new Float32Array(MAX_DESTROYER_INSTANCES * 12),
+    rigInstData: new Float32Array(MAX_RIG_INSTANCES * 12),
+    wakeInstData: new Float32Array(MAX_WAKE_INSTANCES * 8),
+    radarInstData: new Float32Array(MAX_RADAR_INSTANCES * 12),
+    gateInstData: new Float32Array(MAX_GATE_INSTANCES * 8),
+  };
+}
+
+export function packFleetAndGates(
+  groundTargets: readonly GroundTarget[],
+  gates: readonly SkyGate[],
+  simTimeSec: number,
+  out: PackedFleetBuffers,
+): {
+  readonly carrierCount: number;
+  readonly ddgCount: number;
+  readonly rigCount: number;
+  readonly wakeCount: number;
+  readonly radarCount: number;
+  readonly gateCount: number;
+} {
+  let carrierCount = 0;
+  let ddgCount = 0;
+  let rigCount = 0;
+  let wakeCount = 0;
+  let radarCount = 0;
+  for (const gt of groundTargets) {
+    const hp = Math.max(0, gt.health / Math.max(1, gt.maxHealth));
+    if (gt.kind === 'carrier' && carrierCount < MAX_CARRIER_INSTANCES) {
+      const off = carrierCount * 12;
+      out.carrierInstData[off + 0] = gt.position[0]; out.carrierInstData[off + 1] = gt.position[1]; out.carrierInstData[off + 2] = gt.position[2]; out.carrierInstData[off + 3] = gt.headingRad;
+      out.carrierInstData[off + 4] = 1; out.carrierInstData[off + 5] = 1; out.carrierInstData[off + 6] = 1; out.carrierInstData[off + 7] = 0;
+      out.carrierInstData[off + 8] = 0.28; out.carrierInstData[off + 9] = 0.31; out.carrierInstData[off + 10] = 0.36; out.carrierInstData[off + 11] = hp;
+      carrierCount += 1;
+      if (radarCount < MAX_RADAR_INSTANCES) {
+        const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
+        const mx = 22.5 * c + (-1.0) * s; const mz = -22.5 * s + (-1.0) * c;
+        const ro = radarCount * 12;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = gt.position[1] + 57.5; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.1;
+        out.radarInstData[ro + 4] = 1.25; out.radarInstData[ro + 5] = 1.1; out.radarInstData[ro + 6] = 1.1; out.radarInstData[ro + 7] = 0;
+        out.radarInstData[ro + 8] = 0.65; out.radarInstData[ro + 9] = 0.68; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
+        radarCount += 1;
+      }
+      if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
+        const wo = wakeCount * 8;
+        out.wakeInstData[wo + 0] = gt.position[0]; out.wakeInstData[wo + 1] = gt.position[1]; out.wakeInstData[wo + 2] = gt.position[2]; out.wakeInstData[wo + 3] = gt.headingRad;
+        out.wakeInstData[wo + 4] = 1.45; out.wakeInstData[wo + 5] = 1.5; out.wakeInstData[wo + 6] = 1.0; out.wakeInstData[wo + 7] = 0.85;
+        wakeCount += 1;
+      }
+    } else if (gt.kind === 'destroyer' && ddgCount < MAX_DESTROYER_INSTANCES) {
+      const off = ddgCount * 12;
+      out.ddgInstData[off + 0] = gt.position[0]; out.ddgInstData[off + 1] = gt.position[1]; out.ddgInstData[off + 2] = gt.position[2]; out.ddgInstData[off + 3] = gt.headingRad;
+      out.ddgInstData[off + 4] = 1; out.ddgInstData[off + 5] = 1; out.ddgInstData[off + 6] = 1; out.ddgInstData[off + 7] = 1;
+      out.ddgInstData[off + 8] = 0.32; out.ddgInstData[off + 9] = 0.36; out.ddgInstData[off + 10] = 0.41; out.ddgInstData[off + 11] = hp;
+      ddgCount += 1;
+      if (radarCount < MAX_RADAR_INSTANCES) {
+        const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
+        const mz = -7.5 * c; const mx = -7.5 * s;
+        const ro = radarCount * 12;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = gt.position[1] + 42.2; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.6 + ddgCount;
+        out.radarInstData[ro + 4] = 0.9; out.radarInstData[ro + 5] = 0.9; out.radarInstData[ro + 6] = 0.9; out.radarInstData[ro + 7] = 0;
+        out.radarInstData[ro + 8] = 0.65; out.radarInstData[ro + 9] = 0.68; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
+        radarCount += 1;
+      }
+      if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
+        const wo = wakeCount * 8;
+        out.wakeInstData[wo + 0] = gt.position[0]; out.wakeInstData[wo + 1] = gt.position[1]; out.wakeInstData[wo + 2] = gt.position[2]; out.wakeInstData[wo + 3] = gt.headingRad;
+        out.wakeInstData[wo + 4] = 0.95; out.wakeInstData[wo + 5] = 1.25; out.wakeInstData[wo + 6] = 1.0; out.wakeInstData[wo + 7] = 0.78;
+        wakeCount += 1;
+      }
+    } else if (gt.kind === 'oilrig' && rigCount < MAX_RIG_INSTANCES) {
+      const off = rigCount * 12;
+      out.rigInstData[off + 0] = gt.position[0]; out.rigInstData[off + 1] = gt.position[1]; out.rigInstData[off + 2] = gt.position[2]; out.rigInstData[off + 3] = gt.headingRad;
+      out.rigInstData[off + 4] = 1; out.rigInstData[off + 5] = 1; out.rigInstData[off + 6] = 1; out.rigInstData[off + 7] = 2;
+      out.rigInstData[off + 8] = 0.48; out.rigInstData[off + 9] = 0.36; out.rigInstData[off + 10] = 0.28; out.rigInstData[off + 11] = hp;
+      rigCount += 1;
+    }
+  }
+
+  let gateCount = 0;
+  for (const g of gates) {
+    if (gateCount >= MAX_GATE_INSTANCES) break;
+    const off = gateCount * 8;
+    out.gateInstData[off + 0] = g.position[0]; out.gateInstData[off + 1] = g.position[1]; out.gateInstData[off + 2] = g.position[2]; out.gateInstData[off + 3] = g.radiusMeters;
+    if (g.cleared) { out.gateInstData[off + 4] = 0.25; out.gateInstData[off + 5] = 0.95; out.gateInstData[off + 6] = 0.55; }
+    else { out.gateInstData[off + 4] = 0.15; out.gateInstData[off + 5] = 0.88; out.gateInstData[off + 6] = 1.4; }
+    out.gateInstData[off + 7] = g.yawRad;
+    gateCount += 1;
+  }
+
+  return { carrierCount, ddgCount, rigCount, wakeCount, radarCount, gateCount };
+}
+
+export function getOrdnanceLocalOffsets(playerAirIdx: number): readonly [number, number, number, boolean][] {
+  if (playerAirIdx === 2) {
+    return [
+      [-6.3, -0.62, 0.85, false],
+      [6.3, -0.62, 0.85, false],
+      [-4.6, -0.65, 0.85, true],
+      [4.6, -0.65, 0.85, true],
+    ];
+  }
+  if (playerAirIdx === 1) {
+    return [
+      [-5.0, -0.45, -0.1, false],
+      [5.0, -0.45, -0.1, false],
+      [-3.4, -0.48, 0.7, true],
+      [3.4, -0.48, 0.7, true],
+    ];
+  }
+  return [
+    [-4.6, -0.52, 2.8, false],
+    [4.6, -0.52, 2.8, false],
+    [-3.2, -0.54, 1.5, true],
+    [3.2, -0.54, 1.5, true],
+  ];
+}

@@ -8,7 +8,7 @@ import {
   type Vec3Tuple,
 } from '../../shared/StateSnapshot';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
-import { clamp, quatRotateVec3Into, vec3Length, vec3NormalizeInto, type MutableVec3 } from '../math/quat';
+import { clamp, quatRotateVec3Into, quatSlerpInto, vec3Length, vec3NormalizeInto, type MutableQuat, type MutableVec3 } from '../math/quat';
 import { FIXED_DT_SEC, MAX_ACCUMULATOR_STEPS, MAX_FIXED_DT_SEC } from './constants';
 import {
   createInitialFighter,
@@ -56,6 +56,9 @@ export interface WorldConfig {
 
 interface AiAgentSlot {
   readonly entity: MutableEntityState;
+  readonly prevPos: MutableVec3;
+  readonly prevQuat: MutableQuat;
+  readonly prevVel: MutableVec3;
   readonly orbitCenterX: number;
   readonly orbitCenterZ: number;
   readonly orbitRadius: number;
@@ -67,6 +70,9 @@ interface AiAgentSlot {
 
 interface MissileSlot {
   readonly entity: MutableEntityState;
+  readonly prevPos: MutableVec3;
+  readonly prevQuat: MutableQuat;
+  readonly prevVel: MutableVec3;
   lifeSec: number;
   targetId: string | null;
   fromPlayer: boolean;
@@ -155,6 +161,15 @@ export class SimulationWorld {
   private weaponDmgMult = 1;
   private readonly terrainHeightAt: (x: number, z: number) => number;
   private accumulatorSec = 0;
+  private prevSimTimeSec = 0;
+  private readonly prevPlayerPos: MutableVec3 = { x: 0, y: 0, z: 0 };
+  private readonly prevPlayerQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly prevPlayerVel: MutableVec3 = { x: 0, y: 0, z: 0 };
+  private readonly prevGroundPos: [number, number, number][] = [];
+  private readonly prevGroundHeading: number[] = [];
+  private readonly renderGroundTargets: GroundTarget[] = [];
+  private readonly renderTracers: TracerBolt[] = [];
+  private readonly _slerpTmp: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
   public tick = 0;
   public simTimeSec = 0;
   private lastProcessedInputSeq: number | null = null;
@@ -205,6 +220,7 @@ export class SimulationWorld {
     } else if (aiCount > 0) {
       this.buildSkyGateCourse();
     }
+    this.syncPrevAll();
   }
 
   public applyHangarProgress(progress: HangarProgress): void {
@@ -345,6 +361,7 @@ export class SimulationWorld {
         aaCooldownSec: 6.5,
       },
     );
+    this.syncPrevGroundTargets();
   }
 
   public syncGroundTargetsFromManifest(manifest: WfcSeedManifest): void {
@@ -390,6 +407,7 @@ export class SimulationWorld {
         },
       );
     }
+    this.syncPrevGroundTargets();
   }
 
   private buildSkyGateCourse(): void {
@@ -432,6 +450,9 @@ export class SimulationWorld {
     drone.throttle = preset[3];
     this.aiAgents.push({
       entity: drone,
+      prevPos: { ...drone.position },
+      prevQuat: { ...drone.orientation },
+      prevVel: { ...drone.velocity },
       orbitCenterX: 0,
       orbitCenterZ: -500,
       orbitRadius: 720 + index * 180,
@@ -503,6 +524,7 @@ export class SimulationWorld {
     if (this.sortie === 'ocean-strike') {
       this.spawnNavalFleet();
     }
+    this.syncPrevAll();
   }
 
   public fireCannon(): boolean {
@@ -577,7 +599,16 @@ export class SimulationWorld {
     m.vfx.afterburner = true;
     m.vfx.shockDiamondIntensity = 1;
     m.vfx.shockDiamondFrequency = 5.5;
-    this.missiles.push({ entity: m, lifeSec: 5.5, targetId: this.lockedTargetId, fromPlayer: true, isAgm: false });
+    this.missiles.push({
+      entity: m,
+      prevPos: { ...m.position },
+      prevQuat: { ...m.orientation },
+      prevVel: { ...m.velocity },
+      lifeSec: 5.5,
+      targetId: this.lockedTargetId,
+      fromPlayer: true,
+      isAgm: false,
+    });
     this.screenShake = Math.min(1, this.screenShake + 0.18);
     this.pendingEvents.push({
       kind: 'missile-launch',
@@ -630,7 +661,16 @@ export class SimulationWorld {
     m.vfx.afterburner = true;
     m.vfx.shockDiamondIntensity = 1;
     m.vfx.shockDiamondFrequency = 4.2;
-    this.missiles.push({ entity: m, lifeSec: 7.0, targetId, fromPlayer: true, isAgm: true });
+    this.missiles.push({
+      entity: m,
+      prevPos: { ...m.position },
+      prevQuat: { ...m.orientation },
+      prevVel: { ...m.velocity },
+      lifeSec: 7.0,
+      targetId,
+      fromPlayer: true,
+      isAgm: true,
+    });
     this.screenShake = Math.min(1, this.screenShake + 0.25);
     this.pendingEvents.push({
       kind: 'agm-launch',
@@ -641,6 +681,7 @@ export class SimulationWorld {
   }
 
   public stepFixed(input: PilotInput, dtSec: number = FIXED_DT_SEC): void {
+    this.capturePrevRenderState();
     const clampedDt = clamp(dtSec, 1e-5, MAX_FIXED_DT_SEC);
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - clampedDt);
     this.agmCooldownSec = Math.max(0, this.agmCooldownSec - clampedDt);
@@ -884,6 +925,13 @@ export class SimulationWorld {
           a.entity.position.x = Math.cos(ang) * a.orbitRadius;
           a.entity.position.y = a.targetAlt;
           a.entity.position.z = a.orbitCenterZ + Math.sin(ang) * a.orbitRadius;
+          a.prevPos.x = a.entity.position.x;
+          a.prevPos.y = a.entity.position.y;
+          a.prevPos.z = a.entity.position.z;
+          a.prevQuat.x = a.entity.orientation.x;
+          a.prevQuat.y = a.entity.orientation.y;
+          a.prevQuat.z = a.entity.orientation.z;
+          a.prevQuat.w = a.entity.orientation.w;
         }
         continue;
       }
@@ -929,7 +977,16 @@ export class SimulationWorld {
         m.vfx.afterburner = true;
         m.vfx.shockDiamondIntensity = 1;
         m.vfx.shockDiamondFrequency = 5;
-        this.missiles.push({ entity: m, lifeSec: 3.4, targetId: 'player-1', fromPlayer: false, isAgm: false });
+        this.missiles.push({
+          entity: m,
+          prevPos: { ...m.position },
+          prevQuat: { ...m.orientation },
+          prevVel: { ...m.velocity },
+          lifeSec: 3.4,
+          targetId: 'player-1',
+          fromPlayer: false,
+          isAgm: false,
+        });
         this.pendingEvents.push({
           kind: 'warning-missile',
           position: [this.player.position.x, this.player.position.y, this.player.position.z],
@@ -1153,6 +1210,16 @@ export class SimulationWorld {
     this.crashReason = reason;
     this.crashTimerSec = 0;
     this.crashPos = [this.player.position.x, this.player.position.y, this.player.position.z];
+    this.prevPlayerPos.x = this.player.position.x;
+    this.prevPlayerPos.y = this.player.position.y;
+    this.prevPlayerPos.z = this.player.position.z;
+    this.prevPlayerQuat.x = this.player.orientation.x;
+    this.prevPlayerQuat.y = this.player.orientation.y;
+    this.prevPlayerQuat.z = this.player.orientation.z;
+    this.prevPlayerQuat.w = this.player.orientation.w;
+    this.prevPlayerVel.x = 0;
+    this.prevPlayerVel.y = 0;
+    this.prevPlayerVel.z = 0;
     this.activeWarnings = [];
     this.incomingWarning = false;
     this.pullUpWarning = false;
@@ -1252,6 +1319,203 @@ export class SimulationWorld {
       turbidity: this.turbidity,
       humidity: this.humidity,
     };
+  }
+
+  private syncPrevGroundTargets(): void {
+    this.prevGroundPos.length = this.groundTargets.length;
+    this.prevGroundHeading.length = this.groundTargets.length;
+    this.renderGroundTargets.length = this.groundTargets.length;
+    for (let i = 0; i < this.groundTargets.length; i++) {
+      const gt = this.groundTargets[i]!;
+      this.prevGroundPos[i] = [gt.position[0], gt.position[1], gt.position[2]];
+      this.prevGroundHeading[i] = gt.headingRad;
+      this.renderGroundTargets[i] = { ...gt, position: [gt.position[0], gt.position[1], gt.position[2]] };
+    }
+  }
+
+  private syncPrevAll(): void {
+    this.prevSimTimeSec = this.simTimeSec;
+    this.prevPlayerPos.x = this.player.position.x;
+    this.prevPlayerPos.y = this.player.position.y;
+    this.prevPlayerPos.z = this.player.position.z;
+    this.prevPlayerQuat.x = this.player.orientation.x;
+    this.prevPlayerQuat.y = this.player.orientation.y;
+    this.prevPlayerQuat.z = this.player.orientation.z;
+    this.prevPlayerQuat.w = this.player.orientation.w;
+    this.prevPlayerVel.x = this.player.velocity.x;
+    this.prevPlayerVel.y = this.player.velocity.y;
+    this.prevPlayerVel.z = this.player.velocity.z;
+    for (const a of this.aiAgents) {
+      a.prevPos.x = a.entity.position.x; a.prevPos.y = a.entity.position.y; a.prevPos.z = a.entity.position.z;
+      a.prevQuat.x = a.entity.orientation.x; a.prevQuat.y = a.entity.orientation.y; a.prevQuat.z = a.entity.orientation.z; a.prevQuat.w = a.entity.orientation.w;
+      a.prevVel.x = a.entity.velocity.x; a.prevVel.y = a.entity.velocity.y; a.prevVel.z = a.entity.velocity.z;
+    }
+    for (const m of this.missiles) {
+      m.prevPos.x = m.entity.position.x; m.prevPos.y = m.entity.position.y; m.prevPos.z = m.entity.position.z;
+      m.prevQuat.x = m.entity.orientation.x; m.prevQuat.y = m.entity.orientation.y; m.prevQuat.z = m.entity.orientation.z; m.prevQuat.w = m.entity.orientation.w;
+      m.prevVel.x = m.entity.velocity.x; m.prevVel.y = m.entity.velocity.y; m.prevVel.z = m.entity.velocity.z;
+    }
+    this.syncPrevGroundTargets();
+  }
+
+  private capturePrevRenderState(): void {
+    this.prevSimTimeSec = this.simTimeSec;
+    this.prevPlayerPos.x = this.player.position.x;
+    this.prevPlayerPos.y = this.player.position.y;
+    this.prevPlayerPos.z = this.player.position.z;
+    this.prevPlayerQuat.x = this.player.orientation.x;
+    this.prevPlayerQuat.y = this.player.orientation.y;
+    this.prevPlayerQuat.z = this.player.orientation.z;
+    this.prevPlayerQuat.w = this.player.orientation.w;
+    this.prevPlayerVel.x = this.player.velocity.x;
+    this.prevPlayerVel.y = this.player.velocity.y;
+    this.prevPlayerVel.z = this.player.velocity.z;
+    for (const a of this.aiAgents) {
+      a.prevPos.x = a.entity.position.x; a.prevPos.y = a.entity.position.y; a.prevPos.z = a.entity.position.z;
+      a.prevQuat.x = a.entity.orientation.x; a.prevQuat.y = a.entity.orientation.y; a.prevQuat.z = a.entity.orientation.z; a.prevQuat.w = a.entity.orientation.w;
+      a.prevVel.x = a.entity.velocity.x; a.prevVel.y = a.entity.velocity.y; a.prevVel.z = a.entity.velocity.z;
+    }
+    for (const m of this.missiles) {
+      m.prevPos.x = m.entity.position.x; m.prevPos.y = m.entity.position.y; m.prevPos.z = m.entity.position.z;
+      m.prevQuat.x = m.entity.orientation.x; m.prevQuat.y = m.entity.orientation.y; m.prevQuat.z = m.entity.orientation.z; m.prevQuat.w = m.entity.orientation.w;
+      m.prevVel.x = m.entity.velocity.x; m.prevVel.y = m.entity.velocity.y; m.prevVel.z = m.entity.velocity.z;
+    }
+    for (let i = 0; i < this.groundTargets.length; i++) {
+      const gt = this.groundTargets[i]!;
+      const pg = this.prevGroundPos[i];
+      if (pg) { pg[0] = gt.position[0]; pg[1] = gt.position[1]; pg[2] = gt.position[2]; }
+      else this.prevGroundPos[i] = [gt.position[0], gt.position[1], gt.position[2]];
+      this.prevGroundHeading[i] = gt.headingRad;
+    }
+  }
+
+  /** Fractional progress [0, 1] between the previous and latest fixed simulation ticks. */
+  public get interpolationAlpha(): number {
+    return clamp(this.accumulatorSec / FIXED_DT_SEC, 0, 1);
+  }
+
+  private freezeInterpolatedEntity(
+    e: MutableEntityState,
+    prevPos: Readonly<MutableVec3>,
+    prevQuat: Readonly<MutableQuat>,
+    prevVel: Readonly<MutableVec3>,
+    a: number,
+  ): EntityState {
+    quatSlerpInto(
+      [prevQuat.x, prevQuat.y, prevQuat.z, prevQuat.w],
+      [e.orientation.x, e.orientation.y, e.orientation.z, e.orientation.w],
+      a,
+      this._slerpTmp,
+    );
+    return {
+      id: e.id,
+      ownerId: e.ownerId,
+      kind: e.kind,
+      positionMeters: [
+        prevPos.x + (e.position.x - prevPos.x) * a,
+        prevPos.y + (e.position.y - prevPos.y) * a,
+        prevPos.z + (e.position.z - prevPos.z) * a,
+      ],
+      velocityMps: [
+        prevVel.x + (e.velocity.x - prevVel.x) * a,
+        prevVel.y + (e.velocity.y - prevVel.y) * a,
+        prevVel.z + (e.velocity.z - prevVel.z) * a,
+      ],
+      orientationQuat: [this._slerpTmp.x, this._slerpTmp.y, this._slerpTmp.z, this._slerpTmp.w],
+      angularVelocityRadPerSec: [e.angularVelocity.x, e.angularVelocity.y, e.angularVelocity.z],
+      throttle: e.throttle,
+      health: e.health,
+      alive: e.alive,
+      vfx: { ...e.vfx },
+    };
+  }
+
+  /**
+   * Read-only interpolated view of the world for smooth high-refresh rendering without
+   * altering deterministic fixed-timestep physics, netcode, or `createSnapshot()`.
+   */
+  public createRenderSnapshot(alpha: number, extraRemoteEntities?: readonly EntityState[]): StateSnapshot {
+    const a = clamp(alpha, 0, 1);
+    const entities: EntityState[] = [
+      this.freezeInterpolatedEntity(this.player, this.prevPlayerPos, this.prevPlayerQuat, this.prevPlayerVel, a),
+    ];
+    if (extraRemoteEntities && extraRemoteEntities.length > 0) {
+      for (const re of extraRemoteEntities) entities.push(re);
+    } else {
+      for (const slot of this.aiAgents) {
+        if (slot.entity.alive) {
+          entities.push(this.freezeInterpolatedEntity(slot.entity, slot.prevPos, slot.prevQuat, slot.prevVel, a));
+        }
+      }
+    }
+    for (const m of this.missiles) {
+      entities.push(this.freezeInterpolatedEntity(m.entity, m.prevPos, m.prevQuat, m.prevVel, a));
+    }
+    return {
+      schemaVersion: STATE_SNAPSHOT_SCHEMA_VERSION,
+      id: `${this.id}:t${this.tick}`,
+      seed: this.seed,
+      mode: this.mode,
+      shardId: this.shardId,
+      tick: this.tick,
+      simTimeSec: this.prevSimTimeSec + (this.simTimeSec - this.prevSimTimeSec) * a,
+      fixedDtSec: FIXED_DT_SEC,
+      lastProcessedInputSeq: this.lastProcessedInputSeq,
+      terrainRevision: this.terrainRevision,
+      wfcRevision: this.wfcRevision,
+      atmosphere: this.getAtmosphere(),
+      entities,
+    };
+  }
+
+  /** Zero-allocation interpolated ground/naval target poses for smooth ship and wake rendering. */
+  public getInterpolatedGroundTargets(alpha: number): readonly GroundTarget[] {
+    const a = clamp(alpha, 0, 1);
+    if (this.renderGroundTargets.length !== this.groundTargets.length) {
+      this.syncPrevGroundTargets();
+    }
+    for (let i = 0; i < this.groundTargets.length; i++) {
+      const gt = this.groundTargets[i]!;
+      const pg = this.prevGroundPos[i] ?? gt.position;
+      const ph = this.prevGroundHeading[i] ?? gt.headingRad;
+      let dh = gt.headingRad - ph;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      const rg = this.renderGroundTargets[i]!;
+      rg.position[0] = pg[0] + (gt.position[0] - pg[0]) * a;
+      rg.position[1] = pg[1] + (gt.position[1] - pg[1]) * a;
+      rg.position[2] = pg[2] + (gt.position[2] - pg[2]) * a;
+      rg.headingRad = ph + dh * a;
+      rg.health = gt.health;
+      rg.alive = gt.alive;
+      rg.burning = gt.burning;
+      rg.smokeTimer = gt.smokeTimer;
+      rg.aaCooldownSec = gt.aaCooldownSec;
+    }
+    return this.renderGroundTargets;
+  }
+
+  /** Zero-allocation ballistic interpolation for cannon/flak tracers between fixed ticks. */
+  public getInterpolatedTracers(alpha: number): readonly TracerBolt[] {
+    const backSec = (1 - clamp(alpha, 0, 1)) * FIXED_DT_SEC;
+    this.renderTracers.length = this.tracers.length;
+    for (let i = 0; i < this.tracers.length; i++) {
+      const tr = this.tracers[i]!;
+      let rt = this.renderTracers[i];
+      if (!rt) {
+        rt = { x: tr.x, y: tr.y, z: tr.z, vx: tr.vx, vy: tr.vy, vz: tr.vz, lifeSec: tr.lifeSec, fromPlayer: tr.fromPlayer };
+        this.renderTracers[i] = rt;
+      }
+      rt.x = tr.x - tr.vx * backSec;
+      rt.y = tr.y - tr.vy * backSec;
+      rt.z = tr.z - tr.vz * backSec;
+      rt.vx = tr.vx;
+      rt.vy = tr.vy;
+      rt.vz = tr.vz;
+      rt.lifeSec = tr.lifeSec;
+      rt.fromPlayer = tr.fromPlayer;
+    }
+    return this.renderTracers;
   }
 
   public createSnapshot(extraRemoteEntities?: readonly EntityState[]): StateSnapshot {
