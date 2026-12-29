@@ -59,6 +59,7 @@ export interface HudRenderMeta {
   readonly packetsRx: number;
   readonly handoffs: number;
   readonly muted: boolean;
+  readonly reducedMotion?: boolean | undefined;
   readonly showDebug: boolean;
   readonly isPlaying: boolean;
   readonly gates: readonly SkyGate[];
@@ -184,9 +185,9 @@ export function renderHudOverlay(
   const hudRed = '#ff3d36';
   const hudGold = '#ffd84d';
 
-  // 0) Peripheral Radial Speed Lines ("Sense of Speed" wind-rush tunnel around viewport edges!)
+  // 0) Peripheral Radial Speed Lines ("Sense of Speed" wind-rush tunnel; disabled under reduced motion!)
   const rushBase = Math.max(0, Math.min(1, (speedMps - 190) / 160));
-  const rushFactor = Math.min(1, rushBase * 0.72 + (entity.vfx.afterburner ? 0.34 : 0));
+  const rushFactor = meta.reducedMotion ? 0 : Math.min(1, rushBase * 0.72 + (entity.vfx.afterburner ? 0.34 : 0));
   if (rushFactor > 0.05) {
     const outerR = Math.hypot(cx, cy) * 1.06;
     const lineCount = 26;

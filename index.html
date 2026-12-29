@@ -27,6 +27,146 @@
       }
       #gpu-canvas { pointer-events: none; z-index: 0; }
       #hud-canvas { pointer-events: none; z-index: 2; }
+      #hud-chrome { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+      #tutorial-shield {
+        position: fixed;
+        inset: 0;
+        z-index: 22;
+        background: transparent;
+        pointer-events: auto;
+        touch-action: none;
+      }
+      #tutorial-shield.hidden { display: none; }
+      .top-corner-btns {
+        position: fixed;
+        top: calc(14px + env(safe-area-inset-top, 0px));
+        right: calc(16px + env(safe-area-inset-right, 0px));
+        display: flex;
+        gap: 8px;
+        z-index: 12;
+      }
+      .icon-pill {
+        cursor: pointer;
+        border: 1px solid rgba(125, 246, 255, 0.42);
+        background: rgba(8, 32, 54, 0.68);
+        color: #e8ffff;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        padding: 6px 12px;
+        border-radius: 999px;
+        backdrop-filter: blur(8px);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .icon-pill:hover { border-color: #7df6ff; background: rgba(14, 116, 144, 0.78); }
+      .sortie-pill:disabled { opacity: 0.46; cursor: not-allowed; }
+      .sortie-pill.locked { border-style: dashed; color: rgba(210, 236, 245, 0.62); }
+      .sortie-sub {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+        margin-top: 8px;
+      }
+      .settings-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .setting-slider-box {
+        grid-column: 1 / -1;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(14, 42, 66, 0.62);
+        border: 1px solid rgba(125, 246, 255, 0.24);
+      }
+      .setting-slider-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        margin-bottom: 4px;
+        color: #e8ffff;
+      }
+      .setting-slider-box input[type='range'] {
+        width: 100%;
+        accent-color: #38bdf8;
+        cursor: pointer;
+      }
+      .mode-box {
+        padding: 12px;
+        border-radius: 12px;
+        margin-bottom: 9px;
+        background: rgba(12, 38, 60, 0.72);
+        border: 1px solid rgba(125, 246, 255, 0.28);
+      }
+      .mode-box.active { border-color: #34d399; box-shadow: 0 0 14px rgba(52, 211, 153, 0.22); }
+      .mode-box h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: 0.1em; color: #f0fcff; }
+      .mode-box p { margin: 0 0 8px; font-size: 11.5px; line-height: 1.4; color: rgba(215, 242, 255, 0.82); }
+      .honest-note {
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(255, 216, 77, 0.10);
+        border: 1px solid rgba(255, 216, 77, 0.42);
+        color: #ffe89e;
+        font-size: 11.5px;
+        line-height: 1.42;
+        margin-bottom: 10px;
+      }
+      .contact-field {
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(12, 36, 58, 0.68);
+        border: 1px solid rgba(125, 246, 255, 0.22);
+        margin-bottom: 8px;
+      }
+      .contact-field .k { font-size: 10.5px; letter-spacing: 0.1em; color: #7df6ff; font-weight: 800; }
+      .contact-field .v { font-size: 12.5px; color: rgba(235, 250, 255, 0.9); margin-top: 2px; }
+      .unlock-banner {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(52, 211, 153, 0.18);
+        border: 1px solid rgba(52, 211, 153, 0.68);
+        color: #6ee7b7;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        margin-bottom: 8px;
+      }
+      .unlock-banner.hidden { display: none; }
+      .ch-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        margin-bottom: 8px;
+        border-radius: 10px;
+        background: rgba(12, 38, 60, 0.68);
+        border: 1px solid rgba(125, 246, 255, 0.24);
+      }
+      .ch-card.done { border-color: #34d399; background: rgba(16, 185, 129, 0.12); }
+      .ch-badge {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 800;
+        padding: 4px 10px;
+        border-radius: 8px;
+        white-space: nowrap;
+        color: #ffe484;
+        border: 1px solid rgba(255, 216, 77, 0.55);
+        background: rgba(255, 216, 77, 0.12);
+      }
+      .ch-card.done .ch-badge { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.65); background: rgba(16, 185, 129, 0.2); }
+      body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after {
+        animation: none !important;
+        transition: none !important;
+      }
 
       /* -------- Title Screen -------- */
       #title-overlay {
@@ -310,9 +450,9 @@
         justify-content: center;
         overflow-y: auto;
         padding: 12px;
-        background: rgba(4, 14, 28, 0.66);
+        background: rgba(4, 14, 28, 0.68);
         backdrop-filter: blur(8px);
-        z-index: 20;
+        z-index: 35;
       }
       .modal-backdrop.hidden { display: none; }
       .modal-card {
@@ -397,7 +537,7 @@
       }
       .tab-row {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 6px;
         margin-bottom: 12px;
       }
@@ -489,20 +629,25 @@
         #throttle-stack { right: 94px; bottom: 10px; flex-direction: row; gap: 6px; }
         .chev-btn { min-width: 72px; height: 38px; padding: 2px 8px; }
         .chev-btn span:last-child { font-size: 9.5px; }
-        .tutorial-pill { bottom: 10px; left: 10px; padding: 4px 10px; font-size: 11px; }
+        .tutorial-pill { bottom: 8px; padding: 6px 10px; gap: 6px; max-width: calc(100vw - 24px); }
         .tut-badge { font-size: 11px; }
-        .tut-skip { font-size: 11px; }
+        .tut-main { font-size: 11px !important; }
+        .tut-next, .tut-skip { font-size: 11px; padding: 3px 9px; }
+        .top-corner-btns { top: 8px; right: 10px; gap: 6px; }
+        .icon-pill { padding: 4px 10px; font-size: 11px; }
         .modal-card { padding: 12px 16px; border-radius: 14px; }
         .modal-head { margin-bottom: 8px; }
         .modal-head h2 { font-size: 16px; }
         .menu-list { gap: 6px; }
         .menu-btn { padding: 7px 12px; font-size: 11.5px; }
-        #pause-modal .modal-card { width: min(94vw, 560px); }
+        #pause-modal .modal-card, #settings-modal .modal-card { width: min(94vw, 560px); }
         #pause-modal .menu-list { grid-template-columns: 1fr 1fr; }
         #pause-modal #resume-btn, #pause-modal #switch-sortie-btn { grid-column: 1 / -1; }
+        .settings-grid { gap: 6px; margin-bottom: 8px; }
+        .setting-slider-box { padding: 6px 10px; }
         #hangar-modal .modal-card { display: flex; flex-direction: column; overflow: hidden; }
         #hangar-preview-canvas { height: 96px; margin-bottom: 8px; }
-        #panel-aircraft, #panel-upgrades, #panel-livery { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding-right: 4px; }
+        #panel-aircraft, #panel-upgrades, #panel-livery, #panel-challenges { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding-right: 4px; }
         .jet-card { padding: 7px 10px; margin-bottom: 6px; }
         .star-row { font-size: 22px; margin: 2px 0 8px; }
         .debrief-grid { margin-bottom: 10px; }
@@ -520,19 +665,25 @@
       .stat-track { display: flex; height: 5px; background: rgba(255,255,255,0.12); border-radius: 99px; overflow: hidden; margin-top: 2px; }
       .tutorial-pill {
         pointer-events: auto;
+        cursor: pointer;
         position: fixed;
-        bottom: 14px;
-        left: 14px;
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 30;
         display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 5px 11px;
-        border-radius: 999px;
-        background: rgba(4, 18, 12, 0.72);
-        border: 1px solid rgba(82, 255, 122, 0.65);
-        color: #52ff7a;
-        font-size: 11px;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+        flex-direction: column;
+        align-items: stretch;
+        gap: 5px;
+        min-width: min(92vw, 310px);
+        max-width: min(94vw, 520px);
+        padding: 9px 14px;
+        border-radius: 14px;
+        background: rgba(3, 18, 12, 0.90);
+        border: 1.5px solid rgba(82, 255, 122, 0.85);
+        color: #e9fff0;
+        font-size: 12.5px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 18px rgba(82, 255, 122, 0.22);
       }
       .tutorial-pill.hidden { display: none; }
       .tut-head {
@@ -540,6 +691,7 @@
         align-items: center;
         gap: 8px;
       }
+      .tut-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
       .tut-badge {
         font-family: ui-monospace, monospace;
         font-size: 11px;
@@ -557,17 +709,31 @@
       }
       .tut-dot.done { background: #52ff7a; }
       .tut-dot.active { background: #52ff7a; box-shadow: 0 0 7px #52ff7a; }
-      .tut-main, .tut-tip {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
+      .tut-main {
+        font-size: 12.5px;
+        font-weight: 700;
+        line-height: 1.3;
+        color: #f2fff5;
       }
+      .tut-tip {
+        font-size: 11px;
+        line-height: 1.25;
+        color: rgba(168, 255, 192, 0.84);
+      }
+      .tut-next {
+        cursor: pointer;
+        border: 1px solid #52ff7a;
+        background: rgba(82, 255, 122, 0.24);
+        color: #eaffef;
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        padding: 3px 11px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .tut-next:hover { background: rgba(82, 255, 122, 0.42); }
       .tut-skip {
         cursor: pointer;
         border: 1px solid rgba(82, 255, 122, 0.55);
@@ -577,8 +743,9 @@
         font-size: 11px;
         font-weight: 800;
         letter-spacing: 0.06em;
-        padding: 1px 8px;
+        padding: 3px 9px;
         border-radius: 999px;
+        white-space: nowrap;
       }
       .tut-skip:hover { background: rgba(82, 255, 122, 0.22); }
       @keyframes tutPulse {
@@ -706,6 +873,12 @@
           right: calc(108px + env(safe-area-inset-right, 0px));
           bottom: calc(10px + env(safe-area-inset-bottom, 0px));
         }
+        body.input-touch .tutorial-pill {
+          left: 41%;
+          min-width: 248px;
+          max-width: 300px;
+          padding: 6px 9px;
+        }
         body.input-touch .chev-btn { min-width: 72px; height: 44px; }
       }
 
@@ -714,7 +887,7 @@
         display: none;
         position: fixed;
         inset: 0;
-        z-index: 40;
+        z-index: 50;
         background: #051224;
         color: #f0fcff;
         flex-direction: column;
@@ -740,14 +913,18 @@
     <div id="hud-chrome" class="hidden">
       <button id="pause-btn" type="button" aria-label="Pause">||</button>
       <button id="cam-chip" type="button" aria-label="Switch Camera">CAM: CHASE [C]</button>
-      <div id="tutorial-pill" class="tutorial-pill hidden" role="status" aria-live="polite">
+      <div id="tutorial-shield" class="hidden" aria-hidden="true"></div>
+      <div id="tutorial-pill" class="tutorial-pill hidden" role="dialog" aria-live="polite" aria-label="Flight Tutorial">
         <div class="tut-head">
-          <span id="tutorial-step-badge" class="tut-badge">TRAINING · 1/5</span>
+          <span id="tutorial-step-badge" class="tut-badge">BOOST · 1/5</span>
           <div id="tutorial-dots" class="tut-dots"></div>
-          <button id="tutorial-skip-btn" class="tut-skip" type="button">SKIP</button>
+          <div class="tut-actions">
+            <button id="tutorial-next-btn" class="tut-next" type="button">NEXT</button>
+            <button id="tutorial-skip-btn" class="tut-skip" type="button">SKIP</button>
+          </div>
         </div>
-        <div id="tutorial-text" class="tut-main"><kbd>SHIFT</kbd> Hold SHIFT for afterburner boost</div>
-        <div id="tutorial-tip" class="tut-tip"></div>
+        <div id="tutorial-text" class="tut-main">Hold SHIFT or + to speed up</div>
+        <div id="tutorial-tip" class="tut-tip">Tap panel, NEXT, or Enter to continue.</div>
       </div>
 
       <button id="slot-flare" class="hud-slot" type="button" aria-label="Deploy Flares">
@@ -809,22 +986,30 @@
 
     <!-- Title / Sortie Selector -->
     <div id="title-overlay">
+      <div class="top-corner-btns">
+        <button id="daily-open-btn" class="icon-pill" type="button">DAILY</button>
+        <button id="title-contact-btn" class="icon-pill" type="button">CONTACT</button>
+        <button id="title-settings-btn" class="icon-pill" type="button" aria-label="Settings">⚙ SETTINGS</button>
+      </div>
       <div class="title-badge">Original 3D Air Combat</div>
       <h1>Apex-Fighter</h1>
-      <div class="sortie-row" style="flex-wrap:wrap; justify-content:center;">
+      <div class="sortie-row" style="flex-wrap:wrap; justify-content:center; margin-bottom:6px;">
         <button id="mission-m1" class="sortie-pill active" type="button">M1: OCEAN STRIKE</button>
         <button id="mission-m2" class="sortie-pill" type="button">M2: VALLEY INTERCEPT</button>
         <button id="mission-m3" class="sortie-pill" type="button">M3: IRON ARMADA</button>
-        <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
-        <button id="title-auto-accel-btn" class="sortie-pill" type="button">AUTO-ACCEL: OFF</button>
-        <button id="title-input-toggle" class="sortie-pill" type="button">INPUT: KEYBOARD</button>
+        <button id="mission-m4" class="sortie-pill" type="button">M4: CANYON SHOWDOWN</button>
       </div>
       <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs</div>
       <div class="action-row" style="flex-wrap:wrap; justify-content:center;">
         <button id="play-btn" type="button">LAUNCH SORTIE</button>
         <button id="tutorial-open-btn" class="sortie-pill" type="button">TUTORIAL</button>
         <button id="hangar-open-btn" type="button">HANGAR</button>
-        <button id="daily-open-btn" class="sortie-pill" type="button">DAILY</button>
+      </div>
+      <div class="sortie-sub">
+        <button id="title-mode-btn" class="sortie-pill" type="button">MODE: SOLO OFFLINE</button>
+        <button id="title-ctrl-toggle" class="sortie-pill" type="button">CTRL: ARCADE</button>
+        <button id="title-auto-accel-btn" class="sortie-pill" type="button">AUTO-ACCEL: OFF</button>
+        <button id="title-input-toggle" class="sortie-pill" type="button">INPUT: KEYBOARD</button>
       </div>
       <div class="controls-strip" id="title-ctrl-hint">
         <span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span>
@@ -842,36 +1027,113 @@
         <div class="menu-list">
           <button id="resume-btn" class="menu-btn primary" type="button">RESUME FLIGHT</button>
           <button id="restart-btn" class="menu-btn" type="button">RESTART SORTIE</button>
-          <button id="home-btn" class="menu-btn" type="button">HOME PAGE</button>
+          <button id="pause-settings-btn" class="menu-btn" type="button">⚙ SETTINGS</button>
           <button id="pause-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
-          <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: OFF</button>
-          <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
-          <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
-          <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
-          <button id="input-mode-btn" class="menu-btn" type="button">INPUT: KEYBOARD</button>
-          <button id="reset-tut-btn" class="menu-btn" type="button">RESET TUTORIAL</button>
-          <button id="shard-btn" class="menu-btn" type="button">MODE: SOLO OFFLINE</button>
-          <button id="switch-sortie-btn" class="menu-btn" type="button">SWITCH TO SUNSET CANYON</button>
+          <button id="home-btn" class="menu-btn" type="button">HOME PAGE</button>
+          <button id="pause-mode-btn" class="menu-btn" type="button">MODE: SOLO OFFLINE</button>
+          <button id="pause-contact-btn" class="menu-btn" type="button">CONTACT US</button>
+          <button id="switch-sortie-btn" class="menu-btn" type="button">NEXT MISSION</button>
         </div>
       </div>
     </div>
 
-    <!-- Hangar (Aircraft, Stat Upgrades w/ Delta Bars, Liveries, Live 3D Turntable Preview) -->
+    <!-- Settings Modal (all live working options saved safely in localStorage) -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-label="Settings">
+      <div class="modal-card" style="width:min(94vw, 490px);">
+        <div class="modal-head">
+          <h2>SETTINGS</h2>
+          <span class="credits-pill" style="border-color:rgba(125,246,255,0.45);color:#7df6ff;background:rgba(12,48,74,0.4);">SAVED LOCALLY</span>
+        </div>
+        <div class="settings-grid">
+          <div class="setting-slider-box">
+            <div class="setting-slider-head"><span>AUDIO VOLUME</span><span id="set-volume-val">85%</span></div>
+            <input id="set-volume" type="range" min="0" max="100" step="5" value="85" aria-label="Audio Volume" />
+          </div>
+          <div class="setting-slider-box">
+            <div class="setting-slider-head"><span>STEERING SENSITIVITY</span><span id="set-sens-val">100%</span></div>
+            <input id="set-sens" type="range" min="60" max="150" step="5" value="100" aria-label="Steering Sensitivity" />
+          </div>
+          <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
+          <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
+          <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
+          <button id="input-mode-btn" class="menu-btn" type="button">INPUT: KEYBOARD</button>
+          <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: OFF</button>
+          <button id="reduced-motion-btn" class="menu-btn" type="button">REDUCED MOTION: OFF</button>
+          <button id="reset-tut-btn" class="menu-btn" type="button">RESET TUTORIAL</button>
+          <button id="settings-contact-btn" class="menu-btn" type="button">CONTACT US</button>
+        </div>
+        <button id="settings-close-btn" class="menu-btn primary" style="width:100%;" type="button">DONE</button>
+      </div>
+    </div>
+
+    <!-- Honest Solo vs Multiplayer Selection Modal (no fake room codes or online claims) -->
+    <div id="mode-modal" class="modal-backdrop hidden" role="dialog" aria-label="Play Mode">
+      <div class="modal-card" style="width:min(94vw, 480px);">
+        <div class="modal-head">
+          <h2>PLAY MODE</h2>
+          <span class="credits-pill" style="border-color:rgba(52,211,153,0.6);color:#6ee7b7;background:rgba(16,185,129,0.16);">NO SERVER REQUIRED</span>
+        </div>
+        <div id="mode-solo-box" class="mode-box active">
+          <h3>SOLO OFFLINE (RECOMMENDED)</h3>
+          <p>Play all 4 missions right away against AI fighters and naval fleets. Full progression, hangar upgrades, and skill challenges work offline.</p>
+          <button id="mode-select-solo" class="menu-btn primary" style="width:100%;" type="button">PLAY SOLO OFFLINE</button>
+        </div>
+        <div id="mode-lab-box" class="mode-box">
+          <h3>MULTIPLAYER LAB (LOCAL TEST ONLY)</h3>
+          <p>Runs the shared simulation shard locally inside your browser to test reconciliation and latency smoothing. Friends cannot join online yet — there are no room codes or live game servers connected.</p>
+          <button id="shard-btn" class="menu-btn" style="width:100%;" type="button">ENABLE LOCAL LAB</button>
+        </div>
+        <div class="honest-note">
+          <strong>What real online multiplayer still needs:</strong> authoritative WebSocket hosting, matchmaking/room storage, callsign &amp; chat moderation/filtering, anti-cheat checks, and ongoing server costs.
+        </div>
+        <button id="mode-close-btn" class="menu-btn" style="width:100%;" type="button">CLOSE</button>
+      </div>
+    </div>
+
+    <!-- Contact Us Modal (no invented owner contact info, no outbound form submission) -->
+    <div id="contact-modal" class="modal-backdrop hidden" role="dialog" aria-label="Contact Us">
+      <div class="modal-card" style="width:min(92vw, 440px);">
+        <div class="modal-head">
+          <h2>CONTACT US</h2>
+          <span class="credits-pill">PENDING DETAILS</span>
+        </div>
+        <div class="honest-note">
+          Contact details are awaiting confirmation from the game owner. No messages are collected or sent by this screen yet.
+        </div>
+        <div class="contact-field">
+          <div class="k">STUDIO / DISPLAY NAME</div>
+          <div class="v">Awaiting owner details</div>
+        </div>
+        <div class="contact-field">
+          <div class="k">SUPPORT EMAIL / CHANNEL</div>
+          <div class="v">Awaiting owner details</div>
+        </div>
+        <div class="contact-field">
+          <div class="k">CONTACT METHOD</div>
+          <div class="v">Pending decision: direct email link or hosted form</div>
+        </div>
+        <button id="contact-close-btn" class="menu-btn primary" style="width:100%; margin-top:4px;" type="button">BACK</button>
+      </div>
+    </div>
+
+    <!-- Hangar (Aircraft, Stat Upgrades w/ Delta Bars, Liveries, Challenges, Live 3D Turntable Preview) -->
     <div id="hangar-modal" class="modal-backdrop hidden">
-      <div class="modal-card" style="width:min(94vw, 520px);">
+      <div class="modal-card" style="width:min(94vw, 540px);">
         <div class="modal-head">
           <h2>HANGAR</h2>
           <span id="hangar-credits" class="credits-pill">600 CR</span>
         </div>
         <canvas id="hangar-preview-canvas" width="460" height="156"></canvas>
         <div class="tab-row">
-          <button id="tab-aircraft" class="tab-btn active" type="button">AIRCRAFT (3)</button>
-          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES (4)</button>
-          <button id="tab-livery" class="tab-btn" type="button">LIVERIES (5)</button>
+          <button id="tab-aircraft" class="tab-btn active" type="button">AIRCRAFT</button>
+          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES</button>
+          <button id="tab-livery" class="tab-btn" type="button">LIVERIES</button>
+          <button id="tab-challenges" class="tab-btn" type="button">CHALLENGES</button>
         </div>
         <div id="panel-aircraft"></div>
         <div id="panel-upgrades" class="hidden" style="display:none;"></div>
         <div id="panel-livery" class="hidden" style="display:none;"></div>
+        <div id="panel-challenges" class="hidden" style="display:none;"></div>
         <button id="hangar-close-btn" class="menu-btn primary" style="width:100%; margin-top:8px;" type="button">DONE</button>
       </div>
     </div>
@@ -898,6 +1160,7 @@
         <h2 style="margin:0 0 4px; letter-spacing:0.16em; color:#34d399;">MISSION COMPLETE</h2>
         <div id="vic-stars" class="star-row">★★★</div>
         <div id="vic-rank" class="rank-badge">RANK A</div>
+        <div id="vic-unlock" class="unlock-banner hidden">UNLOCKED: M2</div>
         <div id="vic-title" class="upg-sub" style="margin-bottom:10px;">OCEAN STRIKE CLEARED</div>
         <div class="debrief-grid">
           <div class="debrief-cell"><div class="debrief-lbl">SCORE / BEST</div><div id="vic-score" class="debrief-val">0</div></div>

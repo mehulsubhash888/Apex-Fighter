@@ -11,6 +11,7 @@ export interface TutorialOverlayInput {
   readonly stepId: TutorialStepId;
   readonly controls: Readonly<Record<string, TutorialControlRect>>;
   readonly inputMode?: 'keyboard' | 'touch' | undefined;
+  readonly dimmed?: boolean | undefined;
 }
 
 export interface TutorialTargetHint {
@@ -74,7 +75,7 @@ function drawCallout(
   const textW = ctx.measureText(text).width;
   const marginX = 12;
   const marginTop = 18;
-  const marginBottom = 44; // Keeps bottom-left slim tutorial chip unobstructed.
+  const marginBottom = geom.height < 540 ? 64 : 74; // Keeps floating tutorial bar clear.
 
   let elbowX = Math.max(marginX, Math.min(geom.width - marginX, elbowXIn));
   let elbowY = Math.max(marginTop + fontPx, Math.min(geom.height - marginBottom, elbowYIn));
@@ -177,15 +178,89 @@ function rectCenterX(r: TutorialControlRect): number {
   return (r.left + r.right) * 0.5;
 }
 
+function addRoundRectCutout(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawTutorialDimScrim(
+  ctx: CanvasRenderingContext2D,
+  overlay: TutorialOverlayInput,
+  geom: TutorialHudGeometry,
+): void {
+  const c = overlay.controls;
+  const pad = 8;
+  const holes: Array<{ x: number; y: number; w: number; h: number; r: number }> = [];
+  const pushRect = (rect: TutorialControlRect | undefined, extra = pad, r = 12) => {
+    if (!rect) return;
+    holes.push({
+      x: rect.left - extra,
+      y: rect.top - extra,
+      w: rect.right - rect.left + extra * 2,
+      h: rect.bottom - rect.top + extra * 2,
+      r,
+    });
+  };
+  switch (overlay.stepId) {
+    case 'throttle':
+      pushRect(c['btn-boost']);
+      pushRect(c['btn-brake']);
+      holes.push({ x: geom.speedPillX - 58, y: geom.speedPillY - 26, w: 116, h: 68, r: 10 });
+      break;
+    case 'steer':
+      if (overlay.inputMode === 'touch') pushRect(c['touch-stick'], 10, 99);
+      holes.push({ x: geom.cx - 165 * geom.dprScale, y: geom.cy - 44 * geom.dprScale, w: 330 * geom.dprScale, h: 162 * geom.dprScale, r: 22 });
+      holes.push({ x: geom.altPillX - 56, y: geom.altPillY - 26, w: 112, h: 64, r: 10 });
+      break;
+    case 'cannon':
+      pushRect(c['slot-cannon']);
+      holes.push({ x: geom.cx - 28 * geom.dprScale, y: geom.pipY - 28 * geom.dprScale, w: 56 * geom.dprScale, h: 56 * geom.dprScale, r: 28 });
+      if (geom.targetHint) holes.push({ x: geom.targetHint.x - 32, y: geom.targetHint.y - 32, w: 64, h: 64, r: 14 });
+      break;
+    case 'missile-flare':
+      pushRect(c['slot-aim']);
+      pushRect(c['slot-agm']);
+      pushRect(c['slot-flare']);
+      if (geom.targetHint) holes.push({ x: geom.targetHint.x - 32, y: geom.targetHint.y - 32, w: 64, h: 64, r: 14 });
+      break;
+    case 'pause':
+      pushRect(c['cam-chip']);
+      pushRect(c['pause-btn']);
+      holes.push({ x: geom.radarLeft - 6, y: geom.radarCy - 74 * geom.dprScale, w: 148 * geom.dprScale, h: 148 * geom.dprScale, r: 80 });
+      break;
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, geom.width, geom.height);
+  for (const h of holes) addRoundRectCutout(ctx, h.x, h.y, h.w, h.h, h.r);
+  ctx.fillStyle = 'rgba(2, 10, 20, 0.56)';
+  ctx.fill('evenodd');
+  ctx.restore();
+}
+
 /**
  * Draws lightweight, diegetic green leader-line callouts directly over the live HUD,
  * showing only callouts relevant to the current onboarding step.
+ * When `overlay.dimmed` is true, dims the rest of the frame with clean spotlight cutouts.
  */
 export function drawTutorialCallouts(
   ctx: CanvasRenderingContext2D,
   overlay: TutorialOverlayInput,
   geom: TutorialHudGeometry,
 ): void {
+  if (overlay.dimmed) {
+    drawTutorialDimScrim(ctx, overlay, geom);
+  }
   const fontPx = clampTutorialFontPx(geom.dprScale);
   const placed: PlacedBox[] = [];
   const c = overlay.controls;
@@ -213,13 +288,13 @@ export function drawTutorialCallouts(
         drawCallout(
           ctx, placed,
           rectCenterX(boost), boost.top + 3,
-          boost.left - 34, boost.top - 50,
+          boost.right - (compact ? 4 : 34), boost.top - (compact ? 78 : 50),
           boostLbl, 'right', fontPx, geom,
         );
         drawCallout(
           ctx, placed,
           rectCenterX(brake), brake.top + 3,
-          brake.left - 18, brake.top - 22,
+          brake.right - (compact ? 4 : 18), brake.top - (compact ? 44 : 22),
           brakeLbl, 'right', fontPx, geom,
         );
       } else {

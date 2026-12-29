@@ -119,7 +119,14 @@ try {
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
   await page.click('#play-btn');
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(300);
+  // New paused/dimmed step-by-step tutorial opens on first flight; verify Skip resumes live play.
+  const tutSkip = page.locator('#tutorial-skip-btn');
+  if (await tutSkip.isVisible()) {
+    await tutSkip.click();
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(300);
   await page.keyboard.press('F3');
   await page.keyboard.down('KeyD');
   await page.waitForTimeout(220);

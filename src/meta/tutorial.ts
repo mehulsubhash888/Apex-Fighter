@@ -17,7 +17,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepSpec[] = [
     shortLabel: 'BOOST',
     keyHint: 'SHIFT / +',
     prompt: 'Hold SHIFT or + (or SPD +) to speed up',
-    tip: 'Ctrl / − slows down. Toggle Auto-Accel anytime in Pause.',
+    tip: 'Ctrl / − slows down. Toggle Auto-Accel anytime in Settings.',
     spotlightIds: ['btn-boost'],
   },
   {
@@ -96,6 +96,24 @@ export class TutorialController {
 
   public get progressCount(): number {
     return this.completed ? TUTORIAL_STEPS.length : this.currentStepIndex;
+  }
+
+  public get isLastStep(): boolean {
+    return this.isActive && this.currentStepIndex + 1 >= TUTORIAL_STEPS.length;
+  }
+
+  /** Explicitly advances the paused tutorial to the next instruction (or completes on final step). */
+  public advance(): boolean {
+    if (!this.isActive) return false;
+    const step = TUTORIAL_STEPS[this.currentStepIndex];
+    if (!step) return false;
+    this.lastCompletedStepLabel = step.shortLabel;
+    if (this.currentStepIndex + 1 >= TUTORIAL_STEPS.length) {
+      this.completed = true;
+    } else {
+      this.currentStepIndex += 1;
+    }
+    return true;
   }
 
   /** Evaluates player action flags and advances the active onboarding prompt if matched. */

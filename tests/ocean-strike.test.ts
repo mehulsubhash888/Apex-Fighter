@@ -89,7 +89,7 @@ describe('Ocean Strike naval fleet, ASM strike, Hangar upgrades, and meshes', ()
 
   it('unlocks all aircraft classes, missions, and liveries for free and triggers missionComplete on clear', () => {
     expect(AIRCRAFT_CLASSES.length).toBe(3);
-    expect(MISSION_PRESETS.length).toBe(3);
+    expect(MISSION_PRESETS.length).toBe(4);
     expect(LIVERY_PRESETS.length).toBe(5);
     expect(LIVERY_PRESETS.every((l) => l.cost === 0)).toBe(true);
 

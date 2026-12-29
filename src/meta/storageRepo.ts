@@ -4,7 +4,8 @@ import {
   type UpgradeTrack,
 } from '../../shared/MetaContracts';
 import type { SafeStorage } from '../platform/types';
-import { AIRCRAFT_CLASSES, LIVERY_PRESETS } from '../sim/worldEvents';
+import { AIRCRAFT_CLASSES, LIVERY_PRESETS, MISSION_PRESETS } from '../sim/worldEvents';
+import { evaluateNewlyCompletedChallenges, SKILL_CHALLENGES } from './challenges';
 import {
   claimDailyReward as applyDailyClaim,
   getDailyRewardStatus,
@@ -73,6 +74,10 @@ export function createDefaultMetaProfile(): MetaProfileState {
     selectedLiveryIndex: 0,
     unlockedAircraftIds: [AIRCRAFT_CLASSES[0]?.id ?? 'af-22'],
     unlockedLiveryIndices: [0],
+    unlockedMissionIds: [MISSION_PRESETS[0]?.id ?? 'm1-ocean-strike'],
+    missionStars: {},
+    missionClears: {},
+    completedChallengeIds: [],
     upgrades: {
       engine: 0,
       turn: 0,
@@ -156,6 +161,34 @@ function sanitizeProfile(raw: unknown): MetaProfileState {
       ? Math.floor(lastClaimRaw)
       : null;
 
+  const validMissionIds = new Set<string>(MISSION_PRESETS.map((m) => m.id));
+  const unlockedMissions = Array.isArray(obj['unlockedMissionIds'])
+    ? Array.from(new Set(obj['unlockedMissionIds'].filter((x): x is string => typeof x === 'string' && validMissionIds.has(x))))
+    : [];
+  const firstMissionId = MISSION_PRESETS[0]?.id ?? 'm1-ocean-strike';
+  if (!unlockedMissions.includes(firstMissionId)) unlockedMissions.unshift(firstMissionId);
+
+  const missionStars: Record<string, 0 | 1 | 2 | 3> = {};
+  if (obj['missionStars'] && typeof obj['missionStars'] === 'object') {
+    for (const [k, v] of Object.entries(obj['missionStars'] as Record<string, unknown>)) {
+      if (validMissionIds.has(k) && typeof v === 'number' && Number.isFinite(v)) {
+        missionStars[k] = clampInt(v, 0, 3, 0) as 0 | 1 | 2 | 3;
+      }
+    }
+  }
+  const missionClears: Record<string, number> = {};
+  if (obj['missionClears'] && typeof obj['missionClears'] === 'object') {
+    for (const [k, v] of Object.entries(obj['missionClears'] as Record<string, unknown>)) {
+      if (validMissionIds.has(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        missionClears[k] = clampInt(v, 0, 999_999, 0);
+      }
+    }
+  }
+  const validChallengeIds = new Set(SKILL_CHALLENGES.map((c) => c.id));
+  const completedChallenges = Array.isArray(obj['completedChallengeIds'])
+    ? Array.from(new Set(obj['completedChallengeIds'].filter((x): x is string => typeof x === 'string' && validChallengeIds.has(x))))
+    : [];
+
   return {
     schemaVersion: META_SCHEMA_VERSION,
     credits: sanitizeCredits(obj['credits'], MAX_WALLET_CREDITS),
@@ -163,6 +196,10 @@ function sanitizeProfile(raw: unknown): MetaProfileState {
     selectedLiveryIndex: clampInt(obj['selectedLiveryIndex'], 0, LIVERY_PRESETS.length - 1, 0),
     unlockedAircraftIds: unlockedAir,
     unlockedLiveryIndices: unlockedLiv,
+    unlockedMissionIds: unlockedMissions,
+    missionStars,
+    missionClears,
+    completedChallengeIds: completedChallenges,
     upgrades: {
       engine: clampInt(u['engine'], 0, MAX_UPGRADE_LEVEL, 0),
       turn: clampInt(u['turn'], 0, MAX_UPGRADE_LEVEL, 0),
@@ -209,6 +246,10 @@ export class MetaProfileRepository {
       ...this.state,
       unlockedAircraftIds: [...this.state.unlockedAircraftIds],
       unlockedLiveryIndices: [...this.state.unlockedLiveryIndices],
+      unlockedMissionIds: [...this.state.unlockedMissionIds],
+      missionStars: { ...this.state.missionStars },
+      missionClears: { ...this.state.missionClears },
+      completedChallengeIds: [...this.state.completedChallengeIds],
       upgrades: { ...this.state.upgrades },
       personalBests: { ...this.state.personalBests },
       settledSortieIds: [...this.state.settledSortieIds],
@@ -238,21 +279,38 @@ export class MetaProfileRepository {
     return delta;
   }
 
-  /** Settles a validated sortie payout once per sortieId & updates personal best. */
+  /** Settles a validated sortie payout once per sortieId, updates personal best, stars, and mission unlocks. */
   public settleSortiePayout(params: {
     readonly sortieId: string;
     readonly missionId: string;
     readonly totalScore: number;
     readonly completed: boolean;
     readonly stars: 0 | 1 | 2 | 3;
-  }): { readonly credited: number; readonly isNewBest: boolean; readonly duplicate: boolean } {
+  }): {
+    readonly credited: number;
+    readonly isNewBest: boolean;
+    readonly duplicate: boolean;
+    readonly unlockedMissionId: string | null;
+  } {
     if (!params.sortieId || this.state.settledSortieIds.includes(params.sortieId)) {
-      return { credited: 0, isNewBest: false, duplicate: true };
+      return { credited: 0, isNewBest: false, duplicate: true, unlockedMissionId: null };
     }
     const safeScore = sanitizeCredits(params.totalScore, 99_999_999);
     const prevBest = this.state.personalBests[params.missionId] ?? 0;
     const isNewBest = safeScore > prevBest;
     if (isNewBest) this.state.personalBests[params.missionId] = safeScore;
+
+    let unlockedMissionId: string | null = null;
+    if (params.completed) {
+      const prevStars = this.state.missionStars[params.missionId] ?? 0;
+      if (params.stars > prevStars) this.state.missionStars[params.missionId] = params.stars;
+      this.state.missionClears[params.missionId] = (this.state.missionClears[params.missionId] ?? 0) + 1;
+      const spec = MISSION_PRESETS.find((m) => m.id === params.missionId);
+      if (spec?.unlocksMissionId && !this.state.unlockedMissionIds.includes(spec.unlocksMissionId)) {
+        this.state.unlockedMissionIds.push(spec.unlocksMissionId);
+        unlockedMissionId = spec.unlocksMissionId;
+      }
+    }
 
     const payout = computeValidatedPayout({
       totalScore: safeScore,
@@ -266,7 +324,37 @@ export class MetaProfileRepository {
       this.state.settledSortieIds.shift();
     }
     this.persist();
-    return { credited, isNewBest, duplicate: false };
+    return { credited, isNewBest, duplicate: false, unlockedMissionId };
+  }
+
+  public isMissionUnlocked(missionId: string): boolean {
+    return this.state.unlockedMissionIds.includes(missionId);
+  }
+
+  public unlockMission(missionId: string): boolean {
+    if (!MISSION_PRESETS.some((m) => m.id === missionId)) return false;
+    if (this.state.unlockedMissionIds.includes(missionId)) return false;
+    this.state.unlockedMissionIds.push(missionId);
+    this.persist();
+    return true;
+  }
+
+  /** Evaluates and rewards newly completed optional skill challenges strictly once each. */
+  public settleChallenges(breakdown: Parameters<typeof evaluateNewlyCompletedChallenges>[0]): {
+    readonly completedTitles: string[];
+    readonly bonusCredits: number;
+  } {
+    const newly = evaluateNewlyCompletedChallenges(breakdown, this.state.completedChallengeIds);
+    if (newly.length === 0) return { completedTitles: [], bonusCredits: 0 };
+    let totalBonus = 0;
+    const titles: string[] = [];
+    for (const ch of newly) {
+      this.state.completedChallengeIds.push(ch.id);
+      totalBonus += this.addCreditsInternal(ch.rewardCredits);
+      titles.push(ch.title);
+    }
+    this.persist();
+    return { completedTitles: titles, bonusCredits: totalBonus };
   }
 
   /** Applies a capped ×2 rewarded-ad bonus strictly once per sortieId after ad verification callback. */
@@ -376,15 +464,17 @@ export class MetaProfileRepository {
     this.persist();
   }
 
-  /** Grants the one-time newcomer training bonus strictly once after all 5 steps complete. */
-  public claimTutorialReward(): { readonly granted: boolean; readonly credits: number } {
+  /** Grants the one-time newcomer training bonus strictly once and unlocks M2 Valley Intercept. */
+  public claimTutorialReward(): { readonly granted: boolean; readonly credits: number; readonly unlockedM2: boolean } {
     if (!this.state.tutorial.completed || this.state.tutorial.rewardClaimed) {
-      return { granted: false, credits: 0 };
+      return { granted: false, credits: 0, unlockedM2: false };
     }
     this.state.tutorial.rewardClaimed = true;
+    const unlockedM2 = !this.state.unlockedMissionIds.includes('m2-valley-intercept');
+    if (unlockedM2) this.state.unlockedMissionIds.push('m2-valley-intercept');
     const credited = this.addCreditsInternal(TUTORIAL_REWARD_CREDITS);
     this.persist();
-    return { granted: true, credits: credited };
+    return { granted: true, credits: credited, unlockedM2 };
   }
 
   public resetTutorial(): void {

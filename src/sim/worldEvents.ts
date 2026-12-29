@@ -1,7 +1,7 @@
 import type { Vec3Tuple } from '../../shared/StateSnapshot';
 
 export type SortieId = 'ocean-strike' | 'sunset-canyon';
-export type MissionId = 'm1-ocean-strike' | 'm2-valley-intercept' | 'm3-iron-armada';
+export type MissionId = 'm1-ocean-strike' | 'm2-valley-intercept' | 'm3-iron-armada' | 'm4-canyon-showdown';
 export type WorldBiome = 'ocean' | 'canyon';
 export type ControlScheme = 'arcade' | 'sim-inverted';
 
@@ -159,6 +159,7 @@ export interface MissionSpec {
   readonly timeOfDayHours: number;
   readonly aiCount: number;
   readonly brief: string;
+  readonly unlocksMissionId?: MissionId | undefined;
 }
 
 export const MISSION_PRESETS: readonly MissionSpec[] = [
@@ -171,6 +172,7 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     timeOfDayHours: 15.15,
     aiCount: 3,
     brief: 'Sink the carrier, 3 destroyers & 2 oil rigs',
+    unlocksMissionId: 'm2-valley-intercept',
   },
   {
     id: 'm2-valley-intercept',
@@ -181,6 +183,7 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     timeOfDayHours: 17.28,
     aiCount: 3,
     brief: 'Clear all 6 canyon gates & strike airbase sites',
+    unlocksMissionId: 'm3-iron-armada',
   },
   {
     id: 'm3-iron-armada',
@@ -191,6 +194,17 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     timeOfDayHours: 16.45,
     aiCount: 5,
     brief: 'Heavy dusk fleet assault vs 5 enemy fighters',
+    unlocksMissionId: 'm4-canyon-showdown',
+  },
+  {
+    id: 'm4-canyon-showdown',
+    code: 'M4',
+    title: 'CANYON SHOWDOWN',
+    sortie: 'sunset-canyon',
+    biome: 'canyon',
+    timeOfDayHours: 17.28,
+    aiCount: 4,
+    brief: 'Defeat the 4-jet ace patrol & destroy base sites',
   },
 ];
 

@@ -1,0 +1,127 @@
+import type { QualityTier } from '../../shared/QualityTier';
+import {
+  resolveInitialInputMode,
+  type DeviceType,
+  type InputMode,
+  type SafeStorage,
+} from '../platform/types';
+import { resolveInitialAutoAccel } from '../sim/flight';
+import type { ControlScheme } from '../sim/worldEvents';
+
+export const SETTINGS_KEYS = {
+  ctrl: 'apex_ctrl_v1',
+  autoAccel: 'apex_auto_accel_v1',
+  inputMode: 'apex_input_mode_v1',
+  volume: 'apex_volume_v1',
+  muted: 'apex_muted_v1',
+  quality: 'apex_quality_v1',
+  sensitivity: 'apex_sensitivity_v1',
+  reducedMotion: 'apex_reduced_motion_v1',
+} as const;
+
+export const MIN_SENSITIVITY = 0.6;
+export const MAX_SENSITIVITY = 1.5;
+export const DEFAULT_VOLUME = 0.85;
+export const DEFAULT_SENSITIVITY = 1.0;
+
+export interface GameSettings {
+  volume: number;
+  muted: boolean;
+  quality: QualityTier;
+  controlScheme: ControlScheme;
+  autoAccel: boolean;
+  sensitivity: number;
+  inputMode: InputMode;
+  reducedMotion: boolean;
+}
+
+export function clampVolume(value: unknown, fallback: number = DEFAULT_VOLUME): number {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+export function clampSensitivity(value: unknown, fallback: number = DEFAULT_SENSITIVITY): number {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+  return Math.max(MIN_SENSITIVITY, Math.min(MAX_SENSITIVITY, Math.round(n * 20) / 20));
+}
+
+function isQualityTier(value: string | null): value is QualityTier {
+  return value === 'portal-fast' || value === 'standard' || value === 'cinema';
+}
+
+export function detectPrefersReducedMotion(): boolean {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+  } catch {
+    // Ignore restricted environments.
+  }
+  return false;
+}
+
+/**
+ * Loads all working player preferences from safe storage, preserving legacy keys
+ * (`apex_ctrl_v1`, `apex_auto_accel_v1`, `apex_input_mode_v1`) and keeping
+ * auto-acceleration OFF by default when no saved preference exists.
+ */
+export function loadGameSettings(
+  storage: SafeStorage,
+  deviceType: DeviceType,
+  recommendedQuality: QualityTier,
+  prefersReducedMotion: boolean = detectPrefersReducedMotion(),
+): GameSettings {
+  const savedQuality = storage.getItem(SETTINGS_KEYS.quality);
+  const savedMuted = storage.getItem(SETTINGS_KEYS.muted);
+  const savedReduced = storage.getItem(SETTINGS_KEYS.reducedMotion);
+  return {
+    volume: clampVolume(storage.getItem(SETTINGS_KEYS.volume), DEFAULT_VOLUME),
+    muted: savedMuted === '1' || savedMuted === 'true',
+    quality: isQualityTier(savedQuality) ? savedQuality : recommendedQuality,
+    controlScheme: storage.getItem(SETTINGS_KEYS.ctrl) === 'sim-inverted' ? 'sim-inverted' : 'arcade',
+    autoAccel: resolveInitialAutoAccel(storage.getItem(SETTINGS_KEYS.autoAccel)),
+    sensitivity: clampSensitivity(storage.getItem(SETTINGS_KEYS.sensitivity), DEFAULT_SENSITIVITY),
+    inputMode: resolveInitialInputMode(deviceType, storage.getItem(SETTINGS_KEYS.inputMode)),
+    reducedMotion:
+      savedReduced === '1' || savedReduced === 'true'
+        ? true
+        : savedReduced === '0' || savedReduced === 'false'
+          ? false
+          : prefersReducedMotion,
+  };
+}
+
+export function saveGameSetting<K extends keyof GameSettings>(
+  storage: SafeStorage,
+  key: K,
+  value: GameSettings[K],
+): void {
+  switch (key) {
+    case 'volume':
+      storage.setItem(SETTINGS_KEYS.volume, String(clampVolume(value)));
+      break;
+    case 'muted':
+      storage.setItem(SETTINGS_KEYS.muted, value ? '1' : '0');
+      break;
+    case 'quality':
+      storage.setItem(SETTINGS_KEYS.quality, String(value));
+      break;
+    case 'controlScheme':
+      storage.setItem(SETTINGS_KEYS.ctrl, String(value));
+      break;
+    case 'autoAccel':
+      storage.setItem(SETTINGS_KEYS.autoAccel, value ? 'on' : 'off');
+      break;
+    case 'sensitivity':
+      storage.setItem(SETTINGS_KEYS.sensitivity, String(clampSensitivity(value)));
+      break;
+    case 'inputMode':
+      storage.setItem(SETTINGS_KEYS.inputMode, String(value));
+      break;
+    case 'reducedMotion':
+      storage.setItem(SETTINGS_KEYS.reducedMotion, value ? '1' : '0');
+      break;
+  }
+}

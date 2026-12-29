@@ -7,7 +7,9 @@ import type { WarningCode } from '../sim/worldEvents';
 export class JetAudioEngine {
   public muted = false;
   private systemMuted = false;
+  private volume = 0.85;
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private turbineOsc: OscillatorNode | null = null;
   private turbineGain: GainNode | null = null;
   private jetFilter: BiquadFilterNode | null = null;
@@ -21,9 +23,25 @@ export class JetAudioEngine {
     return this.muted || this.systemMuted;
   }
 
+  public get masterVolume(): number {
+    return this.volume;
+  }
+
+  public setMasterVolume(vol: number): void {
+    this.volume = Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.85;
+    this.applyMasterGain();
+  }
+
+  private applyMasterGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const target = this.isEffectivelyMuted ? 0 : this.volume;
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+  }
+
   /** Temporary system mute for portal ads or hidden browser tabs; never overwrites user mute choice. */
   public setSystemMuted(mute: boolean): void {
     this.systemMuted = mute;
+    this.applyMasterGain();
     if (mute) {
       if (this.ctx && this.turbineGain && this.jetGain) {
         this.turbineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
@@ -46,6 +64,11 @@ export class JetAudioEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
+      const master = ctx.createGain();
+      master.gain.value = this.isEffectivelyMuted ? 0 : this.volume;
+      master.connect(ctx.destination);
+      this.masterGain = master;
+
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.value = 180;
@@ -55,7 +78,7 @@ export class JetAudioEngine {
       tFilter.Q.value = 2.8;
       const tGain = ctx.createGain();
       tGain.gain.value = 0;
-      osc.connect(tFilter).connect(tGain).connect(ctx.destination);
+      osc.connect(tFilter).connect(tGain).connect(master);
       osc.start();
       this.turbineOsc = osc;
       this.turbineGain = tGain;
@@ -78,7 +101,7 @@ export class JetAudioEngine {
       nFilter.frequency.value = 600;
       const nGain = ctx.createGain();
       nGain.gain.value = 0;
-      noise.connect(nFilter).connect(nGain).connect(ctx.destination);
+      noise.connect(nFilter).connect(nGain).connect(master);
       noise.start();
       this.jetFilter = nFilter;
       this.jetGain = nGain;
@@ -104,6 +127,7 @@ export class JetAudioEngine {
     if (!this.ctx || !this.turbineOsc || !this.turbineGain || !this.jetFilter || !this.jetGain) {
       return;
     }
+    this.applyMasterGain();
     if (this.isEffectivelyMuted) {
       this.turbineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       this.jetGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
@@ -187,7 +211,7 @@ export class JetAudioEngine {
       const u = new SpeechSynthesisUtterance(phrase);
       u.rate = 1.24;
       u.pitch = 1.08;
-      u.volume = 0.72;
+      u.volume = Math.max(0, Math.min(1, 0.72 * this.volume));
       synth.speak(u);
     } catch {
       // Safe no-op if speechSynthesis is restricted in portal iframe.
@@ -204,7 +228,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.065, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.26);
   }
@@ -218,7 +242,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + dur + 0.02);
   }
@@ -233,7 +257,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.32, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.7);
   }
@@ -249,7 +273,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.09, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.connect(filter).connect(gain).connect(this.masterGain ?? this.ctx.destination);
     src.start(now);
     src.stop(now + 0.06);
   }
@@ -264,7 +288,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.075, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.38);
   }
@@ -279,7 +303,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.11, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.52);
     this.playBoomThump();
@@ -297,7 +321,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.32, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.connect(filter).connect(gain).connect(this.masterGain ?? this.ctx.destination);
     src.start(now);
     src.stop(now + 1.0);
     this.playBoomThump();
@@ -315,7 +339,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.45, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.connect(filter).connect(gain).connect(this.masterGain ?? this.ctx.destination);
     src.start(now);
     src.stop(now + 1.55);
     this.playBoomThump();
@@ -332,7 +356,7 @@ export class JetAudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.connect(filter).connect(gain).connect(this.masterGain ?? this.ctx.destination);
     src.start(now);
     src.stop(now + 0.18);
     this.playBeep(260, 0.09, 0.08);
@@ -350,7 +374,7 @@ export class JetAudioEngine {
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.08, now + idx * 0.055);
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.25);
-      osc.connect(gain).connect(this.ctx.destination);
+      osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
       osc.start(now + idx * 0.055);
       osc.stop(now + idx * 0.055 + 0.27);
     });

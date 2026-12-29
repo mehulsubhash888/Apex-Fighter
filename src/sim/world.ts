@@ -217,7 +217,7 @@ export class SimulationWorld {
 
     if (this.sortie === 'ocean-strike') {
       this.spawnNavalFleet();
-    } else if (aiCount > 0) {
+    } else if (aiCount > 0 && this.missionId !== 'm4-canyon-showdown') {
       this.buildSkyGateCourse();
     }
     this.syncPrevAll();
@@ -247,6 +247,13 @@ export class SimulationWorld {
       const total = this.groundTargets.length;
       const done = this.groundTargets.filter((g) => !g.alive).length;
       return { label: 'FLEET', done, total };
+    }
+    if (this.missionId === 'm4-canyon-showdown') {
+      const aTotal = this.aiAgents.length;
+      const aDone = this.aiAgents.filter((a) => !a.entity.alive).length;
+      const tTotal = this.groundTargets.length;
+      const tDone = this.groundTargets.filter((g) => !g.alive).length;
+      return { label: 'HOSTILES', done: aDone + tDone, total: aTotal + tTotal };
     }
     const gTotal = this.gates.length;
     const gDone = this.gates.filter((g) => g.cleared).length;
@@ -441,10 +448,12 @@ export class SimulationWorld {
       [115, 345, 290, 0.90],
       [-155, 385, -140, 0.85],
       [285, 420, -490, 0.92],
+      [-280, 360, -560, 0.90],
     ];
     const preset = offsets[index] ?? [180 * (index + 1), 360, -250 * index, 0.88];
     const drone = createInitialFighter(id, 'ai');
     drone.kind = 'drone';
+    drone.health = this.missionId === 'm4-canyon-showdown' && index === 0 ? 145 : 100;
     drone.position = { x: preset[0], y: preset[1], z: preset[2] };
     drone.velocity = { x: 0, y: 0, z: -265 };
     drone.throttle = preset[3];
@@ -523,6 +532,15 @@ export class SimulationWorld {
     this.pullUpWarning = false;
     if (this.sortie === 'ocean-strike') {
       this.spawnNavalFleet();
+    } else if (this.missionId === 'm4-canyon-showdown') {
+      const savedCount = this.aiAgents.length;
+      this.aiAgents.length = 0;
+      for (let i = 0; i < savedCount; i++) this.spawnAiDrone(`drone-${i + 1}`, i);
+      for (const gt of this.groundTargets) {
+        gt.alive = true;
+        gt.health = gt.maxHealth;
+        gt.burning = false;
+      }
     }
     this.syncPrevAll();
   }
@@ -917,6 +935,7 @@ export class SimulationWorld {
       const a = this.aiAgents[i];
       if (!a) continue;
       if (!a.entity.alive) {
+        if (this.missionId === 'm4-canyon-showdown') continue;
         a.respawnTimerSec -= clampedDt;
         if (a.respawnTimerSec <= 0) {
           a.entity.alive = true;
@@ -1292,6 +1311,9 @@ export class SimulationWorld {
       position: [a.entity.position.x, a.entity.position.y, a.entity.position.z],
       intensity: 1.35,
     });
+    if (this.missionId === 'm4-canyon-showdown') {
+      this.checkMissionComplete();
+    }
   }
 
   public advanceFrame(frameDtSec: number, input: PilotInput): number {

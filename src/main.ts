@@ -1,6 +1,13 @@
 import type { QualityTier } from '../shared/QualityTier';
 import { JetAudioEngine } from './audio/jetAudio';
 import { DAILY_REWARD_SCHEDULE } from './meta/dailyRewards';
+import { SKILL_CHALLENGES } from './meta/challenges';
+import {
+  clampSensitivity,
+  clampVolume,
+  loadGameSettings,
+  saveGameSetting,
+} from './meta/settings';
 import {
   getAircraftUnlockCost,
   getEffectiveStats,
@@ -16,7 +23,7 @@ import { MetaProfileRepository } from './meta/storageRepo';
 import { TUTORIAL_STEPS, TutorialController } from './meta/tutorial';
 import { LoopbackShardTransport, PredictionClient } from './net/predictionClient';
 import { SpatialShardServer } from './net/shardServer';
-import { createPlatformAdapter, resolveInitialInputMode, shouldTriggerInterstitialAd, type InputMode } from './platform/index';
+import { createPlatformAdapter, shouldTriggerInterstitialAd, type InputMode } from './platform/index';
 import { combineControlAxis, MultiPointerHoldSet, VirtualFlightStick } from './input/touchControls';
 import { preloadBakedLightingPacks, tryLoadBakedTerrainPack } from './render/bakedPackLoader';
 import { createTerrainHeightSampler } from './render/clipmapMesh';
@@ -31,7 +38,6 @@ import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC, GAME_TIME_SCALE } from './sim/constants';
 import {
   resetAfterburnerControl,
-  resolveInitialAutoAccel,
   stepAfterburnerControl,
   toggleAfterburnerKey,
   type AfterburnerControlState,
@@ -51,9 +57,6 @@ import { WorldBakeClient } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
-const STORAGE_KEY_CTRL = 'apex_ctrl_v1';
-const STORAGE_KEY_AUTO_ACCEL = 'apex_auto_accel_v1';
-const STORAGE_KEY_INPUT_MODE = 'apex_input_mode_v1';
 
 interface LoadedSortie {
   readonly mission: MissionSpec;
@@ -209,13 +212,17 @@ async function boot(): Promise<void> {
   const victoryModal = document.getElementById('victory-modal');
 
   const playBtn = document.getElementById('play-btn');
-  const m1Btn = document.getElementById('mission-m1');
-  const m2Btn = document.getElementById('mission-m2');
-  const m3Btn = document.getElementById('mission-m3');
+  const m1Btn = document.getElementById('mission-m1') as HTMLButtonElement | null;
+  const m2Btn = document.getElementById('mission-m2') as HTMLButtonElement | null;
+  const m3Btn = document.getElementById('mission-m3') as HTMLButtonElement | null;
+  const m4Btn = document.getElementById('mission-m4') as HTMLButtonElement | null;
   const missionBriefEl = document.getElementById('mission-brief');
   const titleCtrlBtn = document.getElementById('title-ctrl-toggle');
   const titleAutoAccelBtn = document.getElementById('title-auto-accel-btn');
   const titleInputBtn = document.getElementById('title-input-toggle');
+  const titleModeBtn = document.getElementById('title-mode-btn');
+  const titleSettingsBtn = document.getElementById('title-settings-btn');
+  const titleContactBtn = document.getElementById('title-contact-btn');
   const titleCtrlHint = document.getElementById('title-ctrl-hint');
   const hangarOpenBtn = document.getElementById('hangar-open-btn');
   const hangarCloseBtn = document.getElementById('hangar-close-btn');
@@ -229,21 +236,43 @@ async function boot(): Promise<void> {
   const dailyStreakPill = document.getElementById('daily-streak-pill');
   const dailyClaimBtn = document.getElementById('daily-claim-btn');
   const dailyCloseBtn = document.getElementById('daily-close-btn');
+  const tutorialShield = document.getElementById('tutorial-shield');
   const tutorialPill = document.getElementById('tutorial-pill');
   const tutorialStepBadge = document.getElementById('tutorial-step-badge');
   const tutorialDots = document.getElementById('tutorial-dots');
   const tutorialText = document.getElementById('tutorial-text');
   const tutorialTip = document.getElementById('tutorial-tip');
+  const tutorialNextBtn = document.getElementById('tutorial-next-btn');
   const tutorialSkipBtn = document.getElementById('tutorial-skip-btn');
   const tutorialOpenBtn = document.getElementById('tutorial-open-btn');
   const resetTutBtn = document.getElementById('reset-tut-btn');
+  const settingsModal = document.getElementById('settings-modal');
+  const settingsCloseBtn = document.getElementById('settings-close-btn');
+  const settingsContactBtn = document.getElementById('settings-contact-btn');
+  const setVolumeInput = document.getElementById('set-volume') as HTMLInputElement | null;
+  const setVolumeVal = document.getElementById('set-volume-val');
+  const setSensInput = document.getElementById('set-sens') as HTMLInputElement | null;
+  const setSensVal = document.getElementById('set-sens-val');
+  const reducedMotionBtn = document.getElementById('reduced-motion-btn');
+  const modeModal = document.getElementById('mode-modal');
+  const modeCloseBtn = document.getElementById('mode-close-btn');
+  const modeSelectSolo = document.getElementById('mode-select-solo');
+  const modeSoloBox = document.getElementById('mode-solo-box');
+  const modeLabBox = document.getElementById('mode-lab-box');
+  const contactModal = document.getElementById('contact-modal');
+  const contactCloseBtn = document.getElementById('contact-close-btn');
+  const pauseSettingsBtn = document.getElementById('pause-settings-btn');
+  const pauseModeBtn = document.getElementById('pause-mode-btn');
+  const pauseContactBtn = document.getElementById('pause-contact-btn');
   const vicAdBonusBtn = document.getElementById('vic-ad-bonus-btn') as HTMLButtonElement | null;
   const tabAircraft = document.getElementById('tab-aircraft');
   const tabUpgrades = document.getElementById('tab-upgrades');
   const tabLivery = document.getElementById('tab-livery');
+  const tabChallenges = document.getElementById('tab-challenges');
   const panelAircraft = document.getElementById('panel-aircraft');
   const panelUpgrades = document.getElementById('panel-upgrades');
   const panelLivery = document.getElementById('panel-livery');
+  const panelChallenges = document.getElementById('panel-challenges');
 
   const pauseBtn = document.getElementById('pause-btn');
   const camChip = document.getElementById('cam-chip');
@@ -317,7 +346,15 @@ async function boot(): Promise<void> {
   };
   syncHangarFromRepo();
 
-  let quality: QualityTier = platform.recommendedQuality;
+  const initialSettings = loadGameSettings(
+    platform.storage,
+    platform.deviceType,
+    platform.recommendedQuality,
+  );
+  audio.setMasterVolume(initialSettings.volume);
+  audio.muted = initialSettings.muted;
+
+  let quality: QualityTier = initialSettings.quality;
   let activeMissionId: MissionId = 'm1-ocean-strike';
   let active = await buildSortie(getMissionSpec(activeMissionId), baker, gpuCanvas, hangar, quality);
   scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
@@ -353,11 +390,16 @@ async function boot(): Promise<void> {
   let lastInterstitialMs = 0;
   let crashModalShown = false;
   let victoryModalShown = false;
-  let activeHangarTab: 'aircraft' | 'upgrades' | 'livery' = 'aircraft';
+  let activeHangarTab: 'aircraft' | 'upgrades' | 'livery' | 'challenges' = 'aircraft';
+  let settingsReturnTo: 'title' | 'pause' = 'title';
+  let contactReturnTo: 'title' | 'pause' | 'settings' = 'title';
+  let modeReturnTo: 'title' | 'pause' = 'title';
   let firstInputFired = false;
-  let controlScheme: ControlScheme = platform.storage.getItem(STORAGE_KEY_CTRL) === 'sim-inverted' ? 'sim-inverted' : 'arcade';
-  let autoAccel = resolveInitialAutoAccel(platform.storage.getItem(STORAGE_KEY_AUTO_ACCEL));
-  let inputMode: InputMode = resolveInitialInputMode(platform.deviceType, platform.storage.getItem(STORAGE_KEY_INPUT_MODE));
+  let controlScheme: ControlScheme = initialSettings.controlScheme;
+  let autoAccel = initialSettings.autoAccel;
+  let sensitivity = initialSettings.sensitivity;
+  let reducedMotion = initialSettings.reducedMotion;
+  let inputMode: InputMode = initialSettings.inputMode;
   active.world.controlScheme = controlScheme;
   let cameraMode: CameraViewMode = 'orbit';
   let preferredCam: CameraViewMode = 'chase';
@@ -417,13 +459,14 @@ async function boot(): Promise<void> {
     brake: new MultiPointerHoldSet(),
     cannon: new MultiPointerHoldSet(),
   };
-  let touchSteerUsed = false;
-  let touchOrdnanceUsed = false;
+  let touchActiveCheck = false;
   const syncStickVisual = () => {
     if (touchStickKnob) {
       touchStickKnob.style.transform = `translate3d(${touchStick.knobX.toFixed(1)}px, ${touchStick.knobY.toFixed(1)}px, 0)`;
     }
     touchStickEl?.classList.toggle('active', touchStick.active);
+    touchActiveCheck = touchStick.active;
+    void touchActiveCheck;
   };
   const releaseAllTouchControls = () => {
     touchStick.reset();
@@ -440,28 +483,68 @@ async function boot(): Promise<void> {
   };
   let seq = 0;
 
+  const isTutorialPaused = (): boolean => (
+    isPlaying &&
+    !isPaused &&
+    !adPaused &&
+    active.world.player.alive &&
+    !active.world.missionComplete &&
+    tutorial.isActive
+  );
+
   const nextMissionSpec = (): MissionSpec => {
     const idx = MISSION_PRESETS.findIndex((m) => m.id === activeMissionId);
-    return MISSION_PRESETS[(idx + 1) % MISSION_PRESETS.length] ?? MISSION_PRESETS[0]!;
+    for (let step = 1; step <= MISSION_PRESETS.length; step++) {
+      const candidate = MISSION_PRESETS[(idx + step) % MISSION_PRESETS.length];
+      if (candidate && metaRepo.isMissionUnlocked(candidate.id)) return candidate;
+    }
+    return MISSION_PRESETS[0]!;
+  };
+
+  const renderMissionPills = () => {
+    const meta = metaRepo.snapshot;
+    const btns: Array<[HTMLButtonElement | null, MissionSpec]> = [
+      [m1Btn, MISSION_PRESETS[0]!],
+      [m2Btn, MISSION_PRESETS[1]!],
+      [m3Btn, MISSION_PRESETS[2]!],
+      [m4Btn, MISSION_PRESETS[3]!],
+    ];
+    for (const [btn, spec] of btns) {
+      if (!btn || !spec) continue;
+      const unlocked = meta.unlockedMissionIds.includes(spec.id);
+      const stars = meta.missionStars[spec.id] ?? 0;
+      const starTxt = stars > 0 ? ` ${'★'.repeat(stars)}` : '';
+      btn.textContent = unlocked ? `${spec.code}: ${spec.title}${starTxt}` : `🔒 ${spec.code}: ${spec.title}`;
+      btn.classList.toggle('active', activeMissionId === spec.id);
+      btn.classList.toggle('locked', !unlocked);
+      btn.setAttribute('aria-disabled', unlocked ? 'false' : 'true');
+    }
   };
 
   const updateSortieUi = () => {
     const spec = getMissionSpec(activeMissionId);
-    m1Btn?.classList.toggle('active', activeMissionId === 'm1-ocean-strike');
-    m2Btn?.classList.toggle('active', activeMissionId === 'm2-valley-intercept');
-    m3Btn?.classList.toggle('active', activeMissionId === 'm3-iron-armada');
-    if (missionBriefEl) missionBriefEl.textContent = spec.brief;
+    renderMissionPills();
+    if (missionBriefEl) {
+      const best = metaRepo.snapshot.personalBests[spec.id];
+      missionBriefEl.textContent = best ? `${spec.brief} · Best ${best}` : spec.brief;
+    }
     const isSim = controlScheme === 'sim-inverted';
     if (titleCtrlBtn) {
       titleCtrlBtn.textContent = isSim ? 'CTRL: SIM INVERTED' : 'CTRL: ARCADE';
       titleCtrlBtn.classList.toggle('active', isSim);
     }
-    if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM INVERTED (S=CLIMB)' : 'CONTROLS: ARCADE (W=CLIMB)';
+    if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM' : 'CONTROLS: ARCADE';
     if (titleAutoAccelBtn) {
       titleAutoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
       titleAutoAccelBtn.classList.toggle('active', autoAccel);
     }
     if (autoAccelBtn) autoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
+    if (setVolumeInput) setVolumeInput.value = String(Math.round(audio.masterVolume * 100));
+    if (setVolumeVal) setVolumeVal.textContent = `${Math.round(audio.masterVolume * 100)}%`;
+    if (setSensInput) setSensInput.value = String(Math.round(sensitivity * 100));
+    if (setSensVal) setSensVal.textContent = `${Math.round(sensitivity * 100)}%`;
+    document.body.classList.toggle('reduced-motion', reducedMotion);
+    if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
     if (titleCtrlHint) {
       titleCtrlHint.innerHTML = isSim
         ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles</span>'
@@ -488,55 +571,86 @@ async function boot(): Promise<void> {
       const lbl = preferredCam === 'cockpit' ? 'HUD' : preferredCam === 'target' ? 'LOCK' : 'CHASE';
       camChip.textContent = isTouch ? `CAM: ${lbl}` : `CAM: ${lbl} [C]`;
     }
-    if (switchSortieBtn) {
+    if (switchSortieBtn instanceof HTMLButtonElement) {
       const nxt = nextMissionSpec();
-      switchSortieBtn.textContent = `NEXT: ${nxt.code} ${nxt.title}`;
+      if (nxt.id === activeMissionId) {
+        switchSortieBtn.textContent = 'LOCKED: CLEAR M1 OR TUTORIAL FOR M2';
+        switchSortieBtn.disabled = true;
+      } else {
+        switchSortieBtn.textContent = `NEXT: ${nxt.code} ${nxt.title}`;
+        switchSortieBtn.disabled = false;
+      }
     }
     if (qualityBtn) qualityBtn.textContent = `QUALITY: ${quality.toUpperCase()}`;
     if (muteBtn) muteBtn.textContent = `AUDIO: ${audio.muted ? 'OFF' : 'ON'}`;
-    if (shardBtn) shardBtn.textContent = `MODE: ${shardLoopbackActive ? 'SHARD LOOPBACK' : 'SOLO OFFLINE'}`;
+    const modeLabel = shardLoopbackActive ? 'MODE: LOCAL LAB' : 'MODE: SOLO OFFLINE';
+    if (titleModeBtn) titleModeBtn.textContent = modeLabel;
+    if (pauseModeBtn) pauseModeBtn.textContent = modeLabel;
+    if (shardBtn) shardBtn.textContent = shardLoopbackActive ? 'LOCAL LAB ACTIVE' : 'ENABLE LOCAL LAB';
+    modeSoloBox?.classList.toggle('active', !shardLoopbackActive);
+    modeLabBox?.classList.toggle('active', shardLoopbackActive);
   };
   updateSortieUi();
 
   const toggleControls = () => {
     controlScheme = controlScheme === 'arcade' ? 'sim-inverted' : 'arcade';
     active.world.controlScheme = controlScheme;
-    platform.storage.setItem(STORAGE_KEY_CTRL, controlScheme);
+    saveGameSetting(platform.storage, 'controlScheme', controlScheme);
     updateSortieUi();
   };
   const toggleAutoAccel = () => {
     autoAccel = !autoAccel;
-    platform.storage.setItem(STORAGE_KEY_AUTO_ACCEL, autoAccel ? 'on' : 'off');
+    saveGameSetting(platform.storage, 'autoAccel', autoAccel);
     updateSortieUi();
   };
   const toggleInputMode = () => {
     inputMode = inputMode === 'touch' ? 'keyboard' : 'touch';
-    platform.storage.setItem(STORAGE_KEY_INPUT_MODE, inputMode);
+    saveGameSetting(platform.storage, 'inputMode', inputMode);
     releaseAllTouchControls();
     updateSortieUi();
     syncTutorialUi();
   };
+  const toggleReducedMotion = () => {
+    reducedMotion = !reducedMotion;
+    saveGameSetting(platform.storage, 'reducedMotion', reducedMotion);
+    updateSortieUi();
+  };
+  const setPlayModeLab = (lab: boolean) => {
+    shardLoopbackActive = lab;
+    active.world.mode = shardLoopbackActive ? 'multiplayer-shard' : 'solo-offline';
+    active.world.shardId = shardLoopbackActive ? active.shardServer.getClientShard('player-1') : null;
+    active.predictor.clear();
+    updateSortieUi();
+  };
   const cycleCamera = () => {
-    viewKeyPressed = true;
     const order: CameraViewMode[] = ['chase', 'cockpit', 'target'];
     preferredCam = order[(order.indexOf(preferredCam) + 1) % order.length] ?? 'chase';
     if (isPlaying && active.world.player.alive) cameraMode = preferredCam;
     updateSortieUi();
   };
 
-  const setHangarTab = (tab: 'aircraft' | 'upgrades' | 'livery') => {
+  const setHangarTab = (tab: 'aircraft' | 'upgrades' | 'livery' | 'challenges') => {
     activeHangarTab = tab;
     tabAircraft?.classList.toggle('active', tab === 'aircraft');
     tabUpgrades?.classList.toggle('active', tab === 'upgrades');
     tabLivery?.classList.toggle('active', tab === 'livery');
+    tabChallenges?.classList.toggle('active', tab === 'challenges');
     if (panelAircraft) panelAircraft.style.display = tab === 'aircraft' ? 'block' : 'none';
     if (panelUpgrades) panelUpgrades.style.display = tab === 'upgrades' ? 'block' : 'none';
     if (panelLivery) panelLivery.style.display = tab === 'livery' ? 'block' : 'none';
+    if (panelChallenges) panelChallenges.style.display = tab === 'challenges' ? 'block' : 'none';
   };
 
-  let viewKeyPressed = false;
   let tutToastText = '';
   let tutToastTimerSec = 0;
+
+  const TUTORIAL_TOUCH_PROMPTS: Record<string, { readonly prompt: string; readonly tip: string }> = {
+    throttle: { prompt: 'Hold SPEED + or SPEED − on the bottom right', tip: 'Tap this panel, NEXT, or Enter to continue.' },
+    steer: { prompt: 'Drag the left thumbstick to climb, dive, and turn', tip: 'Release the stick and the jet auto-levels.' },
+    cannon: { prompt: 'Hold 30mm on the right to fire the cannon', tip: 'Aim slightly ahead of moving targets.' },
+    'missile-flare': { prompt: 'Tap AAM, ASM, or FLR on the sides', tip: 'Flares break incoming missile locks.' },
+    pause: { prompt: 'Tap CAM to switch view or || to pause', tip: 'Tap PLAY to start flying!' },
+  };
 
   const SPOTLIGHT_IDS = ['btn-boost', 'btn-brake', 'touch-stick', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
   const tutControlRects: Record<string, TutorialControlRect> = {};
@@ -545,7 +659,7 @@ async function boot(): Promise<void> {
   };
 
   const readTutorialOverlay = (): TutorialOverlayInput | null => {
-    const canShow = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete && tutToastTimerSec <= 0;
+    const canShow = isTutorialPaused();
     const step = canShow ? tutorial.currentStep : null;
     if (!step) return null;
     const sx = hudCanvas.width / Math.max(1, window.innerWidth);
@@ -562,7 +676,7 @@ async function boot(): Promise<void> {
         bottom: r.bottom * sy,
       };
     }
-    return { stepId: step.id, controls: tutControlRects, inputMode };
+    return { stepId: step.id, controls: tutControlRects, inputMode, dimmed: true };
   };
 
   const syncTutorialUi = () => {
@@ -573,17 +687,21 @@ async function boot(): Promise<void> {
     if (!tutorialPill || !tutorialText) return;
     clearSpotlights();
     const canShowInFlight = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete;
+    const pausedForTut = isTutorialPaused();
+    tutorialShield?.classList.toggle('hidden', !pausedForTut);
+
     if (canShowInFlight && tutToastTimerSec > 0 && tutToastText) {
       tutorialPill.classList.remove('hidden');
-      if (tutorialStepBadge) tutorialStepBadge.textContent = 'TRAINING COMPLETE · +250 CR';
+      if (tutorialStepBadge) tutorialStepBadge.textContent = 'TRAINING COMPLETE';
       if (tutorialDots) tutorialDots.innerHTML = TUTORIAL_STEPS.map(() => '<span class="tut-dot done"></span>').join('');
       tutorialText.textContent = tutToastText;
       if (tutorialTip) tutorialTip.textContent = '';
+      if (tutorialNextBtn) tutorialNextBtn.style.display = 'none';
       if (tutorialSkipBtn) tutorialSkipBtn.textContent = 'OK';
       return;
     }
     const step = tutorial.currentStep;
-    const show = canShowInFlight && step !== null;
+    const show = pausedForTut && step !== null;
     tutorialPill.classList.toggle('hidden', !show);
     if (show && step) {
       if (tutorialStepBadge) tutorialStepBadge.textContent = `${step.shortLabel} · ${tutorial.currentStepIndex + 1}/${TUTORIAL_STEPS.length}`;
@@ -593,13 +711,62 @@ async function boot(): Promise<void> {
           return `<span class="tut-dot ${cls}"></span>`;
         }).join('');
       }
-      tutorialText.textContent = `${step.keyHint} — ${step.prompt}`;
-      if (tutorialTip) tutorialTip.textContent = step.tip;
+      const touchCopy = inputMode === 'touch' ? TUTORIAL_TOUCH_PROMPTS[step.id] : undefined;
+      tutorialText.textContent = touchCopy ? touchCopy.prompt : step.prompt;
+      if (tutorialTip) {
+        tutorialTip.textContent = touchCopy
+          ? touchCopy.tip
+          : `${step.tip} (Click panel, NEXT, or Enter — Space won't fire while paused.)`;
+      }
+      if (tutorialNextBtn) {
+        tutorialNextBtn.style.display = 'inline-block';
+        tutorialNextBtn.textContent = tutorial.isLastStep ? 'PLAY' : 'NEXT';
+      }
       if (tutorialSkipBtn) tutorialSkipBtn.textContent = 'SKIP';
       for (const id of step.spotlightIds) document.getElementById(id)?.classList.add('tut-spotlight');
+      if (step.id === 'steer' && inputMode === 'touch') document.getElementById('touch-stick')?.classList.add('tut-spotlight');
     }
   };
   syncTutorialUi();
+
+  const advanceTutorialStep = () => {
+    keys.clear();
+    releaseAllTouchControls();
+    if (tutToastTimerSec > 0) {
+      tutToastTimerSec = 0;
+      tutToastText = '';
+      syncTutorialUi();
+      return;
+    }
+    if (!isTutorialPaused()) return;
+    const advanced = tutorial.advance();
+    if (!advanced) return;
+    metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+    if (tutorial.completed) {
+      const reward = metaRepo.claimTutorialReward();
+      tutorial.rewardClaimed = true;
+      syncHangarFromRepo();
+      renderMissionPills();
+      tutToastText = reward.granted
+        ? `Done! +${reward.credits} CR${reward.unlockedM2 ? ' & M2 unlocked' : ''} — flying live!`
+        : 'Tutorial complete — flying live!';
+      tutToastTimerSec = 3.5;
+    }
+    syncTutorialUi();
+  };
+
+  const skipTutorial = () => {
+    keys.clear();
+    releaseAllTouchControls();
+    if (tutToastTimerSec > 0) {
+      tutToastTimerSec = 0;
+      tutToastText = '';
+    } else {
+      tutorial.skip();
+      metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
+    }
+    syncTutorialUi();
+  };
 
   const renderDailyUi = () => {
     const snap = metaRepo.snapshot;
@@ -734,6 +901,19 @@ async function boot(): Promise<void> {
       });
       panelLivery.appendChild(row);
     }
+
+    if (panelChallenges) {
+      panelChallenges.innerHTML = '';
+      for (const ch of SKILL_CHALLENGES) {
+        const done = meta.completedChallengeIds.includes(ch.id);
+        const card = document.createElement('div');
+        card.className = `ch-card${done ? ' done' : ''}`;
+        card.innerHTML = `
+          <div><div class="upg-title">${ch.title}</div><div class="upg-sub">${ch.description}</div></div>
+          <span class="ch-badge">${done ? 'COMPLETE' : `+${ch.rewardCredits} CR`}</span>`;
+        panelChallenges.appendChild(card);
+      }
+    }
   };
 
   const openHangar = () => {
@@ -749,8 +929,18 @@ async function boot(): Promise<void> {
     else if (active.world.missionComplete) victoryModal?.classList.remove('hidden');
   };
 
-  const switchMission = async (missionId: MissionId) => {
+  const switchMission = async (missionId: MissionId, bypassLock = false) => {
     if (loadingSortie || missionId === activeMissionId) return;
+    if (!bypassLock && !metaRepo.isMissionUnlocked(missionId)) {
+      const reqIdx = MISSION_PRESETS.findIndex((m) => m.id === missionId);
+      const prev = reqIdx > 0 ? MISSION_PRESETS[reqIdx - 1] : null;
+      if (missionBriefEl && prev) {
+        missionBriefEl.textContent = missionId === 'm2-valley-intercept'
+          ? `Locked — clear ${prev.code} ${prev.title} or complete Tutorial to unlock`
+          : `Locked — clear ${prev.code} ${prev.title} to unlock`;
+      }
+      return;
+    }
     loadingSortie = true;
     if (switchSortieBtn) switchSortieBtn.textContent = 'LOADING...';
     const old = active;
@@ -803,8 +993,6 @@ async function boot(): Promise<void> {
     tutToastTimerSec = 0;
     keys.clear();
     releaseAllTouchControls();
-    touchSteerUsed = false;
-    touchOrdnanceUsed = false;
     platform.gameplayStop();
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
@@ -854,21 +1042,78 @@ async function boot(): Promise<void> {
     else if (firstInputFired) platform.gameplayStart();
   };
 
+  const openSettings = (from: 'title' | 'pause') => {
+    settingsReturnTo = from;
+    if (from === 'pause') pauseModal?.classList.add('hidden');
+    updateSortieUi();
+    settingsModal?.classList.remove('hidden');
+  };
+  const closeSettings = () => {
+    settingsModal?.classList.add('hidden');
+    if (settingsReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
+  };
+  const openContact = (from: 'title' | 'pause' | 'settings') => {
+    contactReturnTo = from;
+    if (from === 'pause') pauseModal?.classList.add('hidden');
+    if (from === 'settings') settingsModal?.classList.add('hidden');
+    contactModal?.classList.remove('hidden');
+  };
+  const closeContact = () => {
+    contactModal?.classList.add('hidden');
+    if (contactReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
+    else if (contactReturnTo === 'settings') settingsModal?.classList.remove('hidden');
+  };
+  const openModeModal = (from: 'title' | 'pause') => {
+    modeReturnTo = from;
+    if (from === 'pause') pauseModal?.classList.add('hidden');
+    updateSortieUi();
+    modeModal?.classList.remove('hidden');
+  };
+  const closeModeModal = () => {
+    modeModal?.classList.add('hidden');
+    if (modeReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
+  };
+
   playBtn?.addEventListener('click', startPlay);
   m1Btn?.addEventListener('click', () => { void switchMission('m1-ocean-strike'); });
   m2Btn?.addEventListener('click', () => { void switchMission('m2-valley-intercept'); });
   m3Btn?.addEventListener('click', () => { void switchMission('m3-iron-armada'); });
+  m4Btn?.addEventListener('click', () => { void switchMission('m4-canyon-showdown'); });
   titleCtrlBtn?.addEventListener('click', toggleControls);
   ctrlBtn?.addEventListener('click', toggleControls);
   titleAutoAccelBtn?.addEventListener('click', toggleAutoAccel);
   autoAccelBtn?.addEventListener('click', toggleAutoAccel);
   titleInputBtn?.addEventListener('click', toggleInputMode);
   inputModeBtn?.addEventListener('click', toggleInputMode);
+  reducedMotionBtn?.addEventListener('click', toggleReducedMotion);
+  setVolumeInput?.addEventListener('input', () => {
+    const v = clampVolume(Number(setVolumeInput.value) / 100);
+    audio.setMasterVolume(v);
+    saveGameSetting(platform.storage, 'volume', v);
+    if (setVolumeVal) setVolumeVal.textContent = `${Math.round(v * 100)}%`;
+  });
+  setSensInput?.addEventListener('input', () => {
+    sensitivity = clampSensitivity(Number(setSensInput.value) / 100);
+    saveGameSetting(platform.storage, 'sensitivity', sensitivity);
+    if (setSensVal) setSensVal.textContent = `${Math.round(sensitivity * 100)}%`;
+  });
+  titleSettingsBtn?.addEventListener('click', () => openSettings('title'));
+  pauseSettingsBtn?.addEventListener('click', () => openSettings('pause'));
+  settingsCloseBtn?.addEventListener('click', closeSettings);
+  titleContactBtn?.addEventListener('click', () => openContact('title'));
+  pauseContactBtn?.addEventListener('click', () => openContact('pause'));
+  settingsContactBtn?.addEventListener('click', () => openContact('settings'));
+  contactCloseBtn?.addEventListener('click', closeContact);
+  titleModeBtn?.addEventListener('click', () => openModeModal('title'));
+  pauseModeBtn?.addEventListener('click', () => openModeModal('pause'));
+  modeCloseBtn?.addEventListener('click', closeModeModal);
+  modeSelectSolo?.addEventListener('click', () => { setPlayModeLab(false); closeModeModal(); });
   homeBtn?.addEventListener('click', goHome);
   camChip?.addEventListener('click', cycleCamera);
   tabAircraft?.addEventListener('click', () => setHangarTab('aircraft'));
   tabUpgrades?.addEventListener('click', () => setHangarTab('upgrades'));
   tabLivery?.addEventListener('click', () => setHangarTab('livery'));
+  tabChallenges?.addEventListener('click', () => setHangarTab('challenges'));
   hangarOpenBtn?.addEventListener('click', openHangar);
   pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); openHangar(); });
   crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); openHangar(); });
@@ -886,32 +1131,43 @@ async function boot(): Promise<void> {
     metaRepo.resetTutorial();
     tutToastText = '';
     tutToastTimerSec = 0;
-    // Launch straight into open Valley canyon sky for a calm newcomer training flight.
     const launch = () => {
       startPlay();
       syncTutorialUi();
     };
     if (activeMissionId !== 'm2-valley-intercept') {
-      void switchMission('m2-valley-intercept').then(launch);
+      void switchMission('m2-valley-intercept', true).then(launch);
     } else {
       launch();
     }
   });
-  tutorialSkipBtn?.addEventListener('click', () => {
-    if (tutToastTimerSec > 0) {
-      tutToastTimerSec = 0;
-      tutToastText = '';
-    } else {
-      tutorial.skip();
-      metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
-    }
-    syncTutorialUi();
+  tutorialPill?.addEventListener('click', (e) => {
+    if (tutorialSkipBtn && e.target instanceof Node && tutorialSkipBtn.contains(e.target)) return;
+    e.stopPropagation();
+    advanceTutorialStep();
+  });
+  tutorialNextBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    advanceTutorialStep();
+  });
+  tutorialSkipBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    skipTutorial();
+  });
+  tutorialShield?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
   });
   resetTutBtn?.addEventListener('click', () => {
     tutorial.reset();
     metaRepo.resetTutorial();
     tutToastText = '';
     tutToastTimerSec = 0;
+    settingsModal?.classList.add('hidden');
+    if (isPaused) {
+      pauseModal?.classList.add('hidden');
+      isPaused = false;
+    }
     syncTutorialUi();
   });
   vicAdBonusBtn?.addEventListener('click', () => {
@@ -940,20 +1196,21 @@ async function boot(): Promise<void> {
         setPaused(false);
       });
   });
-  muteBtn?.addEventListener('click', () => { audio.muted = !audio.muted; updateSortieUi(); });
+  muteBtn?.addEventListener('click', () => {
+    audio.muted = !audio.muted;
+    saveGameSetting(platform.storage, 'muted', audio.muted);
+    updateSortieUi();
+  });
   qualityBtn?.addEventListener('click', () => {
     const order: QualityTier[] = ['portal-fast', 'standard', 'cinema'];
     quality = order[(order.indexOf(quality) + 1) % order.length] ?? 'cinema';
+    saveGameSetting(platform.storage, 'quality', quality);
     if (active.renderer) active.renderer.quality = quality;
     hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
     updateSortieUi();
   });
   shardBtn?.addEventListener('click', () => {
-    shardLoopbackActive = !shardLoopbackActive;
-    active.world.mode = shardLoopbackActive ? 'multiplayer-shard' : 'solo-offline';
-    active.world.shardId = shardLoopbackActive ? active.shardServer.getClientShard('player-1') : null;
-    active.predictor.clear();
-    updateSortieUi();
+    setPlayModeLab(!shardLoopbackActive);
   });
   switchSortieBtn?.addEventListener('click', () => {
     const nxt = nextMissionSpec();
@@ -964,6 +1221,7 @@ async function boot(): Promise<void> {
     if (!el) return;
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (isTutorialPaused()) return;
       audio.unlock();
       if (isPlaying && !isPaused && !firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
       try { el.setPointerCapture(e.pointerId); } catch {}
@@ -985,7 +1243,7 @@ async function boot(): Promise<void> {
   if (touchStickEl) {
     touchStickEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (inputMode !== 'touch' || !isPlaying || isPaused) return;
+      if (inputMode !== 'touch' || !isPlaying || isPaused || isTutorialPaused()) return;
       audio.unlock();
       if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
       const rect = touchStickEl.getBoundingClientRect();
@@ -994,14 +1252,12 @@ async function boot(): Promise<void> {
       const maxR = Math.max(24, rect.width * 0.38);
       if (touchStick.begin(e.pointerId, e.clientX, e.clientY, cx, cy, maxR)) {
         try { touchStickEl.setPointerCapture(e.pointerId); } catch {}
-        if (touchStick.engaged) touchSteerUsed = true;
         syncStickVisual();
       }
     });
     touchStickEl.addEventListener('pointermove', (e) => {
       if (!touchStick.move(e.pointerId, e.clientX, e.clientY)) return;
       e.preventDefault();
-      if (touchStick.engaged) touchSteerUsed = true;
       syncStickVisual();
     });
     const endStick = (e: PointerEvent) => {
@@ -1016,9 +1272,8 @@ async function boot(): Promise<void> {
 
   const triggerTouchFire = (fn: () => boolean, sfx: () => void) => {
     audio.unlock();
-    if (!isPlaying || isPaused) return;
+    if (!isPlaying || isPaused || isTutorialPaused()) return;
     if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
-    touchOrdnanceUsed = true;
     if (fn()) sfx();
   };
   slotFlare?.addEventListener('click', () => triggerTouchFire(() => active.world.deployFlares(), () => audio.playFlarePop()));
@@ -1029,14 +1284,31 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (BLOCK_KEYS.has(e.code)) e.preventDefault();
     audio.unlock();
-    if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) { startPlay(); return; }
-    if (isPlaying && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
-      if (hangarModal && !hangarModal.classList.contains('hidden')) {
-        hangarModal.classList.add('hidden');
-        if (isPaused) pauseModal?.classList.remove('hidden');
-      } else {
-        setPaused(!isPaused);
+    if (isPlaying && !isPaused && isTutorialPaused()) {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (!e.repeat) setPaused(true);
+      } else if (!e.repeat && (e.code === 'Enter' || e.code === 'ArrowRight')) {
+        e.preventDefault();
+        advanceTutorialStep();
       }
+      // Strictly swallow all flight, steering, throttle, and weapon keys while tutorial is paused!
+      return;
+    }
+    if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) {
+      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal]
+        .some((m) => m && !m.classList.contains('hidden'));
+      if (!anyModalOpen) startPlay();
+      return;
+    }
+    if (e.code === 'Escape' && !e.repeat) {
+      if (contactModal && !contactModal.classList.contains('hidden')) { closeContact(); return; }
+      if (settingsModal && !settingsModal.classList.contains('hidden')) { closeSettings(); return; }
+      if (modeModal && !modeModal.classList.contains('hidden')) { closeModeModal(); return; }
+      if (dailyModal && !dailyModal.classList.contains('hidden')) { dailyModal.classList.add('hidden'); return; }
+      if (hangarModal && !hangarModal.classList.contains('hidden')) { closeHangar(); return; }
+    }
+    if (isPlaying && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+      setPaused(!isPaused);
       return;
     }
     if (isPlaying && !isPaused && !firstInputFired) {
@@ -1046,7 +1318,7 @@ async function boot(): Promise<void> {
     if (e.code === 'KeyF' && !e.repeat && isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete) {
       toggleAfterburnerKey(abControl, e.repeat);
     }
-    if (e.code === 'KeyM' && !e.repeat) { audio.muted = !audio.muted; updateSortieUi(); }
+    if (e.code === 'KeyM' && !e.repeat) { audio.muted = !audio.muted; saveGameSetting(platform.storage, 'muted', audio.muted); updateSortieUi(); }
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
     if (e.code === 'KeyC' && !e.repeat) cycleCamera();
     if (e.code === 'KeyV' && !e.repeat && isPlaying && active.world.player.alive) {
@@ -1116,10 +1388,11 @@ async function boot(): Promise<void> {
     const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
     const cannonHeld = keys.has('Space') || holdSets.cannon.isHeld;
 
-    btnBoost?.classList.toggle('lit', isPlaying && boostHeld);
-    btnBrake?.classList.toggle('lit', isPlaying && brakeHeld);
+    const tutPaused = isTutorialPaused();
+    btnBoost?.classList.toggle('lit', isPlaying && !tutPaused && boostHeld);
+    btnBrake?.classList.toggle('lit', isPlaying && !tutPaused && brakeHeld);
 
-    if (!isPaused && !adPaused && !loadingSortie) {
+    if (!isPaused && !adPaused && !loadingSortie && !tutPaused) {
       if (isPlaying && !world.missionComplete) {
         stepAfterburnerControl(abControl, {
           boostHeld,
@@ -1139,8 +1412,8 @@ async function boot(): Promise<void> {
         const kbSide = (leftHeld ? 1 : 0) - (rightHeld ? 1 : 0);
         const touchUp = inputMode === 'touch' ? -touchStick.y : 0;
         const touchSide = inputMode === 'touch' ? -touchStick.x : 0;
-        const upVal = combineControlAxis(kbUp, touchUp);
-        const sideDir = combineControlAxis(kbSide, touchSide);
+        const upVal = Math.max(-1, Math.min(1, combineControlAxis(kbUp, touchUp) * sensitivity));
+        const sideDir = Math.max(-1, Math.min(1, combineControlAxis(kbSide, touchSide) * sensitivity));
         if (controlScheme === 'sim-inverted') {
           pitchCmd = -upVal;
           rollCmd = -sideDir;
@@ -1182,29 +1455,6 @@ async function boot(): Promise<void> {
       if (tutToastTimerSec > 0) {
         tutToastTimerSec = Math.max(0, tutToastTimerSec - clampedFrameDt);
         if (tutToastTimerSec === 0) syncTutorialUi();
-      }
-      if (isPlaying && !isPaused && !world.missionComplete && world.player.alive && tutorial.isActive) {
-        const progressed = tutorial.observe({
-          throttleUsed: boostHeld || brakeHeld,
-          steerUsed: upHeld || downHeld || leftHeld || rightHeld || touchSteerUsed,
-          cannonUsed: cannonHeld,
-          ordnanceOrFlareUsed: keys.has('KeyJ') || keys.has('KeyK') || keys.has('KeyX') || touchOrdnanceUsed,
-          pauseOrRestartUsed: viewKeyPressed || keys.has('KeyC') || keys.has('KeyV') || keys.has('KeyP') || keys.has('KeyR'),
-        });
-        viewKeyPressed = false;
-        touchSteerUsed = false;
-        touchOrdnanceUsed = false;
-        if (progressed) {
-          metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
-          if (tutorial.completed) {
-            const reward = metaRepo.claimTutorialReward();
-            tutorial.rewardClaimed = true;
-            syncHangarFromRepo();
-            tutToastText = reward.granted ? `All 5 steps done! +${reward.credits} CR bonus` : 'All 5 steps complete! Good hunting.';
-            tutToastTimerSec = 4.5;
-          }
-          syncTutorialUi();
-        }
       }
 
       for (const sev of world.drainScoreEvents()) {
@@ -1272,8 +1522,9 @@ async function boot(): Promise<void> {
           completed: false,
           stars: 0,
         });
+        const chBonus = metaRepo.settleChallenges(breakdown);
         lastSettledSortieId = breakdown.sortieId;
-        lastSettledPayout = settled.credited;
+        lastSettledPayout = settled.credited + chBonus.bonusCredits;
         syncHangarFromRepo();
         const rEl = document.getElementById('crash-reason-badge');
         const sEl = document.getElementById('db-score');
@@ -1282,7 +1533,7 @@ async function boot(): Promise<void> {
         const tEl = document.getElementById('db-time');
         if (rEl) rEl.textContent = world.crashReason ?? 'AIRCRAFT LOST';
         if (sEl) sEl.textContent = `${breakdown.totalScore} (${breakdown.rank})`;
-        if (pEl) pEl.textContent = `+${settled.credited} CR`;
+        if (pEl) pEl.textContent = `+${lastSettledPayout} CR`;
         if (hEl) hEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
         if (tEl) tEl.textContent = `${Math.floor(world.airborneSec)}s / ${world.maxGLoad.toFixed(1)}G`;
         crashModal?.classList.remove('hidden');
@@ -1308,11 +1559,14 @@ async function boot(): Promise<void> {
           completed: true,
           stars: breakdown.stars,
         });
+        const chBonus = metaRepo.settleChallenges(breakdown);
         lastSettledSortieId = breakdown.sortieId;
-        lastSettledPayout = settled.credited;
+        lastSettledPayout = settled.credited + chBonus.bonusCredits;
         syncHangarFromRepo();
+        renderMissionPills();
         const stEl = document.getElementById('vic-stars');
         const rkEl = document.getElementById('vic-rank');
+        const ulEl = document.getElementById('vic-unlock');
         const tiEl = document.getElementById('vic-title');
         const scEl = document.getElementById('vic-score');
         const pyEl = document.getElementById('vic-payout');
@@ -1320,9 +1574,21 @@ async function boot(): Promise<void> {
         const hpEl = document.getElementById('vic-hp');
         if (stEl) stEl.textContent = `${'★'.repeat(breakdown.stars)}${'☆'.repeat(3 - breakdown.stars)}`;
         if (rkEl) rkEl.textContent = `RANK ${breakdown.rank}${settled.isNewBest ? ' · NEW BEST!' : ''}`;
+        if (ulEl) {
+          const notes: string[] = [];
+          if (settled.unlockedMissionId) {
+            const unlockedSpec = getMissionSpec(settled.unlockedMissionId as MissionId);
+            notes.push(`UNLOCKED: ${unlockedSpec.code} ${unlockedSpec.title}`);
+          }
+          if (chBonus.completedTitles.length > 0) {
+            notes.push(`CHALLENGE +${chBonus.bonusCredits} CR: ${chBonus.completedTitles.join(', ')}`);
+          }
+          ulEl.textContent = notes.join(' · ');
+          ulEl.classList.toggle('hidden', notes.length === 0);
+        }
         if (tiEl) tiEl.textContent = `${active.mission.title} CLEARED`;
         if (scEl) scEl.textContent = `${breakdown.totalScore} / ${metaRepo.snapshot.personalBests[active.mission.id] ?? breakdown.totalScore}`;
-        if (pyEl) pyEl.textContent = `+${settled.credited} CR`;
+        if (pyEl) pyEl.textContent = `+${lastSettledPayout} CR`;
         if (acEl) acEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
         if (hpEl) hpEl.textContent = `${Math.floor(world.airborneSec)}s / ${Math.round(world.player.health)}%`;
         if (vicAdBonusBtn) {
@@ -1341,7 +1607,7 @@ async function boot(): Promise<void> {
     const snapshot = world.createRenderSnapshot(renderAlpha, remoteEntities);
     const renderGroundTargets = world.getInterpolatedGroundTargets(renderAlpha);
     const renderTracers = world.getInterpolatedTracers(renderAlpha);
-    if (!isPaused && !adPaused && !loadingSortie) {
+    if (!isPaused && !adPaused && !loadingSortie && !tutPaused) {
       for (let i = 0; i < Math.min(snapshot.entities.length, vortexPools.length); i++) {
         const e = snapshot.entities[i];
         if (e && e.kind !== 'missile') {
@@ -1368,7 +1634,7 @@ async function boot(): Promise<void> {
     slotAgm?.classList.toggle('empty', world.ammoAgm <= 0);
 
     const playerSnap = snapshot.entities[0];
-    if (playerSnap && isPlaying && !isPaused && !adPaused) {
+    if (playerSnap && isPlaying && !isPaused && !adPaused && !tutPaused) {
       const topWarn = world.activeWarnings[0]?.code ?? null;
       audio.update(
         world.player.alive && !world.missionComplete ? playerSnap.throttle : 0,
@@ -1425,7 +1691,7 @@ async function boot(): Promise<void> {
           tracers: renderTracers,
           particles,
           cameraMode,
-          screenShake: world.screenShake,
+          screenShake: reducedMotion ? 0 : world.screenShake,
           liveryIndex: hangar.liveryIndex,
           aircraftIndex: hangar.aircraftIndex,
           lockedTargetPos,
@@ -1482,6 +1748,7 @@ async function boot(): Promise<void> {
       packetsRx: shardLoopbackActive ? netStats.packetsReceived : 0,
       handoffs: shardLoopbackActive ? active.shardServer.handoffCount : 0,
       muted: audio.muted,
+      reducedMotion,
       showDebug,
       isPlaying,
       gates: world.gates,

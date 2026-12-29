@@ -84,6 +84,10 @@ export interface MetaProfileState {
   selectedLiveryIndex: number;
   unlockedAircraftIds: string[];
   unlockedLiveryIndices: number[];
+  unlockedMissionIds: string[];
+  missionStars: Record<string, 0 | 1 | 2 | 3>;
+  missionClears: Record<string, number>;
+  completedChallengeIds: string[];
   upgrades: UpgradeLevels;
   personalBests: Record<string, number>;
   settledSortieIds: string[];
