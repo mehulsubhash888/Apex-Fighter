@@ -284,8 +284,11 @@ export class SimulationWorld {
     const ddgHp = isArmada ? 145 : 120;
     const aaScale = isArmada ? 0.8 : 1.0;
     const sea = 90;
-    const rig1Y = Math.max(sea, this.terrainHeightAt(-360, -1180) - 4);
-    const rig2Y = Math.max(sea, this.terrainHeightAt(510, -1310) - 4);
+    // Open-water offshore coordinates well clear of island hillsides & warships.
+    const rig1X = -350;
+    const rig1Z = -600;
+    const rig2X = 460;
+    const rig2Z = -820;
     this.groundTargets.push(
       {
         id: 'carrier-1',
@@ -346,7 +349,7 @@ export class SimulationWorld {
       {
         id: 'rig-1',
         kind: 'oilrig',
-        position: [-360, rig1Y, -1180],
+        position: [rig1X, sea, rig1Z],
         headingRad: 0,
         speedMps: 0,
         hitRadiusMeters: 58,
@@ -360,7 +363,7 @@ export class SimulationWorld {
       {
         id: 'rig-2',
         kind: 'oilrig',
-        position: [510, rig2Y, -1310],
+        position: [rig2X, sea, rig2Z],
         headingRad: 0.4,
         speedMps: 0,
         hitRadiusMeters: 58,

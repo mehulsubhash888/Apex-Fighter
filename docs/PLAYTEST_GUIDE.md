@@ -1,61 +1,92 @@
 # Apex-Fighter — Playtest Guide & Volunteer Checklist
 
-Use this guide to run a real playtest with **5–10 volunteer testers** across everyday laptops and phones before submitting to Poki or CrazyGames.
+Use this guide to run a real playtest with **5–10 volunteer testers** across everyday phones and laptops before submitting to Poki or CrazyGames.
 
-> **Honest status:** Zero volunteer playtests have been collected yet. Never invent feedback, player counts, or FPS numbers.
-
----
-
-## 1. How to Share a Playable Test Build Safely
-
-Pick whichever free option is easiest for you (never share your source code secrets or paid keys — the standalone build has **none**):
-
-1. **Same Wi-Fi / home test (fastest):**
-   - Run `npm run dev -- --host` in `D:\Game` and share the local `http://192.168.x.x:5173/` address printed in the terminal with phones/laptops on the same Wi-Fi.
-2. **Send a zip (`apex-fighter-standalone.zip`):**
-   - Run `npm run package:portals` and share `portal-submission/builds/apex-fighter-standalone.zip`.
-   - Note: opening `index.html` directly via `file://` restricts ES modules/Workers in modern browsers; tell desktop testers to use a tiny local server (`npx serve .` or VS Code Live Server) inside the unzipped folder.
-3. **Private preview link (best for 5–10 remote testers):**
-   - Upload **only** the `dist/` folder (built via `npm run build`, zero portal SDKs, zero analytics) to a free static host such as **GitHub Pages**, **Cloudflare Pages**, or **Netlify Drop** with an unlisted/preview URL.
-   - Wait to add any ad SDK until you upload to Poki Inspector or CrazyGames QA.
-
-*Safety note:* `dist/` makes zero external network requests, collects zero personal info, and keeps saved progress strictly inside each tester's browser `localStorage`.
+> **Honest status:** Zero volunteer playtests have been collected yet. Do not invent feedback, player counts, or FPS numbers.
 
 ---
 
-## 2. Volunteer Tester Checklist (5–10 Testers)
+## 1. Where the Standalone Test Build Is
 
-Aim for a mix of devices: at least **2 laptops** (integrated GPU / Chromebook if possible), **1 gaming PC**, **2 Android phones**, and **1–2 iPhone/iPad Safari** testers.
+Run this command anytime to refresh all builds cleanly:
 
-Give each tester these **6 simple actions** without coaching them:
+```bash
+npm run package:portals
+```
 
-| # | Task | Pass / Issue? |
+- **Standalone test zip (zero ads, zero tracking, zero external requests):**
+  `portal-submission/builds/apex-fighter-standalone.zip` (`~568.5 KiB` zip, `10` files)
+- **Unzipped folder ready to host:**
+  `dist/` (exact contents of the standalone zip)
+
+---
+
+## 2. Easiest Ways to Share It With 5–10 Friends
+
+> **Important:** Modern browsers block module scripts and workers when someone double-clicks `index.html` from a folder (`file://`). Always open the game through an `http://` or `https://` link.
+
+| Option | Best For | Account Needed? | Simple Steps |
+| :--- | :--- | :---: | :--- |
+| **A. Netlify Drop (easiest link)** | Friends outside your home (phones + laptops) | Optional free account | Drag and drop the **`dist/`** folder onto `app.netlify.com/drop` and share the HTTPS link it gives you. *(Wait to deploy until you approve.)* |
+| **B. Cloudflare Pages / GitHub Pages** | Keeping a stable free test link | Free account | Upload **`dist/`** (or enable Pages on a deploy folder) for a fast HTTPS preview link. *(Nothing has been deployed yet.)* |
+| **C. Same Wi-Fi at home (zero upload)** | Testing on your own phone/tablet | **No** | In `D:\Game`, run `npm run dev -- --host` and open the `http://192.168.x.x:5173/` link shown in the terminal on your phone or another laptop on the same Wi-Fi. |
+| **D. Send the zip to a technical friend** | Offline laptop testers | **No** | Send `portal-submission/builds/apex-fighter-standalone.zip`, unzip it, run `npx serve .` inside the folder, and open the printed `localhost` URL. |
+
+*Privacy note:* The standalone build makes zero external network calls, collects zero personal info, and saves progress only inside each tester's own browser.
+
+---
+
+## 3. Simple Instructions for Testers
+
+### On a Phone or Tablet (Android Chrome / iPhone Safari)
+1. Open the test link in **Chrome** (Android) or **Safari** (iPhone/iPad).
+2. **Turn your phone sideways (landscape).** *(If held upright, the game shows a Rotate prompt.)*
+3. Wait for the loading bar to finish, then tap **LAUNCH SORTIE**.
+4. Tap through or **SKIP** the green paused tutorial.
+5. **Left thumbstick** steers the jet · **bottom-right `SPEED +` / `SPEED −`** controls speed · **right buttons** fire `AAM`, `ASM`, and `30mm` · **left button** pops `FLR` flares · **top-left** switches `CAM` or pauses `||`.
+6. Optional: open **Settings** to change volume, **Text Size**, or **Touch Height (`Low / Mid / High`)**.
+
+### On a Laptop or Desktop (Chrome / Edge / Firefox / Safari)
+1. Open the test link in your browser (resize to normal full window or a smaller `800×450` window to check readability).
+2. Click **LAUNCH SORTIE**.
+3. Click the green tutorial panel (or press `Enter` / `→`) to step through each tip, or click **SKIP**.
+4. **Controls:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` air missile · `K` strike missile · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
+5. Play **M1: Ocean Strike** (try aiming at the ships and offshore oil rigs!), and if you unlock **M2**, try the sunset canyon gates too.
+
+---
+
+## 4. Volunteer Tester Checklist (5–10 Testers)
+
+Try to include at least **2 regular laptops**, **1 gaming PC**, **2 Android phones**, and **1–2 iPhone/iPad Safari** testers.
+
+| # | Quick Check | Pass / Issue? |
 | :-: | :--- | :---: |
-| 1 | Open the link — does the loading bar finish quickly and feel clear? | ☐ Pass ☐ Issue |
-| 2 | Tap **LAUNCH SORTIE** — do you immediately understand what to do? | ☐ Pass ☐ Issue |
-| 3 | Complete or skip the green paused tutorial (try clicking/tapping `NEXT` and pressing keys). | ☐ Pass ☐ Issue |
-| 4 | Fly for ~2 minutes in **M1: Ocean Strike** (try turning, climbing, speeding up/down, cannon, missiles, flares). | ☐ Pass ☐ Issue |
-| 5 | Open **Settings** — try Audio Volume, **Text Size: Large**, and (on phone) **Touch Height**. | ☐ Pass ☐ Issue |
-| 6 | Open **Contact Us** — verify it displays `support.apexfighter@gmail.com` and **Copy Email** works. | ☐ Pass ☐ Issue |
+| 1 | Loading bar finishes smoothly with no blank screen | ☐ Pass ☐ Issue |
+| 2 | First 30 seconds after **LAUNCH SORTIE** feel clear | ☐ Pass ☐ Issue |
+| 3 | Paused green tutorial works (`NEXT`, `SKIP`, and keys don't fire while paused) | ☐ Pass ☐ Issue |
+| 4 | Both offshore oil rigs in M1 sit cleanly in open water | ☐ Pass ☐ Issue |
+| 5 | Flying, shooting, crashing, retry & results screen feel responsive | ☐ Pass ☐ Issue |
+| 6 | **Settings** changes save after refresh (`AUTO-ACCEL` starts **OFF** for new players) | ☐ Pass ☐ Issue |
+| 7 | **Contact Us** shows only `support.apexfighter@gmail.com` and **Copy Email** works | ☐ Pass ☐ Issue |
 
 ---
 
-## 3. Short Feedback Questionnaire (Copy & Send)
+## 5. Short Feedback Questionnaire (Copy & Send)
 
 1. **Device & browser:** *(e.g., Windows Edge, Android Chrome, iPhone Safari)*
-2. **Smoothness:** Did it feel smooth, or did it stutter/freeze? *(If it stuttered, when — loading, flying low, turning, explosions, or switching missions?)*
-3. **First 30 seconds:** Was the goal obvious right away?
-4. **Confusing controls:** Did any key or touch button feel awkward, hard to reach, or stuck?
+2. **Smoothness:** Did the game feel smooth the whole time, or did it stutter or freeze? *(When — loading, flying low, turning, explosions, or switching missions?)*
+3. **First 30 seconds:** Did you understand what to do right away?
+4. **Confusing controls:** Did any key or touch button feel confusing, awkward, hard to reach, or stuck?
 5. **Enjoyment:** What was the most fun moment? What felt boring or frustrating?
-6. **Readability:** Was any text, target marker, warning, or button hard to read on your screen?
+6. **Readability:** Was any text, marker, warning, or button hard to read on your screen?
 7. **Would you play again?** *(Yes / Maybe / No — and one sentence why!)*
-8. **Stopping point:** At what point did you feel like stopping?
+8. **Stopping point:** When did you feel like stopping?
 
 ---
 
-## 4. Tracking Responses (Simple Template)
+## 6. Private Response Tracker (Keep Locally)
 
-Keep a small local note (do **not** commit tester names or emails to public GitHub):
+Do **not** commit real tester names or emails to GitHub.
 
 | Tester # | Device / Browser | Smooth? | Confusing Control? | Would Play Again? | Top Fix Needed |
 | :-: | :--- | :---: | :--- | :---: | :--- |
@@ -65,4 +96,4 @@ Keep a small local note (do **not** commit tester names or emails to public GitH
 | 4 | | | | | |
 | 5 | | | | | |
 
-Fix the **top 2–3 repeated issues** before recording final videos or uploading to Poki and CrazyGames.
+Fix the top 2–3 repeated issues before recording preview videos or submitting to Poki and CrazyGames.

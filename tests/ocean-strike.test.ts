@@ -133,4 +133,52 @@ describe('Ocean Strike naval fleet, ASM strike, Hangar upgrades, and meshes', ()
       }
     }
   });
+
+  it('places both M1/M3 oil rigs cleanly in open water below sea level on the baked ocean terrain', async () => {
+    const fsMod = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ fsMod)) as unknown as {
+      readFileSync(path: string): Uint8Array;
+      readFileSync(path: string, enc: 'utf8'): string;
+    };
+    const manifest = JSON.parse(fs.readFileSync('public/packs/manifest.json', 'utf8')) as {
+      terrains: Array<{ biome: string; file: string; size: number; worldExtentMeters: number }>;
+    };
+    const entry = manifest.terrains.find((t) => t.biome === 'ocean')!;
+    const raw = fs.readFileSync(`public/packs/${entry.file}`);
+    const heights = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+    const minC = -entry.worldExtentMeters * 0.5;
+    const sample = (x: number, z: number): number => {
+      const gx = ((x - minC) / entry.worldExtentMeters) * (entry.size - 1);
+      const gz = ((z - minC) / entry.worldExtentMeters) * (entry.size - 1);
+      const ix = Math.max(0, Math.min(entry.size - 1, Math.floor(gx)));
+      const iz = Math.max(0, Math.min(entry.size - 1, Math.floor(gz)));
+      return heights[iz * entry.size + ix] ?? 999;
+    };
+
+    const world = new SimulationWorld({
+      id: 'rig-water-check',
+      seed: 1,
+      sortie: 'ocean-strike',
+      missionId: 'm1-ocean-strike',
+      mode: 'solo-offline',
+      shardId: null,
+      terrainRevision: 1,
+      wfcRevision: 1,
+      timeOfDayHours: 15.15,
+      humidity: 0.56,
+      turbidity: 2.2,
+      terrainHeightAt: sample,
+      spawnAiCount: 3,
+    });
+    const rigs = world.groundTargets.filter((g) => g.kind === 'oilrig');
+    expect(rigs.length).toBe(2);
+    for (const rig of rigs) {
+      expect(rig.position[1]).toBe(90);
+      for (let dx = -60; dx <= 60; dx += 20) {
+        for (let dz = -60; dz <= 60; dz += 20) {
+          expect(sample(rig.position[0] + dx, rig.position[2] + dz)).toBeLessThan(82);
+        }
+      }
+    }
+  });
 });
