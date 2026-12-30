@@ -8,6 +8,7 @@ import {
   type MutableVec3,
 } from '../math/quat';
 import { LIVERY_PRESETS } from '../sim/worldEvents';
+import type { DepartureSurfaceSpec } from '../sim/world';
 import { buildGeometryClipmapMesh, packTerrainFieldTexture } from './clipmapMesh';
 import { getCachedBakedBrdfLut, getCachedBakedIblMips } from './bakedPackLoader';
 import { bakeBrdfLut, bakeIblRadianceMipChain, shouldRebakeIbl } from './ibl';
@@ -73,6 +74,7 @@ export async function tryCreateApexWebGpuRenderer(
   initialMeta: TerrainChunkMeta,
   initialManifest: WfcSeedManifest,
   terrainHeightAt: (x: number, z: number) => number,
+  departureSurface?: DepartureSurfaceSpec | null,
 ): Promise<ApexWebGpuRenderer | null> {
   const gpu = (navigator as unknown as { gpu?: NavigatorGpuLike }).gpu;
   if (!gpu) return null;
@@ -163,7 +165,7 @@ export async function tryCreateApexWebGpuRenderer(
     const bldgMesh = buildUnitBuildingBox();
     const bldgVB = createBufferWith(bldgMesh.vertices, GPU_BUFFER_USAGE.VERTEX, 'bldg-vb');
     const bldgIB = createBufferWith(bldgMesh.indices, GPU_BUFFER_USAGE.INDEX, 'bldg-ib');
-    const initBldg = buildBuildingInstances(initialManifest, terrainHeightAt);
+    const initBldg = buildBuildingInstances(initialManifest, terrainHeightAt, departureSurface);
     const bldgInstBuf = createBufferWith(initBldg.data.byteLength > 0 ? initBldg.data : new Float32Array(12), GPU_BUFFER_USAGE.VERTEX, 'bldg-inst');
 
     const treeMesh = buildAlpineTreeMesh();

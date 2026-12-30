@@ -298,9 +298,18 @@ fn fsBuilding(in : BldgOut) -> @location(0) vec4<f32> {
 @vertex
 fn vsShip(in : BldgIn) -> BldgOut {
   let scaled = in.pos * in.instSizeKind.xyz;
+  // Local capsize roll (instTint.x) and bow pitch (instTint.y) during sinking sequences!
+  let roll = in.instTint.x;
+  let pitch = in.instTint.y;
+  let cr = cos(roll); let sr = sin(roll);
+  let cp = cos(pitch); let sp = sin(pitch);
+  let pRoll = vec3<f32>(scaled.x * cr - scaled.y * sr, scaled.x * sr + scaled.y * cr, scaled.z);
+  let nRoll = vec3<f32>(in.nrm.x * cr - in.nrm.y * sr, in.nrm.x * sr + in.nrm.y * cr, in.nrm.z);
+  let pPitch = vec3<f32>(pRoll.x, pRoll.y * cp - pRoll.z * sp, pRoll.y * sp + pRoll.z * cp);
+  let nPitch = vec3<f32>(nRoll.x, nRoll.y * cp - nRoll.z * sp, nRoll.y * sp + nRoll.z * cp);
   let c = cos(in.instPosScale.w); let s = sin(in.instPosScale.w);
-  let rotPos = vec3<f32>(scaled.x * c + scaled.z * s, scaled.y, -scaled.x * s + scaled.z * c);
-  let rotNrm = normalize(vec3<f32>(in.nrm.x * c + in.nrm.z * s, in.nrm.y, -in.nrm.x * s + in.nrm.z * c));
+  let rotPos = vec3<f32>(pPitch.x * c + pPitch.z * s, pPitch.y, -pPitch.x * s + pPitch.z * c);
+  let rotNrm = normalize(vec3<f32>(nPitch.x * c + nPitch.z * s, nPitch.y, -nPitch.x * s + nPitch.z * c));
   let wp = in.instPosScale.xyz + rotPos;
   var out : BldgOut;
   out.clipPos = u.viewProj * vec4<f32>(wp - u.camWorldPos.xyz, 1.0);

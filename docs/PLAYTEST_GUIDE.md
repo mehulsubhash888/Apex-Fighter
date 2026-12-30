@@ -60,6 +60,8 @@ Nothing has been uploaded or deployed externally yet. When you approve a host, u
 
 ## 4. Controls Quick Reference
 
+- **First Launch Tutorial:** New players start straight in the paused, dimmed 5-step green tutorial (`SKIP` is hidden until completed once; tap `KB → TOUCH` inside the banner anytime on hybrid devices). Returning players go straight to the Title screen and can replay (skippable) via **Settings → Replay Tutorial**.
+- **Stage Departures (Lv 1, 11, 21, 31, 41, 51):** Every stage starts completely stationary (`0 kph`) on a grounded runway or the Stage 4 carrier deck. Hold `SPEED +` / `Shift` to accelerate, then pull up at `V1` to lift off (`Skip Intro` appears on repeat attempts after completing that departure once).
 - **Phone / Tablet (Landscape):** Left thumbstick steers (release to auto-level) · bottom-right `SPEED +` / `SPEED −` changes speed · right buttons fire `AAM`, `ASM`, and hold `30mm` · left button pops `FLR` flares · top-left switches `CAM` or pauses `||`. Open **Settings** to change **Text Size** (`Normal`/`Large`), **Touch Height** (`Low`/`Mid`/`High`), or switch `INPUT: TOUCH / KEYBOARD`.
 - **Laptop / Desktop:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` AAM · `K` ASM · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
 

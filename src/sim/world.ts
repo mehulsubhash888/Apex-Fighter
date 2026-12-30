@@ -96,6 +96,24 @@ export function computeSunDirection(timeOfDayHours: number): Vec3Tuple {
   return [_sunTmp.x, _sunTmp.y, _sunTmp.z];
 }
 
+export interface DepartureSurfaceSpec {
+  readonly kind: 'runway' | 'carrier';
+  readonly centerX: number;
+  readonly centerZ: number;
+  readonly startX: number;
+  readonly startZ: number;
+  readonly deckY: number;
+  readonly lengthMeters: number;
+  readonly widthMeters: number;
+}
+
+export interface StructureObstacle {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly topY: number;
+}
+
 export class SimulationWorld {
   public readonly id: string;
   public readonly seed: number;
@@ -104,8 +122,13 @@ export class SimulationWorld {
   public readonly careerLevel: CareerLevelSpec | null;
   public readonly waterLevelMeters: number | null;
   public departureActive = false;
+  public departureLiftoff = false;
+  public departureSpeedMps = 0;
+  public departureSurface: DepartureSurfaceSpec | null = null;
   public departureTimerSec = 0;
   public readonly departureDurationSec = 11.5;
+  private readonly structureObstacles: StructureObstacle[] = [];
+  private readonly sinkPuffTimers = new Map<string, number>();
   public bossHealth = 0;
   public bossMaxHealth = 0;
   public bossPhaseIndex = 1;
@@ -259,18 +282,48 @@ export class SimulationWorld {
     const lvl = this.careerLevel;
     this.timeRemainingSec = lvl.difficulty.timeLimitSec;
     this.departureActive = lvl.departureKind !== null;
+    this.departureLiftoff = false;
+    this.departureSpeedMps = 0;
     this.departureTimerSec = 0;
+    this.sinkPuffTimers.clear();
     const waterY = this.waterLevelMeters ?? -999;
-    const groundAtSpawn = Math.max(waterY, this.terrainHeightAt(lvl.spawnPos[0], lvl.spawnPos[2]));
-    this.player.position = {
-      x: lvl.spawnPos[0],
-      y: this.departureActive ? Math.max(groundAtSpawn + 12, lvl.spawnPos[1]) : Math.max(groundAtSpawn + 120, lvl.spawnPos[1]),
-      z: lvl.spawnPos[2],
-    };
-    this.player.velocity = { x: 0, y: 0, z: this.departureActive ? -92 : -260 };
-    const initSpeed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z);
-    this.player.aglMeters = Math.max(0, this.player.position.y - groundAtSpawn);
-    this.player.vfx.mach = initSpeed / 340.29;
+
+    if (this.departureActive) {
+      const isCarrier = lvl.departureKind === 'carrier-deck';
+      const isWaterDep = lvl.departureKind === 'seaside-runway' || lvl.departureKind === 'island-airfield';
+      const deckY = isCarrier ? 106.2 : isWaterDep ? 96.5 : 108.6;
+      this.departureSurface = isCarrier
+        ? { kind: 'carrier', centerX: 0, centerZ: 620, startX: -4, startZ: 710, deckY, lengthMeters: 226, widthMeters: 64 }
+        : { kind: 'runway', centerX: 0, centerZ: 570, startX: 0, startZ: 720, deckY, lengthMeters: 380, widthMeters: 58 };
+      const gearOffsetY = 2.4;
+      this.player.position = {
+        x: this.departureSurface.startX,
+        y: deckY + gearOffsetY,
+        z: this.departureSurface.startZ,
+      };
+      this.player.velocity = { x: 0, y: 0, z: 0 };
+      this.player.orientation = { x: 0, y: 0, z: 0, w: 1 };
+      this.player.angularVelocity = { x: 0, y: 0, z: 0 };
+      this.player.throttle = 0;
+      this.player.aglMeters = 0;
+      this.player.vfx.mach = 0;
+      this.player.vfx.afterburner = false;
+      this.player.vfx.shockDiamondIntensity = 0;
+      this.player.vfx.wingtipVortexIntensity = 0;
+      this.player.vfx.vaporConeIntensity = 0;
+    } else {
+      this.departureSurface = null;
+      const groundAtSpawn = Math.max(waterY, this.terrainHeightAt(lvl.spawnPos[0], lvl.spawnPos[2]));
+      this.player.position = {
+        x: lvl.spawnPos[0],
+        y: Math.max(groundAtSpawn + 120, lvl.spawnPos[1]),
+        z: lvl.spawnPos[2],
+      };
+      this.player.velocity = { x: 0, y: 0, z: -260 };
+      const initSpeed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z);
+      this.player.aglMeters = Math.max(0, this.player.position.y - groundAtSpawn);
+      this.player.vfx.mach = initSpeed / 340.29;
+    }
 
     if (lvl.boss) {
       const bossHp = lvl.boss.maxHealth;
@@ -282,7 +335,8 @@ export class SimulationWorld {
       const bossEnt = createInitialFighter('boss-lead', 'ai');
       bossEnt.kind = 'drone';
       bossEnt.health = bossHp;
-      bossEnt.position = { x: 0, y: Math.max(waterY + 190, 340), z: -180 };
+      const bossSpawnY = this.clearSpawnAltitude(0, -180, Math.max(waterY + 190, 340));
+      bossEnt.position = { x: 0, y: bossSpawnY, z: -180 };
       bossEnt.velocity = { x: 0, y: 0, z: -270 };
       bossEnt.throttle = 0.94;
       this.aiAgents.push({
@@ -292,8 +346,8 @@ export class SimulationWorld {
         prevVel: { ...bossEnt.velocity },
         orbitCenterX: 0,
         orbitCenterZ: -450,
-        orbitRadius: 680,
-        targetAlt: Math.max(waterY + 185, 345),
+        orbitRadius: this.sortie === 'ocean-strike' ? 680 : 410,
+        targetAlt: bossSpawnY,
         phase: 0,
         fireCooldownSec: 4.5,
         respawnTimerSec: 0,
@@ -314,6 +368,53 @@ export class SimulationWorld {
 
     if (lvl.difficulty.gateCount > 0) this.buildCareerGateCourse(lvl);
     if (lvl.difficulty.targetCount > 0) this.buildCareerTargets(lvl);
+  }
+
+  /** Highest solid ground, water surface, naval vessel, or airbase structure at (x, z). */
+  public sampleObstacleFloor(x: number, z: number): number {
+    let floor = Math.max(this.waterLevelMeters ?? -999, this.terrainHeightAt(x, z));
+    for (const gt of this.groundTargets) {
+      if (gt.sunkRemoved) continue;
+      const dx = x - gt.position[0];
+      const dz = z - gt.position[2];
+      const d2 = dx * dx + dz * dz;
+      const sinkEase = gt.sinkProgress ?? 0;
+      if (gt.kind === 'carrier') {
+        if (d2 < 120 * 120) floor = Math.max(floor, gt.position[1] + 64 * (1 - sinkEase * 0.7));
+      } else if (gt.kind === 'destroyer') {
+        if (d2 < 68 * 68) floor = Math.max(floor, gt.position[1] + 46 * (1 - sinkEase * 0.7));
+      } else if (gt.kind === 'oilrig') {
+        if (d2 < 72 * 72) floor = Math.max(floor, gt.position[1] + 86 * (1 - sinkEase * 0.7));
+      } else if (gt.alive && d2 < 46 * 46) {
+        floor = Math.max(floor, gt.position[1] + 30);
+      }
+    }
+    if (this.departureSurface) {
+      const ds = this.departureSurface;
+      if (Math.abs(x - ds.centerX) < ds.widthMeters * 0.6 && Math.abs(z - ds.centerZ) < ds.lengthMeters * 0.55) {
+        floor = Math.max(floor, ds.deckY + (ds.kind === 'carrier' ? 46 : 4));
+      }
+    }
+    for (const ob of this.structureObstacles) {
+      const dx = x - ob.x;
+      const dz = z - ob.z;
+      if (dx * dx + dz * dz < ob.radius * ob.radius) {
+        floor = Math.max(floor, ob.topY);
+      }
+    }
+    return floor;
+  }
+
+  private clearSpawnAltitude(x: number, z: number, desiredY: number): number {
+    let maxFloor = this.sampleObstacleFloor(x, z);
+    maxFloor = Math.max(
+      maxFloor,
+      this.sampleObstacleFloor(x + 120, z),
+      this.sampleObstacleFloor(x - 120, z),
+      this.sampleObstacleFloor(x, z + 120),
+      this.sampleObstacleFloor(x, z - 120),
+    );
+    return Math.max(desiredY, maxFloor + 115);
   }
 
   private findOpenWater(x: number, z: number, radiusMeters = 68, maxSeabedMeters = 81): [number, number] {
@@ -499,27 +600,43 @@ export class SimulationWorld {
   public skipDeparture(): void {
     if (!this.departureActive || !this.careerLevel) return;
     this.departureActive = false;
+    this.departureLiftoff = true;
+    this.departureSpeedMps = 260;
     this.departureTimerSec = this.departureDurationSec;
     const waterY = this.waterLevelMeters ?? -999;
     const gnd = Math.max(waterY, this.terrainHeightAt(0, 420));
     this.player.position = { x: 0, y: Math.max(gnd + 125, this.sortie === 'ocean-strike' ? 235 : 275), z: 420 };
     this.player.velocity = { x: 0, y: 0, z: -260 };
+    this.player.orientation = { x: 0, y: 0, z: 0, w: 1 };
+    this.player.throttle = 0.85;
+    this.player.aglMeters = Math.max(0, this.player.position.y - gnd);
+    this.player.vfx.mach = 260 / 340.29;
+    this.player.vfx.afterburner = true;
+    this.player.vfx.shockDiamondIntensity = 0.72;
     this.syncPrevAll();
   }
 
-  public getDepartureStatus(): {
+  public getDepartureStatus(isTouch = false): {
     readonly active: boolean;
     readonly progress: number;
     readonly stageLabel: string;
     readonly prompt: string;
   } | null {
     if (!this.departureActive || !this.careerLevel) return null;
-    const p = clamp(this.departureTimerSec / this.departureDurationSec, 0, 1);
-    const prompt = p < 0.36
-      ? 'ACCELERATING — Hold SHIFT / SPEED + to roll out'
-      : p < 0.78
-        ? 'LIFT OFF — Pull UP (W/↑ or Stick Up) & steer (A/D)'
-        : 'CLIMBING OUT — Entering mission airspace';
+    const surf = this.departureSurface?.kind === 'carrier' ? 'CARRIER DECK' : 'RUNWAY';
+    const spd = this.departureSpeedMps;
+    const p = !this.departureLiftoff
+      ? clamp(spd / 120, 0, 0.5)
+      : clamp(0.5 + (this.player.aglMeters / 52) * 0.5, 0.5, 1);
+    const boostHint = isTouch ? 'SPEED +' : 'SHIFT/+';
+    const liftHint = isTouch ? 'Pull Stick UP' : 'Pull UP (W/↑)';
+    const prompt = !this.departureLiftoff
+      ? spd < 4
+        ? `STATIONARY ON ${surf} — Hold ${boostHint} to throttle up`
+        : spd < 68
+          ? `ROLLING (${Math.round(spd * 3.6)} kph) — Hold ${boostHint}`
+          : `V1 ROTATE — ${liftHint} to lift off!`
+      : 'CLIMBING OUT — Steer toward the first gate!';
     return { active: true, progress: p, stageLabel: this.careerLevel.startLocationLabel.toUpperCase(), prompt };
   }
 
@@ -745,6 +862,20 @@ export class SimulationWorld {
   }
 
   public syncGroundTargetsFromManifest(manifest: WfcSeedManifest): void {
+    // Always register solid WFC building envelopes so AI aircraft avoid towers & hangars on EVERY map!
+    this.structureObstacles.length = 0;
+    for (const m of manifest.modules) {
+      if (m.category === 'empty' || m.category === 'runway' || m.category === 'road') continue;
+      const gnd = this.terrainHeightAt(m.worldPositionMeters[0], m.worldPositionMeters[2]);
+      const radius = m.category === 'hangar' ? 36 : m.category === 'tower' ? 24 : 26;
+      const height = m.category === 'tower' ? 50 : m.category === 'hangar' ? 22 : 16;
+      this.structureObstacles.push({
+        x: m.worldPositionMeters[0],
+        z: m.worldPositionMeters[2],
+        radius,
+        topY: gnd + height,
+      });
+    }
     if (this.careerLevel) return;
     if (this.sortie === 'ocean-strike') {
       if (this.groundTargets.length === 0) this.spawnNavalFleet();
@@ -826,14 +957,16 @@ export class SimulationWorld {
       [40, 440, -760, 0.94],
     ];
     const preset = offsets[index] ?? [180 * (index + 1), 360, -250 * index, 0.88];
+    const safeY = this.clearSpawnAltitude(preset[0], preset[2], preset[1]);
     const drone = createInitialFighter(id, 'ai');
     drone.kind = 'drone';
     drone.health = this.missionId === 'm4-canyon-showdown' && index === 0 ? 145 : 100;
-    drone.position = { x: preset[0], y: preset[1], z: preset[2] };
+    drone.position = { x: preset[0], y: safeY, z: preset[2] };
     drone.velocity = { x: 0, y: 0, z: -265 };
     drone.throttle = preset[3];
     const fireBase = this.missionId === 'm4-canyon-showdown' ? 4.2 : 5.5;
     const fireStep = this.missionId === 'm4-canyon-showdown' ? 1.5 : 2.0;
+    const isCanyon = this.sortie !== 'ocean-strike';
     this.aiAgents.push({
       entity: drone,
       prevPos: { ...drone.position },
@@ -841,8 +974,8 @@ export class SimulationWorld {
       prevVel: { ...drone.velocity },
       orbitCenterX: 0,
       orbitCenterZ: -500,
-      orbitRadius: 720 + index * 180,
-      targetAlt: preset[1],
+      orbitRadius: isCanyon ? 380 + index * 65 : 700 + index * 140,
+      targetAlt: safeY,
       phase: index * 1.4,
       fireCooldownSec: fireBase + index * fireStep,
       respawnTimerSec: 0,
@@ -1108,61 +1241,87 @@ export class SimulationWorld {
 
     if (this.careerLevel && !this.missionComplete) {
       if (this.departureActive) {
-        this.departureTimerSec += clampedDt;
-        const p = clamp(this.departureTimerSec / this.departureDurationSec, 0, 1);
-        const targetSpd = 92 + p * 185 + (input.throttle - 0.6) * 40;
-        const waterY = this.waterLevelMeters ?? -999;
-        const gnd = Math.max(waterY, this.terrainHeightAt(this.player.position.x, this.player.position.z));
-        if (p < 0.36) {
-          this.player.position.y = Math.max(this.player.position.y, gnd + 12);
-          this.player.velocity.x = 0;
+        const surf = this.departureSurface ?? {
+          kind: 'runway' as const, centerX: 0, centerZ: 570, startX: 0, startZ: 720, deckY: 108.6, lengthMeters: 380, widthMeters: 58,
+        };
+        const deckEndZ = surf.centerZ - surf.lengthMeters * 0.5;
+        const gearOffsetY = 2.4;
+        const thr = clamp(input.throttle, 0, 1);
+        this.player.throttle = thr;
+        this.player.stallActive = false;
+
+        if (!this.departureLiftoff) {
+          // True stationary start: zero ground speed until player applies throttle!
+          if (thr > 0.05 || input.afterburner) {
+            const baseAccel = surf.kind === 'carrier' ? 28 : 22;
+            const accel = baseAccel * (0.35 + thr * 0.85 + (input.afterburner ? 0.35 : 0));
+            this.departureSpeedMps = Math.min(118, this.departureSpeedMps + accel * clampedDt);
+            this.departureTimerSec += clampedDt;
+          } else {
+            this.departureSpeedMps = Math.max(0, this.departureSpeedMps - 18 * clampedDt);
+          }
+
+          const spd = this.departureSpeedMps;
+          const steer = spd > 12 ? clamp(input.yaw, -1, 1) : 0;
+          const maxLatOffset = surf.kind === 'carrier' ? 14 : 20;
+          this.player.velocity.x = -steer * Math.min(10, spd * 0.14);
           this.player.velocity.y = 0;
-          this.player.velocity.z = -Math.max(92, targetSpd);
-          // Subtle nose-up rotation as rollout approaches rotation speed.
-          const pitchRad = clamp((p / 0.36) * 0.08 + Math.max(0, input.pitch) * 0.04, 0, 0.14);
-          this.player.orientation.x = Math.sin(pitchRad * 0.5);
+          this.player.velocity.z = -spd;
+          this.player.position.x = clamp(this.player.position.x + this.player.velocity.x * clampedDt, surf.startX - maxLatOffset, surf.startX + maxLatOffset);
+          this.player.position.y = surf.deckY + gearOffsetY;
+          this.player.position.z = Math.max(deckEndZ + 8, this.player.position.z - spd * clampedDt);
+
+          const noseUp = spd > 52 ? clamp(((spd - 52) / 36) * 0.09 + Math.max(0, input.pitch) * 0.08, 0, 0.18) : 0;
+          this.player.orientation.x = Math.sin(noseUp * 0.5);
           this.player.orientation.y = 0;
           this.player.orientation.z = 0;
-          this.player.orientation.w = Math.cos(pitchRad * 0.5);
+          this.player.orientation.w = Math.cos(noseUp * 0.5);
+
+          // Smooth liftoff once past V1 speed & player pulls up (or auto-rotate safeguard at deck end).
+          const nearEnd = this.player.position.z <= deckEndZ + 38;
+          if ((spd >= 68 && input.pitch > 0.15) || (spd >= 42 && nearEnd) || (spd >= 98 && input.pitch >= 0)) {
+            this.departureLiftoff = true;
+            this.departureSpeedMps = Math.max(spd, 86);
+          }
         } else {
-          const climb = Math.max(0.2, input.pitch * 0.8 + 0.35);
+          this.departureTimerSec += clampedDt;
+          this.departureSpeedMps = Math.min(235, this.departureSpeedMps + (10 + thr * 18 + (input.afterburner ? 8 : 0)) * clampedDt);
+          const spd = this.departureSpeedMps;
+          const climb = Math.max(0.32, input.pitch * 0.85 + 0.42);
           const steer = clamp(input.yaw, -1, 1);
           this.player.velocity.x = -steer * 48;
-          this.player.velocity.y = Math.max(8, climb * 34);
-          this.player.velocity.z = -Math.max(150, targetSpd);
-          const pitchRad = clamp(0.10 + input.pitch * 0.20, 0.04, 0.32);
+          this.player.velocity.y = Math.max(12, climb * 34);
+          this.player.velocity.z = -spd;
+          this.player.position.x += this.player.velocity.x * clampedDt;
+          this.player.position.y += this.player.velocity.y * clampedDt;
+          this.player.position.z += this.player.velocity.z * clampedDt;
+          const pitchRad = clamp(0.14 + input.pitch * 0.20, 0.08, 0.34);
           const bankRad = steer * 0.26;
           const cp = Math.cos(pitchRad * 0.5); const sp = Math.sin(pitchRad * 0.5);
           const cr = Math.cos(bankRad * 0.5); const sr = Math.sin(bankRad * 0.5);
-          this.player.orientation.x = sp * cr;
-          this.player.orientation.y = sp * sr * 0.35;
-          this.player.orientation.z = cp * sr;
-          this.player.orientation.w = cp * cr;
-          const qLen = Math.hypot(
-            this.player.orientation.x,
-            this.player.orientation.y,
-            this.player.orientation.z,
-            this.player.orientation.w,
-          ) || 1;
-          this.player.orientation.x /= qLen;
-          this.player.orientation.y /= qLen;
-          this.player.orientation.z /= qLen;
-          this.player.orientation.w /= qLen;
+          const qx = sp * cr; const qy = sp * sr * 0.35; const qz = cp * sr; const qw = cp * cr;
+          const qLen = Math.hypot(qx, qy, qz, qw) || 1;
+          this.player.orientation.x = qx / qLen;
+          this.player.orientation.y = qy / qLen;
+          this.player.orientation.z = qz / qLen;
+          this.player.orientation.w = qw / qLen;
+
+          const floorNow = Math.max(this.waterLevelMeters ?? -999, this.terrainHeightAt(this.player.position.x, this.player.position.z));
+          const aglNow = Math.max(0, this.player.position.y - floorNow);
+          if ((aglNow >= 52 && this.player.position.z <= surf.centerZ - surf.lengthMeters * 0.85) || this.departureTimerSec >= this.departureDurationSec) {
+            this.departureActive = false;
+            this.player.position.y = Math.max(this.player.position.y, floorNow + 58);
+          }
         }
-        this.player.position.x += this.player.velocity.x * clampedDt;
-        this.player.position.y += this.player.velocity.y * clampedDt;
-        this.player.position.z += this.player.velocity.z * clampedDt;
-        this.player.throttle = Math.max(0.75, input.throttle);
-        this.player.stallActive = false;
+
         const depSpeed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z);
+        const surfUnder = this.departureLiftoff
+          ? Math.max(this.waterLevelMeters ?? -999, this.terrainHeightAt(this.player.position.x, this.player.position.z))
+          : surf.deckY + gearOffsetY;
+        this.player.aglMeters = Math.max(0, this.player.position.y - surfUnder);
         this.player.vfx.mach = depSpeed / 340.29;
-        this.player.aglMeters = Math.max(0, this.player.position.y - gnd);
-        this.player.vfx.afterburner = input.afterburner || this.player.throttle >= 0.85;
-        this.player.vfx.shockDiamondIntensity = this.player.vfx.afterburner ? 0.72 : 0.25;
-        if (this.departureTimerSec >= this.departureDurationSec) {
-          this.departureActive = false;
-          this.player.position.y = Math.max(this.player.position.y, gnd + 95);
-        }
+        this.player.vfx.afterburner = depSpeed > 4 && (input.afterburner || thr >= 0.85);
+        this.player.vfx.shockDiamondIntensity = depSpeed < 2 ? 0 : (this.player.vfx.afterburner ? 0.72 : clamp(thr * 0.45, 0, 0.45));
         this.tick += 1;
         this.simTimeSec += clampedDt;
         this.lastProcessedInputSeq = input.seq;
@@ -1369,8 +1528,32 @@ export class SimulationWorld {
       }
     }
 
-    // Move warships across the sea basin & fire naval anti-air flak at low-flying player.
+    // Move warships across the sea basin, advance sinking animations, & fire naval AA flak.
     for (const gt of this.groundTargets) {
+      if (!gt.alive && !gt.sunkRemoved && (gt.kind === 'carrier' || gt.kind === 'destroyer' || gt.kind === 'oilrig')) {
+        const nextSink = Math.min(1, (gt.sinkProgress ?? 0) + clampedDt / 7.0);
+        gt.sinkProgress = nextSink;
+        if (gt.sinkTiltDir === undefined) {
+          gt.sinkTiltDir = (gt.id.charCodeAt(gt.id.length - 1) % 2 === 0) ? 1 : -1;
+        }
+        const puffT = (this.sinkPuffTimers.get(gt.id) ?? 0) - clampedDt;
+        if (puffT <= 0 && nextSink < 0.88) {
+          this.sinkPuffTimers.set(gt.id, 0.28);
+          this.pendingEvents.push({
+            kind: 'water-sink',
+            position: [gt.position[0], gt.position[1] + 2, gt.position[2]],
+            intensity: gt.kind === 'carrier' ? 1.6 : gt.kind === 'oilrig' ? 1.2 : 1.0,
+          });
+        } else {
+          this.sinkPuffTimers.set(gt.id, puffT);
+        }
+        if (nextSink >= 1) {
+          gt.sunkRemoved = true;
+          gt.burning = false;
+          this.sinkPuffTimers.delete(gt.id);
+        }
+        continue;
+      }
       if (gt.alive && gt.speedMps > 0) {
         const fwdX = -Math.sin(gt.headingRad);
         const fwdZ = -Math.cos(gt.headingRad);
@@ -1416,9 +1599,12 @@ export class SimulationWorld {
           a.entity.alive = true;
           a.entity.health = 100;
           const ang = (i / Math.max(1, this.aiAgents.length)) * Math.PI * 2 + this.simTimeSec;
-          a.entity.position.x = Math.cos(ang) * a.orbitRadius;
-          a.entity.position.y = a.targetAlt;
-          a.entity.position.z = a.orbitCenterZ + Math.sin(ang) * a.orbitRadius;
+          const rx = Math.cos(ang) * a.orbitRadius;
+          const rz = a.orbitCenterZ + Math.sin(ang) * a.orbitRadius;
+          const ry = this.clearSpawnAltitude(rx, rz, a.targetAlt);
+          a.entity.position.x = rx;
+          a.entity.position.y = ry;
+          a.entity.position.z = rz;
           a.prevPos.x = a.entity.position.x;
           a.prevPos.y = a.entity.position.y;
           a.prevPos.z = a.entity.position.z;
@@ -1432,11 +1618,41 @@ export class SimulationWorld {
       const dx = a.entity.position.x - a.orbitCenterX;
       const dz = a.entity.position.z - a.orbitCenterZ;
       const dist = Math.sqrt(dx * dx + dz * dz);
-      const safeFloor = Math.max(this.terrainHeightAt(a.entity.position.x, a.entity.position.z), this.waterLevelMeters ?? -999) + 95;
+
+      // Multi-point forward + flanking terrain & structure avoidance sensing!
+      quatRotateVec3Into(a.entity.orientation, 0, 0, -1, _fwdTmp);
+      quatRotateVec3Into(a.entity.orientation, 1, 0, 0, _rightTmp);
+      const ax = a.entity.position.x;
+      const az = a.entity.position.z;
+      const curFloor = this.sampleObstacleFloor(ax, az);
+      const f1 = this.sampleObstacleFloor(ax + _fwdTmp.x * 140, az + _fwdTmp.z * 140);
+      const f2 = this.sampleObstacleFloor(ax + _fwdTmp.x * 290, az + _fwdTmp.z * 290);
+      const f3 = this.sampleObstacleFloor(ax + _fwdTmp.x * 480, az + _fwdTmp.z * 480);
+      const f4 = this.sampleObstacleFloor(ax + _fwdTmp.x * 700, az + _fwdTmp.z * 700);
+      const maxAheadFloor = Math.max(curFloor, f1, f2, f3, f4);
+      const leftFloor = this.sampleObstacleFloor(
+        ax + (_fwdTmp.x * 0.8 - _rightTmp.x * 0.6) * 320,
+        az + (_fwdTmp.z * 0.8 - _rightTmp.z * 0.6) * 320,
+      );
+      const rightFloor = this.sampleObstacleFloor(
+        ax + (_fwdTmp.x * 0.8 + _rightTmp.x * 0.6) * 320,
+        az + (_fwdTmp.z * 0.8 + _rightTmp.z * 0.6) * 320,
+      );
+      const safeFloor = maxAheadFloor + 115;
       const targetY = Math.max(a.targetAlt, safeFloor);
-      const pitchCmd = clamp((targetY - a.entity.position.y) * 0.015 + Math.sin(this.simTimeSec * 0.6 + i) * 0.12, -0.45, 0.65);
-      const yawCmd = dist > a.orbitRadius * 1.15 ? 0.35 : 0.18;
-      const rollCmd = dist > a.orbitRadius * 1.05 ? 0.42 : 0.24;
+      const obstacleAhead = Math.max(f1, f2, f3) + 85 > a.entity.position.y;
+      const basePitch = (targetY - a.entity.position.y) * 0.018 + Math.sin(this.simTimeSec * 0.6 + i) * 0.08;
+      const pitchCmd = clamp(obstacleAhead ? Math.max(basePitch, 0.72) : basePitch, -0.40, 0.92);
+      let yawCmd = dist > a.orbitRadius * 1.12 ? 0.36 : 0.18;
+      let rollCmd = dist > a.orbitRadius * 1.05 ? 0.42 : 0.24;
+      if (obstacleAhead) {
+        const evadeLeft = leftFloor <= rightFloor;
+        yawCmd = evadeLeft ? 0.78 : -0.78;
+        rollCmd = evadeLeft ? -0.68 : 0.68;
+      }
+
+      const prevAx = a.entity.position.x;
+      const prevAz = a.entity.position.z;
       stepFighter6Dof(
         a.entity,
         {
@@ -1444,8 +1660,8 @@ export class SimulationWorld {
           pitch: pitchCmd,
           roll: rollCmd,
           yaw: yawCmd,
-          throttle: 0.9,
-          afterburner: i === 0 || Math.sin(this.simTimeSec * 0.45 + i) > 0.2,
+          throttle: obstacleAhead ? 0.96 : 0.9,
+          afterburner: obstacleAhead || i === 0 || Math.sin(this.simTimeSec * 0.45 + i) > 0.2,
         },
         clampedDt,
         this.humidity,
@@ -1453,6 +1669,30 @@ export class SimulationWorld {
         undefined,
         { autoLevelRoll: true, waterLevelMeters: this.waterLevelMeters },
       );
+
+      // Swept hard anti-penetration guardrail so fast AI jets can NEVER slice through ridges or structures!
+      let minRequiredY = this.sampleObstacleFloor(a.entity.position.x, a.entity.position.z) + 34;
+      for (const sFrac of [0.25, 0.5, 0.75]) {
+        const sx = prevAx + (a.entity.position.x - prevAx) * sFrac;
+        const sz = prevAz + (a.entity.position.z - prevAz) * sFrac;
+        minRequiredY = Math.max(minRequiredY, this.sampleObstacleFloor(sx, sz) + 32);
+      }
+      if (a.entity.position.y < minRequiredY) {
+        a.entity.position.y = minRequiredY + 4;
+        if (a.entity.velocity.y < 28) a.entity.velocity.y = 28;
+        a.entity.aglMeters = Math.max(34, a.entity.aglMeters);
+        // Pitch nose smoothly upward while keeping quaternion unit length.
+        const climbRad = 0.26;
+        const cx = Math.sin(climbRad * 0.5);
+        const cw = Math.cos(climbRad * 0.5);
+        const q = a.entity.orientation;
+        const nx = q.w * cx + q.x * cw;
+        const ny = q.y * cw + q.z * cx;
+        const nz = q.z * cw - q.y * cx;
+        const nw = q.w * cw - q.x * cx;
+        const qLen = Math.hypot(nx, ny, nz, nw) || 1;
+        q.x = nx / qLen; q.y = ny / qLen; q.z = nz / qLen; q.w = nw / qLen;
+      }
 
       // Enemy fires warning tracer/missile if player is close enough.
       a.fireCooldownSec -= clampedDt;
@@ -2019,6 +2259,9 @@ export class SimulationWorld {
       rg.burning = gt.burning;
       rg.smokeTimer = gt.smokeTimer;
       rg.aaCooldownSec = gt.aaCooldownSec;
+      rg.sinkProgress = gt.sinkProgress ?? 0;
+      rg.sinkTiltDir = gt.sinkTiltDir;
+      rg.sunkRemoved = gt.sunkRemoved ?? false;
     }
     return this.renderGroundTargets;
   }

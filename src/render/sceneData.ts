@@ -9,6 +9,7 @@ import {
   type MutableQuat,
   type MutableVec3,
 } from '../math/quat';
+import type { DepartureSurfaceSpec } from '../sim/world';
 import type { GroundTarget, SkyGate } from '../sim/worldEvents';
 import type { CameraViewMode, ProjectedPoint, RenderFrameExtra } from './renderTypes';
 
@@ -247,9 +248,40 @@ export class SharedCameraRig {
 export function buildBuildingInstances(
   manifest: WfcSeedManifest,
   terrainHeightAt: (x: number, z: number) => number,
+  departureSurface?: DepartureSurfaceSpec | null,
 ): { readonly data: Float32Array; readonly count: number; readonly beacons: Vec3Tuple[] } {
   const rows: number[] = [];
   const beacons: Vec3Tuple[] = [];
+  // Dedicated grounded runway strip aligned right beneath Stage 1/2/3/5/6 stationary departures!
+  if (departureSurface && departureSurface.kind === 'runway') {
+    const ds = departureSurface;
+    const baseY = ds.deckY - 1.0;
+    const segCount = 6;
+    const segLen = ds.lengthMeters / segCount;
+    for (let i = 0; i < segCount; i++) {
+      const sz = ds.centerZ - ds.lengthMeters * 0.5 + (i + 0.5) * segLen;
+      rows.push(ds.centerX, baseY, sz, 0, ds.widthMeters, 1.0, segLen * 0.99, 0, 0.14, 0.15, 0.17, 0);
+      beacons.push(
+        [ds.centerX - ds.widthMeters * 0.48, ds.deckY + 1.4, sz],
+        [ds.centerX + ds.widthMeters * 0.48, ds.deckY + 1.4, sz],
+      );
+    }
+    // Solid concrete pier/embankment underneath runway so seaside/island strips NEVER float above water!
+    rows.push(ds.centerX, ds.deckY - 28, ds.centerZ, 0, ds.widthMeters * 1.12, 27, ds.lengthMeters * 1.04, 0, 0.34, 0.37, 0.40, 0);
+    // Flanking hangar & control tower each seated on their own grounded concrete apron pier down to deckY - 28!
+    const hangarX = ds.centerX - ds.widthMeters * 1.10;
+    const hangarZ = ds.centerZ + 40;
+    const towerX = ds.centerX + ds.widthMeters * 1.02;
+    const towerZ = ds.centerZ - 40;
+    rows.push(hangarX, ds.deckY - 28, hangarZ, 0, 44, 27.5, 48, 0, 0.34, 0.37, 0.40, 0);
+    rows.push(towerX, ds.deckY - 28, towerZ, 0, 32, 27.5, 32, 0, 0.34, 0.37, 0.40, 0);
+    // Bridge taxi connectors tying both apron piers back to the main runway deck.
+    rows.push((hangarX + ds.centerX) * 0.5, ds.deckY - 28, hangarZ, 0, Math.abs(hangarX - ds.centerX), 27.2, 24, 0, 0.25, 0.27, 0.30, 0);
+    rows.push((towerX + ds.centerX) * 0.5, ds.deckY - 28, towerZ, 0, Math.abs(towerX - ds.centerX), 27.2, 20, 0, 0.25, 0.27, 0.30, 0);
+    // Grounded buildings with subtle tinted glass (interior mapping kept active, reduced glare).
+    rows.push(hangarX, ds.deckY - 0.6, hangarZ, 0, 24, 12, 30, 1, 0.36, 0.39, 0.44, 0.22);
+    rows.push(towerX, ds.deckY - 0.6, towerZ, 0, 12, 24, 12, 1, 0.48, 0.51, 0.55, 0.30);
+  }
   for (const m of manifest.modules) {
     if (m.category === 'empty') continue;
     let w = 24; let h = 8; let d = 24;
@@ -309,6 +341,7 @@ export function buildForestInstances(
     if (Math.abs(wx - airbaseX) < 270 && Math.abs(wz - airbaseZ) < 270) continue;
     // Keep land-stage departure/approach corridor clear so conifers never clip takeoff cameras or wings.
     if (waterLevelMeters === null && Math.abs(wx) < 130 && wz > -360 && wz < 960) continue;
+    if (waterLevelMeters !== null && Math.abs(wx) < 140 && wz > 280 && wz < 980) continue;
     const h = terrainHeightAt(wx, wz);
     if (h < minLandH || h > 390) continue;
     const hx = terrainHeightAt(wx + 8, wz) - h;
@@ -337,6 +370,7 @@ export function buildBoulderInstances(
     const wz = rng.range(-2200, 1200);
     if (Math.abs(wx - airbaseX) < 260 && Math.abs(wz - airbaseZ) < 260) continue;
     if (waterLevelMeters === null && Math.abs(wx) < 130 && wz > -360 && wz < 960) continue;
+    if (waterLevelMeters !== null && Math.abs(wx) < 140 && wz > 280 && wz < 980) continue;
     const h = terrainHeightAt(wx, wz);
     if (h < minH || h > maxH) continue;
     const scale = rng.range(4.5, 14.5);
@@ -394,23 +428,31 @@ export function packFleetAndGates(
   let wakeCount = 0;
   let radarCount = 0;
   for (const gt of groundTargets) {
+    if (gt.sunkRemoved) continue;
     const hp = Math.max(0, gt.health / Math.max(1, gt.maxHealth));
+    const sinkRaw = clamp(gt.sinkProgress ?? 0, 0, 1);
+    const sinkEase = sinkRaw * sinkRaw * (3 - 2 * sinkRaw);
+    const tiltDir = gt.sinkTiltDir ?? 1;
+    const sinkRoll = sinkEase * 0.48 * tiltDir;
+    const sinkPitch = sinkEase * (gt.kind === 'oilrig' ? -0.18 : 0.24);
+    const sinkDepth = sinkEase * (gt.kind === 'carrier' ? 72 : gt.kind === 'oilrig' ? 92 : 48);
+    const drawY = gt.position[1] - sinkDepth;
     if (gt.kind === 'carrier' && carrierCount < MAX_CARRIER_INSTANCES) {
       const off = carrierCount * 12;
-      out.carrierInstData[off + 0] = gt.position[0]; out.carrierInstData[off + 1] = gt.position[1]; out.carrierInstData[off + 2] = gt.position[2]; out.carrierInstData[off + 3] = gt.headingRad;
+      out.carrierInstData[off + 0] = gt.position[0]; out.carrierInstData[off + 1] = drawY; out.carrierInstData[off + 2] = gt.position[2]; out.carrierInstData[off + 3] = gt.headingRad;
       out.carrierInstData[off + 4] = 1; out.carrierInstData[off + 5] = 1; out.carrierInstData[off + 6] = 1; out.carrierInstData[off + 7] = 0;
-      out.carrierInstData[off + 8] = 0.28; out.carrierInstData[off + 9] = 0.31; out.carrierInstData[off + 10] = 0.36; out.carrierInstData[off + 11] = hp;
+      out.carrierInstData[off + 8] = sinkRoll; out.carrierInstData[off + 9] = sinkPitch; out.carrierInstData[off + 10] = 0.36; out.carrierInstData[off + 11] = hp;
       carrierCount += 1;
-      if (radarCount < MAX_RADAR_INSTANCES) {
+      if (radarCount < MAX_RADAR_INSTANCES && sinkRaw < 0.55) {
         const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
         const mx = 22.5 * c + (-1.0) * s; const mz = -22.5 * s + (-1.0) * c;
         const ro = radarCount * 12;
-        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = gt.position[1] + 57.5; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.1;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + 57.5; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.1;
         out.radarInstData[ro + 4] = 1.25; out.radarInstData[ro + 5] = 1.1; out.radarInstData[ro + 6] = 1.1; out.radarInstData[ro + 7] = 0;
-        out.radarInstData[ro + 8] = 0.65; out.radarInstData[ro + 9] = 0.68; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
+        out.radarInstData[ro + 8] = sinkRoll; out.radarInstData[ro + 9] = sinkPitch; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
         radarCount += 1;
       }
-      if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
+      if (wakeCount < MAX_WAKE_INSTANCES && gt.alive && gt.speedMps > 0.5) {
         const wo = wakeCount * 8;
         out.wakeInstData[wo + 0] = gt.position[0]; out.wakeInstData[wo + 1] = gt.position[1]; out.wakeInstData[wo + 2] = gt.position[2]; out.wakeInstData[wo + 3] = gt.headingRad;
         out.wakeInstData[wo + 4] = 1.45; out.wakeInstData[wo + 5] = 1.5; out.wakeInstData[wo + 6] = 1.0; out.wakeInstData[wo + 7] = 0.85;
@@ -418,20 +460,20 @@ export function packFleetAndGates(
       }
     } else if (gt.kind === 'destroyer' && ddgCount < MAX_DESTROYER_INSTANCES) {
       const off = ddgCount * 12;
-      out.ddgInstData[off + 0] = gt.position[0]; out.ddgInstData[off + 1] = gt.position[1]; out.ddgInstData[off + 2] = gt.position[2]; out.ddgInstData[off + 3] = gt.headingRad;
+      out.ddgInstData[off + 0] = gt.position[0]; out.ddgInstData[off + 1] = drawY; out.ddgInstData[off + 2] = gt.position[2]; out.ddgInstData[off + 3] = gt.headingRad;
       out.ddgInstData[off + 4] = 1; out.ddgInstData[off + 5] = 1; out.ddgInstData[off + 6] = 1; out.ddgInstData[off + 7] = 1;
-      out.ddgInstData[off + 8] = 0.32; out.ddgInstData[off + 9] = 0.36; out.ddgInstData[off + 10] = 0.41; out.ddgInstData[off + 11] = hp;
+      out.ddgInstData[off + 8] = sinkRoll; out.ddgInstData[off + 9] = sinkPitch; out.ddgInstData[off + 10] = 0.41; out.ddgInstData[off + 11] = hp;
       ddgCount += 1;
-      if (radarCount < MAX_RADAR_INSTANCES) {
+      if (radarCount < MAX_RADAR_INSTANCES && sinkRaw < 0.55) {
         const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
         const mz = -7.5 * c; const mx = -7.5 * s;
         const ro = radarCount * 12;
-        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = gt.position[1] + 42.2; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.6 + ddgCount;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + 42.2; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.6 + ddgCount;
         out.radarInstData[ro + 4] = 0.9; out.radarInstData[ro + 5] = 0.9; out.radarInstData[ro + 6] = 0.9; out.radarInstData[ro + 7] = 0;
-        out.radarInstData[ro + 8] = 0.65; out.radarInstData[ro + 9] = 0.68; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
+        out.radarInstData[ro + 8] = sinkRoll; out.radarInstData[ro + 9] = sinkPitch; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
         radarCount += 1;
       }
-      if (wakeCount < MAX_WAKE_INSTANCES && gt.speedMps > 0.5) {
+      if (wakeCount < MAX_WAKE_INSTANCES && gt.alive && gt.speedMps > 0.5) {
         const wo = wakeCount * 8;
         out.wakeInstData[wo + 0] = gt.position[0]; out.wakeInstData[wo + 1] = gt.position[1]; out.wakeInstData[wo + 2] = gt.position[2]; out.wakeInstData[wo + 3] = gt.headingRad;
         out.wakeInstData[wo + 4] = 0.95; out.wakeInstData[wo + 5] = 1.25; out.wakeInstData[wo + 6] = 1.0; out.wakeInstData[wo + 7] = 0.78;
@@ -439,9 +481,9 @@ export function packFleetAndGates(
       }
     } else if (gt.kind === 'oilrig' && rigCount < MAX_RIG_INSTANCES) {
       const off = rigCount * 12;
-      out.rigInstData[off + 0] = gt.position[0]; out.rigInstData[off + 1] = gt.position[1]; out.rigInstData[off + 2] = gt.position[2]; out.rigInstData[off + 3] = gt.headingRad;
+      out.rigInstData[off + 0] = gt.position[0]; out.rigInstData[off + 1] = drawY; out.rigInstData[off + 2] = gt.position[2]; out.rigInstData[off + 3] = gt.headingRad;
       out.rigInstData[off + 4] = 1; out.rigInstData[off + 5] = 1; out.rigInstData[off + 6] = 1; out.rigInstData[off + 7] = 2;
-      out.rigInstData[off + 8] = 0.48; out.rigInstData[off + 9] = 0.36; out.rigInstData[off + 10] = 0.28; out.rigInstData[off + 11] = hp;
+      out.rigInstData[off + 8] = sinkRoll * 0.7; out.rigInstData[off + 9] = sinkPitch; out.rigInstData[off + 10] = 0.28; out.rigInstData[off + 11] = hp;
       rigCount += 1;
     }
   }

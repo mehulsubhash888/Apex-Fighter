@@ -194,7 +194,14 @@ describe('Apex-Fighter meta systems (Hangar, Score, Economy, Daily, Tutorial)', 
     expect(tut.observe({ throttleUsed: false, steerUsed: true, cannonUsed: false, ordnanceOrFlareUsed: false, pauseOrRestartUsed: false })).toBe(false);
     expect(tut.observe({ throttleUsed: true, steerUsed: false, cannonUsed: false, ordnanceOrFlareUsed: false, pauseOrRestartUsed: false })).toBe(true);
     expect(tut.currentStep?.id).toBe('steer');
-    tut.skip();
+    // First-time onboarding is compulsory until completed once.
+    expect(tut.canSkip).toBe(false);
+    expect(tut.skip()).toBe(false);
+    expect(tut.isActive).toBe(true);
+    // Optional replay after reset allows skipping.
+    tut.reset();
+    expect(tut.canSkip).toBe(true);
+    expect(tut.skip()).toBe(true);
     expect(tut.isActive).toBe(false);
     expect(tut.currentStep).toBeNull();
     tut.reset();

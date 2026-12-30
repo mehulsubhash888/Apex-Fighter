@@ -624,29 +624,34 @@ export function renderHudOverlay(
     ctx.restore();
   }
 
-  // Career Runway / Carrier Departure Progress Strip
+  // Career Runway / Carrier Departure Progress Strip (positioned cleanly below mission bar so jet stays clear)
   if (meta.departureHud && !meta.tutorialOverlay) {
     const dh = meta.departureHud;
-    const dw = Math.min(width * 0.68, 420 * Math.max(0.9, dprScale));
-    const dy = Math.round(height * 0.72);
+    const titleStr = `DEPARTURE · ${dh.stageLabel}`;
     ctx.save();
-    ctx.fillStyle = 'rgba(4, 18, 34, 0.82)';
+    ctx.font = `bold ${hudPx(10.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    const titleW = ctx.measureText(titleStr).width;
+    ctx.font = `bold ${hudPx(11)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    const promptW = ctx.measureText(dh.prompt).width;
+    const dw = Math.min(width * 0.80, Math.max(280 * Math.max(0.85, dprScale), Math.max(titleW, promptW) + 36 * dprScale));
+    const dy = Math.round(height * 0.135);
+    ctx.fillStyle = 'rgba(4, 18, 34, 0.84)';
     ctx.strokeStyle = '#7df6ff';
     ctx.lineWidth = 1.5;
-    ctx.fillRect(cx - dw * 0.5, dy, dw, 42 * pillScale);
-    ctx.strokeRect(cx - dw * 0.5, dy, dw, 42 * pillScale);
+    ctx.fillRect(cx - dw * 0.5, dy, dw, 44 * pillScale);
+    ctx.strokeRect(cx - dw * 0.5, dy, dw, 44 * pillScale);
     ctx.fillStyle = 'rgba(125, 246, 255, 0.22)';
-    ctx.fillRect(cx - dw * 0.5 + 10, dy + 31 * pillScale, dw - 20, 5 * pillScale);
+    ctx.fillRect(cx - dw * 0.5 + 12, dy + 33 * pillScale, dw - 24, 5 * pillScale);
     ctx.fillStyle = '#34d399';
-    ctx.fillRect(cx - dw * 0.5 + 10, dy + 31 * pillScale, (dw - 20) * Math.max(0, Math.min(1, dh.progress)), 5 * pillScale);
+    ctx.fillRect(cx - dw * 0.5 + 12, dy + 33 * pillScale, (dw - 24) * Math.max(0, Math.min(1, dh.progress)), 5 * pillScale);
     ctx.fillStyle = '#7df6ff';
     ctx.font = `bold ${hudPx(10.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`DEPARTURE · ${dh.stageLabel}`, cx, dy + 10 * pillScale);
+    ctx.fillText(titleStr, cx, dy + 11 * pillScale);
     ctx.fillStyle = '#ffffff';
     ctx.font = `bold ${hudPx(11)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-    ctx.fillText(dh.prompt, cx, dy + 22 * pillScale);
+    ctx.fillText(dh.prompt, cx, dy + 23 * pillScale);
     ctx.restore();
   }
 

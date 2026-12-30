@@ -68,16 +68,24 @@ export class TutorialController {
   public currentStepIndex: number;
   public rewardClaimed: boolean;
   public lastCompletedStepLabel: string | null = null;
+  /** Compulsory strictly until the player completes the essential tutorial at least once. */
+  public compulsory: boolean;
 
   constructor(initial?: Partial<TutorialState>) {
     this.completed = Boolean(initial?.completed);
-    this.skipped = Boolean(initial?.skipped);
+    // Old saves that only stored skipped=true without completed=true must complete onboarding once.
+    this.skipped = false;
+    this.compulsory = !this.completed;
     this.currentStepIndex = Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, Math.floor(initial?.currentStepIndex ?? 0)));
     this.rewardClaimed = Boolean(initial?.rewardClaimed);
   }
 
   public get isActive(): boolean {
     return !this.completed && !this.skipped;
+  }
+
+  public get canSkip(): boolean {
+    return !this.compulsory;
   }
 
   public get currentStep(): TutorialStepSpec | null {
@@ -110,6 +118,8 @@ export class TutorialController {
     this.lastCompletedStepLabel = step.shortLabel;
     if (this.currentStepIndex + 1 >= TUTORIAL_STEPS.length) {
       this.completed = true;
+      this.compulsory = false;
+      this.skipped = false;
     } else {
       this.currentStepIndex += 1;
     }
@@ -133,19 +143,26 @@ export class TutorialController {
     this.lastCompletedStepLabel = step.shortLabel;
     if (this.currentStepIndex + 1 >= TUTORIAL_STEPS.length) {
       this.completed = true;
+      this.compulsory = false;
+      this.skipped = false;
     } else {
       this.currentStepIndex += 1;
     }
     return true;
   }
 
-  public skip(): void {
+  /** Allowed only during optional replays after first completion. */
+  public skip(): boolean {
+    if (this.compulsory) return false;
     this.skipped = true;
+    return true;
   }
 
+  /** Opens an optional replay from Settings without locking the player back into mandatory mode. */
   public reset(): void {
     this.completed = false;
     this.skipped = false;
+    this.compulsory = false;
     this.currentStepIndex = 0;
     this.lastCompletedStepLabel = null;
   }

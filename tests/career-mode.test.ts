@@ -361,17 +361,21 @@ describe('Distinct stage geography, open-water placement, gate clearances, and d
       });
 
       const climb = mk();
+      const fastStraight = mk();
       const level = mk();
-      expect(climb.player.vfx.mach).toBeLessThan(0.35);
-      expect(climb.player.aglMeters).toBeLessThan(60);
+      const startZ = climb.player.position.z;
+      // Stationary runway / carrier start before applying throttle.
+      expect(climb.player.vfx.mach).toBe(0);
+      expect(climb.player.aglMeters).toBe(0);
       for (let i = 0; i < 420; i++) {
-        climb.stepFixed({ seq: i + 1, pitch: 0.9, roll: -0.6, yaw: 0.8, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
-        level.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 0.65, afterburner: false }, FIXED_DT_SEC);
+        climb.stepFixed({ seq: i + 1, pitch: 0.32, roll: -0.45, yaw: 0.65, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
+        fastStraight.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
+        level.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 0.45, afterburner: false }, FIXED_DT_SEC);
       }
       expect(climb.player.position.y).toBeGreaterThan(level.player.position.y + 8);
       expect(Math.abs(climb.player.position.x - level.player.position.x)).toBeGreaterThan(50);
-      expect(Math.abs(climb.player.position.z)).toBeGreaterThan(Math.abs(level.player.position.z));
-      expect(climb.player.vfx.mach).toBeGreaterThan(level.player.vfx.mach);
+      expect(startZ - fastStraight.player.position.z).toBeGreaterThan(startZ - level.player.position.z + 40);
+      expect(fastStraight.player.vfx.mach).toBeGreaterThan(level.player.vfx.mach);
       const q = climb.player.orientation;
       expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 4);
     }

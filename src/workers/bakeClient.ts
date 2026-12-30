@@ -63,6 +63,7 @@ export class WorldBakeClient {
     readonly biome?: WorldBiome | undefined;
     readonly erosion?: HydraulicErosionParams | undefined;
     readonly airbasePlateau?: AirbasePlateauSpec | undefined;
+    readonly departurePlateau?: AirbasePlateauSpec | undefined;
   }): Promise<TerrainBakeResult> {
     if (!this.worker) {
       const sync = generateErodedTerrainChunk(options);
@@ -82,6 +83,7 @@ export class WorldBakeClient {
       biome: options.biome,
       erosion: options.erosion,
       airbasePlateau: options.airbasePlateau,
+      departurePlateau: options.departurePlateau,
     };
     return new Promise((resolve) => {
       this.pending.set(requestId, (resp) => {

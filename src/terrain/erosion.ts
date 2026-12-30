@@ -364,6 +364,14 @@ export function generateErodedTerrainChunk(options: {
     readonly blendMarginMeters: number;
     readonly heightMeters: number;
   } | undefined;
+  readonly departurePlateau?: {
+    readonly centerX: number;
+    readonly centerZ: number;
+    readonly halfWidthMeters: number;
+    readonly halfDepthMeters: number;
+    readonly blendMarginMeters: number;
+    readonly heightMeters: number;
+  } | undefined;
 }): ErodedTerrainResult {
   const biome = options.biome ?? 'canyon';
   const size = Math.max(16, Math.min(512, Math.floor(options.size)));
@@ -487,6 +495,13 @@ export function generateErodedTerrainChunk(options: {
 
   if (options.airbasePlateau) {
     const p = options.airbasePlateau;
+    flattenAirbasePlateau(
+      heights, size, options.worldExtentMeters, originX, originZ,
+      p.centerX, p.centerZ, p.halfWidthMeters, p.halfDepthMeters, p.blendMarginMeters, p.heightMeters,
+    );
+  }
+  if (options.departurePlateau) {
+    const p = options.departurePlateau;
     flattenAirbasePlateau(
       heights, size, options.worldExtentMeters, originX, originZ,
       p.centerX, p.centerZ, p.halfWidthMeters, p.halfDepthMeters, p.blendMarginMeters, p.heightMeters,

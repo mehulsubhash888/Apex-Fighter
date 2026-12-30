@@ -113,6 +113,38 @@ export class ParticlePool {
     );
   }
 
+  /** Lightweight sea-foam ripple, bubbles, and steam ring for sinking ships/rigs (zero fluid sim). */
+  public spawnWaterSinkPuff(pos: Vec3Tuple, scale = 1.0): void {
+    for (let i = 0; i < 4; i++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const r = this.rng.range(10, 42) * scale;
+      this.push(
+        pos[0] + Math.cos(a) * r,
+        pos[1] + 2.5,
+        pos[2] + Math.sin(a) * r,
+        Math.cos(a) * this.rng.range(6, 18),
+        this.rng.range(4, 16),
+        Math.sin(a) * this.rng.range(6, 18),
+        this.rng.range(14, 24) * scale,
+        22 * scale,
+        this.rng.range(1.1, 2.0),
+        0.72, 0.90, 0.98, 0.58,
+      );
+    }
+    this.push(
+      pos[0] + this.rng.range(-12, 12) * scale,
+      pos[1] + 6,
+      pos[2] + this.rng.range(-12, 12) * scale,
+      this.rng.range(-6, 6),
+      this.rng.range(14, 28),
+      this.rng.range(-6, 6),
+      this.rng.range(24, 38) * scale,
+      28 * scale,
+      this.rng.range(1.8, 3.0),
+      0.42, 0.46, 0.52, 0.55,
+    );
+  }
+
   public spawnFlares(pos: Vec3Tuple): void {
     for (let i = 0; i < 12; i++) {
       const side = i % 2 === 0 ? -1 : 1;

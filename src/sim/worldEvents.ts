@@ -56,7 +56,8 @@ export type WorldEventKind =
   | 'gate-pass'
   | 'sonic-boom'
   | 'warning-missile'
-  | 'player-hit';
+  | 'player-hit'
+  | 'water-sink';
 
 export interface WorldEvent {
   readonly kind: WorldEventKind;
@@ -86,6 +87,10 @@ export interface GroundTarget {
   burning: boolean;
   smokeTimer: number;
   aaCooldownSec: number;
+  /** 0 = floating upright; 0..1 = tilting and sinking below waterline; 1 = removed. */
+  sinkProgress?: number | undefined;
+  sinkTiltDir?: 1 | -1 | undefined;
+  sunkRemoved?: boolean | undefined;
 }
 
 export interface TracerBolt {

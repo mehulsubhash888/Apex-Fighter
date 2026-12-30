@@ -48,7 +48,14 @@ export function resolveInitialAutoAccel(stored: string | null | undefined): bool
 export function resetAfterburnerControl(
   state: AfterburnerControlState,
   initialThrottle: number,
+  allowStationary = false,
 ): void {
+  if (allowStationary) {
+    state.throttle = clamp(initialThrottle, 0, 1);
+    state.afterburner = state.throttle > 0.55;
+    state.afterburnerOverride = null;
+    return;
+  }
   state.throttle = clamp(initialThrottle, 0.22, 1);
   state.afterburner = true;
   state.afterburnerOverride = null;
@@ -72,15 +79,17 @@ export function stepAfterburnerControl(
     readonly brakeHeld: boolean;
     readonly autoAccel: boolean;
     readonly dtSec: number;
+    readonly allowZeroThrottle?: boolean | undefined;
   },
 ): void {
   const dt = clamp(params.dtSec, 0, 0.1);
+  const minThr = params.allowZeroThrottle ? 0 : 0.22;
   if (params.boostHeld) {
     state.throttle = Math.min(1, state.throttle + 0.68 * dt);
     state.afterburnerOverride = null;
-    state.afterburner = true;
+    state.afterburner = state.throttle > 0.55;
   } else if (params.brakeHeld) {
-    state.throttle = Math.max(0.22, state.throttle - 0.68 * dt);
+    state.throttle = Math.max(minThr, state.throttle - 0.68 * dt);
     if (state.throttle < 0.62) {
       state.afterburner = false;
       if (state.afterburnerOverride === true) state.afterburnerOverride = null;

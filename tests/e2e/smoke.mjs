@@ -118,13 +118,25 @@ try {
   await page.waitForTimeout(1600);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
-  await page.click('#play-btn');
-  await page.waitForTimeout(300);
-  // New paused/dimmed step-by-step tutorial opens on first flight; verify Skip resumes live play.
+  // First-time players auto-enter the compulsory paused/dimmed tutorial (SKIP hidden).
+  const tutNext = page.locator('#tutorial-next-btn');
   const tutSkip = page.locator('#tutorial-skip-btn');
-  if (await tutSkip.isVisible()) {
-    await tutSkip.click();
+  if (await tutNext.isVisible()) {
+    if (await tutSkip.isVisible()) {
+      throw new Error('Compulsory first-time tutorial must hide #tutorial-skip-btn');
+    }
+    for (let s = 0; s < 5; s++) {
+      await tutNext.click();
+      await page.waitForTimeout(140);
+    }
     await page.waitForTimeout(200);
+  } else {
+    await page.click('#play-btn');
+    await page.waitForTimeout(300);
+    if (await tutSkip.isVisible()) {
+      await tutSkip.click();
+      await page.waitForTimeout(200);
+    }
   }
   await page.waitForTimeout(300);
   await page.keyboard.press('F3');

@@ -26,6 +26,7 @@ export interface TerrainBakeRequest {
   readonly biome?: WorldBiome | undefined;
   readonly erosion?: HydraulicErosionParams | undefined;
   readonly airbasePlateau?: AirbasePlateauSpec | undefined;
+  readonly departurePlateau?: AirbasePlateauSpec | undefined;
 }
 
 export interface WfcBakeRequest {
@@ -82,6 +83,7 @@ workerScope.onmessage = (ev: MessageEvent<BakeWorkerRequest>) => {
       biome: req.biome,
       erosion: req.erosion,
       airbasePlateau: req.airbasePlateau,
+      departurePlateau: req.departurePlateau,
     });
     const response: TerrainBakeResponse = {
       kind: 'terrain-baked',

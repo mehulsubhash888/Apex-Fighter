@@ -104,6 +104,13 @@ const STAGE_SCENIC_CARRIER_FLEET: readonly GroundTarget[] = [
   { id: 'scenic-ddg-r', kind: 'destroyer', position: [400, 90, -490], headingRad: -0.14, speedMps: 0, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
 ];
 
+/** Stage 4 Lv 31 carrier launch puts the full-size carrier deck directly under the stationary jet! */
+const STAGE_4_DEPARTURE_CARRIER_FLEET: readonly GroundTarget[] = [
+  { id: 'dep-carrier', kind: 'carrier', position: [0, 90, 620], headingRad: 0.0, speedMps: 0, hitRadiusMeters: 92, health: 245, maxHealth: 245, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+  { id: 'dep-ddg-l', kind: 'destroyer', position: [-360, 90, 140], headingRad: 0.12, speedMps: 0, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+  { id: 'dep-ddg-r', kind: 'destroyer', position: [380, 90, 180], headingRad: -0.14, speedMps: 0, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+];
+
 /** Bounded in-memory cache (max 2 entries) so advancing Lv 1..10 inside a stage is instant without growing memory. */
 const stageTerrainCache = new Map<string, TerrainBakeResult>();
 function getCachedStageTerrain(key: string): TerrainBakeResult | null {
@@ -210,6 +217,16 @@ async function buildSortie(
       blendMarginMeters: 150,
       heightMeters: airbaseH,
     },
+    departurePlateau: !isOcean && stage
+      ? {
+          centerX: 0,
+          centerZ: 570,
+          halfWidthMeters: 65,
+          halfDepthMeters: 230,
+          blendMarginMeters: 140,
+          heightMeters: 108,
+        }
+      : undefined,
   });
   if (!isQuickPlayPackBiome && !cachedStageTerrain) {
     storeCachedStageTerrain(stageCacheKey, terrain);
@@ -273,6 +290,8 @@ async function buildSortie(
     terrain.meta,
     wfcManifest,
     terrainHeightAt,
+    undefined,
+    world.departureSurface,
   );
   if (renderer) renderer.quality = quality;
 
@@ -325,6 +344,7 @@ async function boot(): Promise<void> {
   const tutorialDots = document.getElementById('tutorial-dots');
   const tutorialText = document.getElementById('tutorial-text');
   const tutorialTip = document.getElementById('tutorial-tip');
+  const tutorialInputSwitchBtn = document.getElementById('tutorial-input-switch');
   const tutorialNextBtn = document.getElementById('tutorial-next-btn');
   const tutorialSkipBtn = document.getElementById('tutorial-skip-btn');
   const tutorialOpenBtn = document.getElementById('tutorial-open-btn');
@@ -769,7 +789,7 @@ async function boot(): Promise<void> {
     seedVisuals(active);
     sortieCounter += 1;
     scoreTracker = new SortieScoreTracker(`career-${Date.now()}-${sortieCounter}`, lvl.id);
-    resetAfterburnerControl(abControl, active.world.player.throttle);
+    resetAfterburnerControl(abControl, active.world.player.throttle, active.world.departureActive);
     isPlaying = true;
     isPaused = false;
     cameraMode = preferredCam;
@@ -1068,7 +1088,13 @@ async function boot(): Promise<void> {
         tutorialNextBtn.style.display = 'inline-block';
         tutorialNextBtn.textContent = tutorial.isLastStep ? 'PLAY' : 'NEXT';
       }
-      if (tutorialSkipBtn) tutorialSkipBtn.textContent = 'SKIP';
+      if (tutorialSkipBtn) {
+        tutorialSkipBtn.textContent = 'SKIP';
+        tutorialSkipBtn.style.display = tutorial.canSkip ? 'inline-block' : 'none';
+      }
+      if (tutorialInputSwitchBtn) {
+        tutorialInputSwitchBtn.textContent = inputMode === 'touch' ? 'TOUCH → KB' : 'KB → TOUCH';
+      }
       for (const id of step.spotlightIds) document.getElementById(id)?.classList.add('tut-spotlight');
       if (step.id === 'steer' && inputMode === 'touch') document.getElementById('touch-stick')?.classList.add('tut-spotlight');
     }
@@ -1107,8 +1133,7 @@ async function boot(): Promise<void> {
     if (tutToastTimerSec > 0) {
       tutToastTimerSec = 0;
       tutToastText = '';
-    } else {
-      tutorial.skip();
+    } else if (tutorial.skip()) {
       metaRepo.updateTutorial(tutorial.completed, tutorial.skipped, tutorial.currentStepIndex);
     }
     syncTutorialUi();
@@ -1321,7 +1346,7 @@ async function boot(): Promise<void> {
     scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
     seedVisuals(active);
     syncTutorialUi();
-    resetAfterburnerControl(abControl, active.world.player.throttle);
+    resetAfterburnerControl(abControl, active.world.player.throttle, active.world.departureActive);
     crashModalShown = false;
     victoryModalShown = false;
     cameraMode = preferredCam;
@@ -1352,7 +1377,7 @@ async function boot(): Promise<void> {
     sortieCounter += 1;
     scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
     seedVisuals(active);
-    resetAfterburnerControl(abControl, active.world.player.throttle);
+    resetAfterburnerControl(abControl, active.world.player.throttle, active.world.departureActive);
     crashModalShown = false;
     victoryModalShown = false;
     hudChrome?.classList.add('hidden');
@@ -1616,8 +1641,13 @@ async function boot(): Promise<void> {
   });
   tutorialPill?.addEventListener('click', (e) => {
     if (tutorialSkipBtn && e.target instanceof Node && tutorialSkipBtn.contains(e.target)) return;
+    if (tutorialInputSwitchBtn && e.target instanceof Node && tutorialInputSwitchBtn.contains(e.target)) return;
     e.stopPropagation();
     advanceTutorialStep();
+  });
+  tutorialInputSwitchBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleInputMode();
   });
   tutorialNextBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1632,7 +1662,11 @@ async function boot(): Promise<void> {
     e.stopPropagation();
   });
   resetTutBtn?.addEventListener('click', () => {
-    tutorial.reset();
+    if (tutorial.compulsory) {
+      tutorial.currentStepIndex = 0;
+    } else {
+      tutorial.reset();
+    }
     metaRepo.resetTutorial();
     tutToastText = '';
     tutToastTimerSec = 0;
@@ -1902,6 +1936,7 @@ async function boot(): Promise<void> {
           brakeHeld,
           autoAccel,
           dtSec: clampedFrameDt,
+          allowZeroThrottle: world.departureActive,
         });
         if (keys.has('KeyT')) world.advanceTimeOfDay(clampedFrameDt * 2.5);
         if (cannonHeld) {
@@ -1927,11 +1962,19 @@ async function boot(): Promise<void> {
           rollCmd = -sideDir;
         }
       } else if (!isPlaying || world.missionComplete) {
-        pitchCmd = Math.sin(world.simTimeSec * 0.35) * 0.05;
-        rollCmd = Math.sin(world.simTimeSec * 0.22) * 0.16;
-        yawCmd = 0;
-        abControl.throttle = 0.85;
-        abControl.afterburner = true;
+        if (!isPlaying && world.departureActive) {
+          pitchCmd = 0;
+          rollCmd = 0;
+          yawCmd = 0;
+          abControl.throttle = 0;
+          abControl.afterburner = false;
+        } else {
+          pitchCmd = Math.sin(world.simTimeSec * 0.35) * 0.05;
+          rollCmd = Math.sin(world.simTimeSec * 0.22) * 0.16;
+          yawCmd = 0;
+          abControl.throttle = 0.85;
+          abControl.afterburner = true;
+        }
       }
 
       const input: PilotInput = {
@@ -1988,6 +2031,7 @@ async function boot(): Promise<void> {
             platform.gameplayStop();
             break;
           case 'flare-pop': particles.spawnFlares(ev.position); break;
+          case 'water-sink': particles.spawnWaterSinkPuff(ev.position, ev.intensity); break;
           case 'gate-pass': audio.playGateChime(); break;
           case 'sonic-boom': audio.playBoomThump(); break;
           case 'player-hit': audio.playPlayerHit(); break;
@@ -1999,7 +2043,7 @@ async function boot(): Promise<void> {
       if (smokePulseTimer <= 0) {
         smokePulseTimer = 0.18;
         for (const gt of world.groundTargets) {
-          if (gt.burning || !gt.alive) {
+          if (!gt.sunkRemoved && (gt.burning || (!gt.alive && (gt.sinkProgress ?? 0) < 0.72))) {
             particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.3 : gt.kind === 'carrier' ? 1.4 : 0.9);
           }
         }
@@ -2244,6 +2288,7 @@ async function boot(): Promise<void> {
         active.wfcManifest,
         active.terrainHeightAt,
         prevBackend === 'webgpu' ? { tryWebGpu: async () => null } : undefined,
+        active.world.departureSurface,
       ).then((r) => {
         if (r) r.quality = quality;
         active = { ...active, renderer: r };
@@ -2252,9 +2297,9 @@ async function boot(): Promise<void> {
     }
 
     if (!loadingSortie && active.renderer) {
-      // Stage 4 Carrier Zone keeps the iconic Carrier Strike Group visible even on low-target/departure levels!
+      // Stage 4 Carrier Zone keeps the Carrier Strike Group visible; Lv 31 places the carrier deck under the jet!
       const renderTargetsForGpu = activeCareerLevel?.stageNumber === 4 && renderGroundTargets.length === 0
-        ? STAGE_SCENIC_CARRIER_FLEET
+        ? (activeCareerLevel.departureKind === 'carrier-deck' ? STAGE_4_DEPARTURE_CARRIER_FLEET : STAGE_SCENIC_CARRIER_FLEET)
         : renderGroundTargets;
       active.renderer.render(
         snapshot, active.terrain.meta, vortexPools,
@@ -2283,7 +2328,7 @@ async function boot(): Promise<void> {
     const obj = world.getMissionObjective();
     const netStats = active.loopback.getStats();
     const depStatus = isPlaying && !isPaused && world.player.alive && !world.missionComplete
-      ? world.getDepartureStatus()
+      ? world.getDepartureStatus(inputMode === 'touch')
       : null;
     const canSkipDep = Boolean(depStatus && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId));
     skipDepartureBtn?.classList.toggle('hidden', !canSkipDep);
@@ -2349,6 +2394,9 @@ async function boot(): Promise<void> {
     });
     requestAnimationFrame(frame);
   };
+  if (tutorial.compulsory && tutorial.isActive) {
+    startPlay();
+  }
   requestAnimationFrame(frame);
 }
 

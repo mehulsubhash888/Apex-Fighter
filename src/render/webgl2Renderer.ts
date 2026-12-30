@@ -2,6 +2,7 @@ import { QUALITY_TIER_BUDGETS } from '../../shared/QualityTier';
 import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { quatRotateVec3Into, type MutableVec3 } from '../math/quat';
+import type { DepartureSurfaceSpec } from '../sim/world';
 import { LIVERY_PRESETS } from '../sim/worldEvents';
 import { buildGeometryClipmapMesh, packTerrainFieldTexture } from './clipmapMesh';
 import { getCachedBakedBrdfLut, getCachedBakedIblMips } from './bakedPackLoader';
@@ -208,6 +209,7 @@ export function tryCreateApexWebGl2Renderer(
   initialMeta: TerrainChunkMeta,
   initialManifest: WfcSeedManifest,
   terrainHeightAt: (x: number, z: number) => number,
+  departureSurface?: DepartureSurfaceSpec | null,
 ): ApexRenderer | null {
   let gl: WebGL2RenderingContext | null = null;
   try {
@@ -342,7 +344,7 @@ export function tryCreateApexWebGl2Renderer(
     }
 
     const fleetBufs = createPackedFleetBuffers();
-    const initBldg = buildBuildingInstances(initialManifest, terrainHeightAt);
+    const initBldg = buildBuildingInstances(initialManifest, terrainHeightAt, departureSurface);
     const bldgGpu = uploadInstancedMesh(glCtx, buildUnitBuildingBox(), initBldg.data, 12, false);
     const carrierGpu = uploadInstancedMesh(glCtx, buildCarrierMesh(), fleetBufs.carrierInstData.byteLength, 12, true);
     const ddgGpu = uploadInstancedMesh(glCtx, buildDestroyerMesh(), fleetBufs.ddgInstData.byteLength, 12, true);
@@ -588,6 +590,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(bldgProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
           glCtx.uniform4f(bldgProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
           glCtx.uniform4f(bldgProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, stageStyle, interiorParallax);
+          glCtx.uniform1f(bldgProg.loc('uIsShip'), 0.0);
           glCtx.uniform1f(bldgProg.loc('uToneMapInline'), inlineToneMap);
           glCtx.activeTexture(glCtx.TEXTURE0); glCtx.bindTexture(glCtx.TEXTURE_2D, envTex); glCtx.uniform1i(bldgProg.loc('uEnvTex'), 0);
           glCtx.activeTexture(glCtx.TEXTURE1); glCtx.bindTexture(glCtx.TEXTURE_2D, buildingTex); glCtx.uniform1i(bldgProg.loc('uBuildingTex'), 1);
@@ -605,6 +608,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(shipProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
           glCtx.uniform4f(shipProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
           glCtx.uniform4f(shipProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, stageStyle, interiorParallax);
+          glCtx.uniform1f(shipProg.loc('uIsShip'), 1.0);
           glCtx.uniform1f(shipProg.loc('uToneMapInline'), inlineToneMap);
           glCtx.activeTexture(glCtx.TEXTURE0); glCtx.bindTexture(glCtx.TEXTURE_2D, envTex); glCtx.uniform1i(shipProg.loc('uEnvTex'), 0);
           glCtx.activeTexture(glCtx.TEXTURE1); glCtx.bindTexture(glCtx.TEXTURE_2D, buildingTex); glCtx.uniform1i(shipProg.loc('uBuildingTex'), 1);
