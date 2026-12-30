@@ -1,3 +1,4 @@
+import { inject } from '@vercel/analytics';
 import type { CareerLevelSpec, StageId } from '../shared/CareerContracts';
 import type { QualityTier } from '../shared/QualityTier';
 import { JetAudioEngine } from './audio/jetAudio';
@@ -2538,5 +2539,8 @@ async function boot(): Promise<void> {
   }
   requestAnimationFrame(frame);
 }
+
+// Initialize Vercel Analytics
+inject();
 
 void boot();
