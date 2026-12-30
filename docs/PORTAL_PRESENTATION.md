@@ -1,6 +1,6 @@
 # Apex-Fighter — Portal Presentation Plan (Poki & CrazyGames)
 
-This file is kept **separate from runtime build folders** (`dist/`, `dist-poki/`, `dist-crazygames/`, `public/`). No builds or assets have been uploaded or submitted to any portal.
+This file is kept **separate from runtime build folders** (`dist/`, `dist-poki/`, `dist-crazygames/`, `public/`). Ready-to-upload submission files, store copy, preview video shot list, and captured gameplay cover images live in [portal-submission/](../portal-submission/README.md). No builds or assets have been uploaded or submitted to any portal.
 
 ---
 

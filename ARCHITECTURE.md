@@ -29,7 +29,7 @@ Original browser-playable 3D air combat game with fast arcade-sim sorties, dogfi
 - `npm run build:poki` → `dist-poki/` (injects `https://game-cdn.poki.com/scripts/v2/poki-sdk.js`).
 - `npm run build:crazygames` → `dist-crazygames/` (injects `https://sdk.crazygames.com/crazygames-sdk-v3.js`).
 - `npm run bake:packs` → regenerates `public/packs/`.
-- `npm run package:portals` → builds & zips `apex-fighter-standalone.zip`, `apex-fighter-poki.zip`, and `apex-fighter-crazygames.zip` with `base: './'`, POSIX `/` entry paths, `index.html` at root, and compliance assertions.
+- `npm run package:portals` → builds & zips `portal-submission/builds/apex-fighter-{standalone,poki,crazygames}.zip` with `base: './'`, POSIX `/` entry paths, `index.html` at root, `<= 1,500` files, `<= 20 MB` mobile cap, and compliance assertions.
 
 ## 4. Phase Status
 1. **Phase 1 — Foundation, Contracts & Aircraft Overhaul (Complete):** Rules, skills, `shared/` contracts, `src/platform/` boundary, Phase 1 sculpted aircraft models/materials (`bf0d087`), Phase 1.1 continuous amber-orange/blue exhaust flame (`acbc8f1`).

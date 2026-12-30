@@ -2,6 +2,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+const outRoot = path.resolve('portal-submission', 'builds');
+fs.mkdirSync(outRoot, { recursive: true });
+const viteBin = path.resolve('node_modules', 'vite', 'bin', 'vite.js');
+const MAX_MOBILE_INITIAL_BYTES = 20 * 1024 * 1024;
+const MAX_FILE_COUNT = 1500;
+
 const targets = [
   { mode: 'production', outDir: 'dist', zipName: 'apex-fighter-standalone.zip', expectSdk: null },
   { mode: 'poki', outDir: 'dist-poki', zipName: 'apex-fighter-poki.zip', expectSdk: 'https://game-cdn.poki.com/scripts/v2/poki-sdk.js' },
@@ -44,23 +50,35 @@ function zipDirectoryPosix(srcDir, zipPath) {
   }
 }
 
-function countFiles(dir) {
-  let n = 0;
+function countAndSizeFiles(dir) {
+  let count = 0;
+  let totalBytes = 0;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) n += countFiles(full);
-    else n += 1;
+    if (entry.isDirectory()) {
+      const sub = countAndSizeFiles(full);
+      count += sub.count;
+      totalBytes += sub.totalBytes;
+    } else {
+      count += 1;
+      totalBytes += fs.statSync(full).size;
+    }
   }
-  return n;
+  return { count, totalBytes };
 }
 
 for (const t of targets) {
   const args = t.mode === 'production' ? ['build'] : ['build', '--mode', t.mode];
-  console.log(`\n==> Building ${t.zipName} (vite ${args.join(' ')})`);
-  execFileSync('npx', ['vite', ...args], { stdio: 'inherit', shell: process.platform === 'win32' });
+  const zipPath = path.join(outRoot, t.zipName);
+  console.log(`\n==> Building ${path.relative(process.cwd(), zipPath)} (vite ${args.join(' ')})`);
+  execFileSync(process.execPath, [viteBin, ...args], { stdio: 'inherit' });
   assertHtmlCompliance(path.join(t.outDir, 'index.html'), t);
-  zipDirectoryPosix(t.outDir, t.zipName);
-  const stat = fs.statSync(t.zipName);
-  const files = countFiles(t.outDir);
-  console.log(`PASS ${t.zipName}: ${stat.size} bytes (${(stat.size / 1024).toFixed(1)} KiB), ${files} files`);
+  const { count, totalBytes } = countAndSizeFiles(t.outDir);
+  if (count > MAX_FILE_COUNT) throw new Error(`${t.outDir} exceeds ${MAX_FILE_COUNT} files (${count})`);
+  if (totalBytes > MAX_MOBILE_INITIAL_BYTES) {
+    throw new Error(`${t.outDir} raw size ${totalBytes} exceeds mobile 20 MB budget`);
+  }
+  zipDirectoryPosix(t.outDir, zipPath);
+  const stat = fs.statSync(zipPath);
+  console.log(`PASS ${path.relative(process.cwd(), zipPath)}: ${stat.size} bytes (${(stat.size / 1024).toFixed(1)} KiB zip, ${(totalBytes / 1024).toFixed(1)} KiB raw), ${count} files`);
 }

@@ -1,50 +1,68 @@
-# Apex-Fighter — Playtest Guide & Checklist
+# Apex-Fighter — Playtest Guide & Volunteer Checklist
 
-This guide helps you collect honest feedback from real players on real phones and laptops without adding any analytics trackers or collecting personal information.
+Use this guide to run a real playtest with **5–10 volunteer testers** across everyday laptops and phones before submitting to Poki or CrazyGames.
 
----
-
-## Optional Player Feedback Questionnaire
-
-Share these 6 short questions after a player finishes 1–2 sorties:
-
-1. **Smoothness:** Did the game feel smooth the whole time, or did it stutter or pause? *(If it stuttered, when? Loading, flying low, turning, explosions, or switching missions?)*
-2. **First 30 seconds:** Did you understand what to do as soon as you hit **LAUNCH SORTIE**?
-3. **Controls:** Which controls felt easy, and which felt confusing or awkward? *(Keyboard or touch?)*
-4. **Clarity & readability:** Was any text, target marker, warning, or button hard to read or hard to tap?
-5. **Enjoyment:** Which moment felt the most exciting?
-6. **Stopping point:** When (if ever) did you feel like stopping or losing interest, and why?
-
-*Optional note:* Ask for device type and browser name only (e.g., "Android Chrome" or "Windows Edge"). Do **not** ask for names, emails, or account details unless someone chooses to email `support.apexfighter@gmail.com`.
+> **Honest status:** Zero volunteer playtests have been collected yet. Never invent feedback, player counts, or FPS numbers.
 
 ---
 
-## Physical Device Testing Checklist
+## 1. How to Share a Playable Test Build Safely
 
-Test on at least one laptop/desktop and one landscape smartphone or tablet where available.
+Pick whichever free option is easiest for you (never share your source code secrets or paid keys — the standalone build has **none**):
 
-| Check | Desktop (Keyboard) | Phone / Tablet (Touch) | Notes |
-| :--- | :---: | :---: | :--- |
-| Loads quickly with no blank screen | ☐ | ☐ | Note rough load time & browser |
-| `M1: OCEAN STRIKE` feels clear in first 30 s | ☐ | ☐ | Opening cue & top objective bar readable |
-| Paused green tutorial dims screen, shows 1 step at a time | ☐ | ☐ | Test clicking panel, `NEXT`, `SKIP`, Replay |
-| Keyboard input does not leak during tutorial | ☐ | — | Press `Space`, `J`, `W/A/S/D` while paused |
-| `AUTO-ACCEL` starts **OFF** for a new player | ☐ | ☐ | Toggle ON and verify saved across reload |
-| Moving speed & altitude tapes read clearly | ☐ | ☐ | Check fixed arrows stay stationary |
-| `F` key toggles afterburner ON/OFF reliably | ☐ | — | Check even when `AUTO-ACCEL: ON` |
-| Touch stick & weapon buttons feel thumb-friendly | — | ☐ | Test `TOUCH HEIGHT` Low / Mid / High |
-| Releasing/cancelling touch never sticks a button | — | ☐ | Swipe finger off button & release |
-| Portrait orientation shows Rotate message (touch mode) | — | ☐ | Landscape restores game cleanly |
-| `SETTINGS` text size (`LARGE`), reduced motion & mute | ☐ | ☐ | Check across reload |
-| `AUTO QUALITY` drops smoothly only on slow hardware | ☐ | ☐ | Confirm manual pick locks quality |
-| `M1`–`M4` feel distinct & progression unlocks properly | ☐ | ☐ | Check `NEW RECORD`, stars & credit breakdown |
-| `CONTACT US` opens email link & `COPY EMAIL` works | ☐ | ☐ | Shows only `support.apexfighter@gmail.com` |
-| Pause & Hangar fit comfortably without clipped buttons | ☐ | ☐ | Especially small landscape phone (`~800×450`) |
-| Sound feels comfortable & mutes cleanly (with real speakers) | ☐ | ☐ | Automated tests run muted only |
+1. **Same Wi-Fi / home test (fastest):**
+   - Run `npm run dev -- --host` in `D:\Game` and share the local `http://192.168.x.x:5173/` address printed in the terminal with phones/laptops on the same Wi-Fi.
+2. **Send a zip (`apex-fighter-standalone.zip`):**
+   - Run `npm run package:portals` and share `portal-submission/builds/apex-fighter-standalone.zip`.
+   - Note: opening `index.html` directly via `file://` restricts ES modules/Workers in modern browsers; tell desktop testers to use a tiny local server (`npx serve .` or VS Code Live Server) inside the unzipped folder.
+3. **Private preview link (best for 5–10 remote testers):**
+   - Upload **only** the `dist/` folder (built via `npm run build`, zero portal SDKs, zero analytics) to a free static host such as **GitHub Pages**, **Cloudflare Pages**, or **Netlify Drop** with an unlisted/preview URL.
+   - Wait to add any ad SDK until you upload to Poki Inspector or CrazyGames QA.
+
+*Safety note:* `dist/` makes zero external network requests, collects zero personal info, and keeps saved progress strictly inside each tester's browser `localStorage`.
 
 ---
 
-## Notes on Measurement
+## 2. Volunteer Tester Checklist (5–10 Testers)
 
-- Real player feedback has **not** been collected yet. Do not invent retention figures, scores, or completion rates.
-- Before adding any online telemetry, confirm privacy terms and portal SDK policies for CrazyGames and Poki.
+Aim for a mix of devices: at least **2 laptops** (integrated GPU / Chromebook if possible), **1 gaming PC**, **2 Android phones**, and **1–2 iPhone/iPad Safari** testers.
+
+Give each tester these **6 simple actions** without coaching them:
+
+| # | Task | Pass / Issue? |
+| :-: | :--- | :---: |
+| 1 | Open the link — does the loading bar finish quickly and feel clear? | ☐ Pass ☐ Issue |
+| 2 | Tap **LAUNCH SORTIE** — do you immediately understand what to do? | ☐ Pass ☐ Issue |
+| 3 | Complete or skip the green paused tutorial (try clicking/tapping `NEXT` and pressing keys). | ☐ Pass ☐ Issue |
+| 4 | Fly for ~2 minutes in **M1: Ocean Strike** (try turning, climbing, speeding up/down, cannon, missiles, flares). | ☐ Pass ☐ Issue |
+| 5 | Open **Settings** — try Audio Volume, **Text Size: Large**, and (on phone) **Touch Height**. | ☐ Pass ☐ Issue |
+| 6 | Open **Contact Us** — verify it displays `support.apexfighter@gmail.com` and **Copy Email** works. | ☐ Pass ☐ Issue |
+
+---
+
+## 3. Short Feedback Questionnaire (Copy & Send)
+
+1. **Device & browser:** *(e.g., Windows Edge, Android Chrome, iPhone Safari)*
+2. **Smoothness:** Did it feel smooth, or did it stutter/freeze? *(If it stuttered, when — loading, flying low, turning, explosions, or switching missions?)*
+3. **First 30 seconds:** Was the goal obvious right away?
+4. **Confusing controls:** Did any key or touch button feel awkward, hard to reach, or stuck?
+5. **Enjoyment:** What was the most fun moment? What felt boring or frustrating?
+6. **Readability:** Was any text, target marker, warning, or button hard to read on your screen?
+7. **Would you play again?** *(Yes / Maybe / No — and one sentence why!)*
+8. **Stopping point:** At what point did you feel like stopping?
+
+---
+
+## 4. Tracking Responses (Simple Template)
+
+Keep a small local note (do **not** commit tester names or emails to public GitHub):
+
+| Tester # | Device / Browser | Smooth? | Confusing Control? | Would Play Again? | Top Fix Needed |
+| :-: | :--- | :---: | :--- | :---: | :--- |
+| 1 | | | | | |
+| 2 | | | | | |
+| 3 | | | | | |
+| 4 | | | | | |
+| 5 | | | | | |
+
+Fix the **top 2–3 repeated issues** before recording final videos or uploading to Poki and CrazyGames.

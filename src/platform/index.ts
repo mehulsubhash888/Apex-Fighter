@@ -19,6 +19,7 @@ export {
   INTERSTITIAL_COOLDOWN_MS,
   normalizeDeviceType,
   resolveInitialInputMode,
+  shouldShowRewardedAdButton,
   shouldTriggerInterstitialAd,
 } from './types';
 

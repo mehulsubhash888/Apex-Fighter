@@ -78,6 +78,14 @@ export interface AdLifecycleHandlers {
 
 export const INTERSTITIAL_COOLDOWN_MS = 90_000;
 
+export function shouldShowRewardedAdButton(
+  target: PlatformTarget,
+  environment: PlatformEnvironment,
+): boolean {
+  if (target === 'standalone') return false;
+  return environment !== 'disabled' && environment !== 'unavailable';
+}
+
 export function shouldTriggerInterstitialAd(params: {
   readonly target: PlatformTarget;
   readonly environment: PlatformEnvironment;

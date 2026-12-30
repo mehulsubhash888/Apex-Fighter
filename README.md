@@ -29,12 +29,13 @@ Open the local URL printed by Vite in Chrome, Edge, Firefox, or Safari. Press `F
 - `npm run build` — standalone offline build in `dist/` (no portal SDK scripts or external requests).
 - `npm run build:poki` — Poki SDK v2 build in `dist-poki/`.
 - `npm run build:crazygames` — CrazyGames SDK v3 build in `dist-crazygames/`.
-- `npm run package:portals` — build and verify `apex-fighter-standalone.zip`, `apex-fighter-poki.zip`, and `apex-fighter-crazygames.zip`.
+- `npm run package:portals` — build and verify `portal-submission/builds/apex-fighter-{standalone,poki,crazygames}.zip` (relative paths, file count & 20 MB mobile cap).
 - `npm run test:e2e` — muted headless Edge WebGPU smoke test (`node tests/e2e/smoke.mjs`; also supports `--webgl2`, `--mock-poki`, and `--mock-crazygames`).
 
 ## Documentation
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — module boundaries, QualityTier matrix, portal build modes, and phase status.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — milestone log, verification notes, and limitations.
-- [docs/PLAYTEST_GUIDE.md](./docs/PLAYTEST_GUIDE.md) — optional player feedback questionnaire & device testing checklist.
+- [portal-submission/README.md](./portal-submission/README.md) — organized Poki & CrazyGames upload package (store copy, preview plan, real gameplay cover images, and build zip paths).
+- [docs/PLAYTEST_GUIDE.md](./docs/PLAYTEST_GUIDE.md) — volunteer tester checklist, safe test-build sharing options & questionnaire.
 - [docs/PORTAL_PRESENTATION.md](./docs/PORTAL_PRESENTATION.md) — store copy, Poki/CrazyGames media specs, thumbnail concepts & preview shot list.
 - [docs/MULTIPLAYER_PLAN.md](./docs/MULTIPLAYER_PLAN.md) — honest audit and plan for future online friend rooms & co-op.

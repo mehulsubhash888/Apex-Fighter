@@ -115,3 +115,17 @@ Local recovery tag: `checkpoint-pre-polish-pass` (`783924a`, preserving immediat
 - **Accessibility & Contact Us (`index.html`, `src/meta/settings.ts`, `src/main.ts`):** Added `TEXT SIZE: NORMAL / LARGE` (`ui-large-text`), crisp `:focus-visible` outlines, `>= 44 px` touch targets, `TOUCH HEIGHT: LOW / MID / HIGH` discrete offset, compact 4-col Settings layout at `800×450`, and replaced Contact Us with **only** `support.apexfighter@gmail.com` (`mailto:` link, `COPY EMAIL` with clipboard + fallback feedback, and `BACK` button — zero pending text, studio name, forms, or social links).
 - **Documentation (`docs/PLAYTEST_GUIDE.md`, `docs/PORTAL_PRESENTATION.md`, `docs/MULTIPLAYER_PLAN.md`, `README.md`, `ARCHITECTURE.md`):** Added optional playtest questionnaire + device checklist, Poki/CrazyGames store copy & media specs (kept outside runtime build folders), and honest future multiplayer plan with owner decisions.
 - **Note:** Real physical phones/tablets, native Safari/Firefox, audible speakers, live portal QA dashboards, and real player playtests remain untested/pending owner action.
+
+---
+
+## Release Preparation, Compliance Fixes & Portal Assets Pass
+Local recovery tag: `checkpoint-pre-release-prep` (`6fc0c9d`).
+- **Practical compliance fixes:**
+  - `src/platform/types.ts`, `src/platform/index.ts`, `src/main.ts`: added `shouldShowRewardedAdButton(target, environment)` so the optional `DOUBLE PAYOUT` ad button hides cleanly on `standalone`, CrazyGames Basic Launch (`environment: 'disabled'`), and blocked/unavailable SDKs.
+  - `index.html`, `src/main.ts`: added lightweight zero-asset `#boot-loader` progress screen dismissed on `loadingFinished()`, plus mobile gesture protections (`-webkit-touch-callout: none`, `overscroll-behavior: none`, `-webkit-tap-highlight-color: transparent`, and context-menu suppression on canvas/HUD/stick only).
+  - `scripts/package-portals.mjs`: switched Vite invocation to `process.execPath` + `node_modules/vite/bin/vite.js` (eliminating Node `[DEP0190]` warning), added explicit `<= 1,500`-file and `<= 20 MB` mobile raw-budget checks, and organized output zips directly under `portal-submission/builds/` (gitignored via `*.zip`).
+- **Separate portal submission package (`portal-submission/`):**
+  - `portal-submission/README.md`, `STORE_COPY.md`, `PREVIEW_PLAN.md` (store descriptions, feature list, controls, tags, video recording plans, and exact Poki/CrazyGames upload steps).
+  - Real HUD-free WebGPU gameplay captures & exact-dimension covers in `portal-submission/images/`: `crazygames-landscape-1920x1080.png`, `crazygames-portrait-800x1200.png`, `crazygames-square-800x800.png` (title only), `poki-square-1080x1080.png` (text-free), and `raw-m{1..4}-*.png`.
+- **Real playtesting guide (`docs/PLAYTEST_GUIDE.md`):** Updated with 3 safe sharing methods, 5–10 volunteer tester checklist, "would you play again?" questionnaire, and response tracker template.
+- **Note:** Zero portal submissions, purchases, or multiplayer deployments were performed. Real device testing, audible audio check, muted video recording on a dedicated GPU, and volunteer playtests remain pending owner action.

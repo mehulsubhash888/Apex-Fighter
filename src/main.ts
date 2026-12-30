@@ -26,7 +26,12 @@ import { MetaProfileRepository } from './meta/storageRepo';
 import { TUTORIAL_STEPS, TutorialController } from './meta/tutorial';
 import { LoopbackShardTransport, PredictionClient } from './net/predictionClient';
 import { SpatialShardServer } from './net/shardServer';
-import { createPlatformAdapter, shouldTriggerInterstitialAd, type InputMode } from './platform/index';
+import {
+  createPlatformAdapter,
+  shouldShowRewardedAdButton,
+  shouldTriggerInterstitialAd,
+  type InputMode,
+} from './platform/index';
 import { combineControlAxis, MultiPointerHoldSet, VirtualFlightStick } from './input/touchControls';
 import { preloadBakedLightingPacks, tryLoadBakedTerrainPack } from './render/bakedPackLoader';
 import { createTerrainHeightSampler } from './render/clipmapMesh';
@@ -321,9 +326,24 @@ async function boot(): Promise<void> {
   const touchStickEl = document.getElementById('touch-stick');
   const touchStickKnob = document.getElementById('touch-stick-knob');
 
+  const bootLoader = document.getElementById('boot-loader');
+  const bootFill = document.getElementById('boot-fill');
+  const bootStatus = document.getElementById('boot-status');
+  const setBootProgress = (pct: number, text: string) => {
+    if (bootFill) bootFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    if (bootStatus) bootStatus.textContent = text;
+  };
+  const dismissBootLoader = () => {
+    if (!bootLoader) return;
+    bootLoader.classList.add('done');
+    window.setTimeout(() => bootLoader.remove(), 320);
+  };
+
+  setBootProgress(15, 'Initializing platform…');
   const platform = createPlatformAdapter();
   await platform.init();
   platform.loadingStart();
+  setBootProgress(38, 'Loading lighting packs…');
   await preloadBakedLightingPacks();
   const baker = new WorldBakeClient();
   const audio = new JetAudioEngine();
@@ -366,6 +386,7 @@ async function boot(): Promise<void> {
   audio.setMasterVolume(initialSettings.volume);
   audio.muted = initialSettings.muted;
 
+  setBootProgress(62, 'Building terrain & aircraft…');
   let quality: QualityTier = initialSettings.quality;
   let autoQuality: boolean = initialSettings.autoQuality;
   let uiTextSize: UiTextSize = initialSettings.uiTextSize;
@@ -398,7 +419,9 @@ async function boot(): Promise<void> {
     }
   };
   seedVisuals(active);
+  setBootProgress(100, 'Ready for launch');
   platform.loadingFinished();
+  dismissBootLoader();
 
   let isPlaying = false;
   let isPaused = false;
@@ -468,6 +491,10 @@ async function boot(): Promise<void> {
     releaseAllTouchControls();
     keys.clear();
   });
+  const suppressContextMenu = (e: Event) => e.preventDefault();
+  gpuCanvas.addEventListener('contextmenu', suppressContextMenu);
+  hudChrome?.addEventListener('contextmenu', suppressContextMenu);
+  touchStickEl?.addEventListener('contextmenu', suppressContextMenu);
 
   const keys = new Set<string>();
   const touchStick = new VirtualFlightStick(0.12);
@@ -1733,7 +1760,7 @@ async function boot(): Promise<void> {
         if (acEl) acEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
         if (hpEl) hpEl.textContent = `${Math.floor(world.airborneSec)}s / ${Math.round(world.player.health)}%`;
         if (vicAdBonusBtn) {
-          const canAd = platform.target !== 'standalone';
+          const canAd = shouldShowRewardedAdButton(platform.target, platform.environment);
           vicAdBonusBtn.classList.toggle('hidden', !canAd);
           vicAdBonusBtn.style.display = canAd ? 'block' : 'none';
           vicAdBonusBtn.disabled = false;

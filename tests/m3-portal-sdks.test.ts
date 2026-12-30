@@ -3,6 +3,7 @@ import { JetAudioEngine } from '../src/audio/jetAudio';
 import { CrazyGamesPlatformAdapter } from '../src/platform/crazygames';
 import {
   INTERSTITIAL_COOLDOWN_MS,
+  shouldShowRewardedAdButton,
   shouldTriggerInterstitialAd,
 } from '../src/platform/index';
 import { PokiPlatformAdapter } from '../src/platform/poki';
@@ -60,6 +61,14 @@ describe('M3.5 Poki & CrazyGames SDK adapters, ad policy, and audio mute separat
       lastInterstitialMs: 100_000,
       nowMs: 100_000 + INTERSTITIAL_COOLDOWN_MS,
     })).toBe(true);
+
+    // Rewarded ad button stays hidden on standalone, Basic Launch (disabled), or blocked SDK.
+    expect(shouldShowRewardedAdButton('standalone', 'standalone')).toBe(false);
+    expect(shouldShowRewardedAdButton('crazygames', 'disabled')).toBe(false);
+    expect(shouldShowRewardedAdButton('poki', 'unavailable')).toBe(false);
+    expect(shouldShowRewardedAdButton('crazygames', 'local')).toBe(true);
+    expect(shouldShowRewardedAdButton('crazygames', 'crazygames')).toBe(true);
+    expect(shouldShowRewardedAdButton('poki', 'poki')).toBe(true);
   });
 
   it('handles Poki SDK v2 success, errors, loadingFinished idempotence, and ad mute callbacks', async () => {
