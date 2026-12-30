@@ -689,6 +689,7 @@ async function boot(): Promise<void> {
     const canShowInFlight = isPlaying && !isPaused && active.world.player.alive && !active.world.missionComplete;
     const pausedForTut = isTutorialPaused();
     tutorialShield?.classList.toggle('hidden', !pausedForTut);
+    tutorialPill.classList.toggle('is-complete', canShowInFlight && tutToastTimerSec > 0 && Boolean(tutToastText));
 
     if (canShowInFlight && tutToastTimerSec > 0 && tutToastText) {
       tutorialPill.classList.remove('hidden');
@@ -1206,6 +1207,7 @@ async function boot(): Promise<void> {
     quality = order[(order.indexOf(quality) + 1) % order.length] ?? 'cinema';
     saveGameSetting(platform.storage, 'quality', quality);
     if (active.renderer) active.renderer.quality = quality;
+    resize();
     hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
     updateSortieUi();
   });
@@ -1343,9 +1345,9 @@ async function boot(): Promise<void> {
       updateSortieUi();
     }
     if (e.code === 'KeyR' && !e.repeat && isPlaying) doRetry();
-    if (e.code === 'Digit1') { quality = 'portal-fast'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
-    else if (e.code === 'Digit2') { quality = 'standard'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
-    else if (e.code === 'Digit3') { quality = 'cinema'; if (active.renderer) active.renderer.quality = quality; updateSortieUi(); }
+    if (e.code === 'Digit1') { quality = 'portal-fast'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
+    else if (e.code === 'Digit2') { quality = 'standard'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
+    else if (e.code === 'Digit3') { quality = 'cinema'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
     keys.add(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));

@@ -686,6 +686,16 @@
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 18px rgba(82, 255, 122, 0.22);
       }
       .tutorial-pill.hidden { display: none; }
+      .tutorial-pill.is-complete,
+      body.input-touch .tutorial-pill.is-complete {
+        top: calc(68px + env(safe-area-inset-top, 0px));
+        bottom: auto;
+        left: 50%;
+        transform: translateX(-50%);
+        width: max-content;
+        min-width: 0;
+        max-width: min(94vw, 520px);
+      }
       .tut-head {
         display: flex;
         align-items: center;
