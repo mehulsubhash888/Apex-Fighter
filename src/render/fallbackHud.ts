@@ -62,6 +62,24 @@ export interface HudRenderMeta {
   readonly reducedMotion?: boolean | undefined;
   readonly uiTextScale?: number | undefined;
   readonly openingCueText?: string | undefined;
+  readonly careerTimerSec?: number | null | undefined;
+  readonly checkpointText?: string | undefined;
+  readonly bossHud?: {
+    readonly code: string;
+    readonly name: string;
+    readonly hp: number;
+    readonly maxHp: number;
+    readonly phase: number;
+    readonly phaseCount: number;
+    readonly phaseName: string;
+    readonly accentHex: string;
+    readonly bannerText: string;
+  } | null | undefined;
+  readonly departureHud?: {
+    readonly progress: number;
+    readonly stageLabel: string;
+    readonly prompt: string;
+  } | null | undefined;
   readonly showDebug: boolean;
   readonly isPlaying: boolean;
   readonly gates: readonly SkyGate[];
@@ -574,9 +592,72 @@ export function renderHudOverlay(
     ctx.strokeRect(cx - ow * 0.5, oy, ow, 19 * pillScale);
     ctx.fillStyle = '#9cf8ff';
     ctx.font = `bold ${hudPx(9.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, oy + 9.5 * pillScale);
+    const timerTxt = meta.careerTimerSec !== null && meta.careerTimerSec !== undefined
+      ? `  ·  ${Math.ceil(meta.careerTimerSec)}s`
+      : '';
+    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}${timerTxt}`, cx, oy + 9.5 * pillScale);
   }
   ctx.restore();
+
+  // Career Boss HP & Phase Bar (visible, non-blocking top strip)
+  if (meta.bossHud && !meta.tutorialOverlay) {
+    const bh = meta.bossHud;
+    const bw = Math.min(width * 0.56, 360 * Math.max(0.85, dprScale));
+    const by = Math.round(62 * pillScale + (height < 540 ? 2 : 6));
+    const ratio = Math.max(0, Math.min(1, bh.hp / Math.max(1, bh.maxHp)));
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 16, 30, 0.84)';
+    ctx.strokeStyle = bh.accentHex;
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(cx - bw * 0.5, by, bw, 22 * pillScale);
+    ctx.strokeRect(cx - bw * 0.5, by, bw, 22 * pillScale);
+    ctx.fillStyle = bh.accentHex;
+    ctx.fillRect(cx - bw * 0.5 + 2, by + 13 * pillScale, (bw - 4) * ratio, 7 * pillScale);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${hudPx(9.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${bh.code} ${bh.name} · PHASE ${bh.phase}/${bh.phaseCount} (${bh.phaseName}) · ${bh.hp}/${bh.maxHp}`, cx, by + 6.5 * pillScale);
+    if (bh.bannerText) {
+      drawHaloText(bh.bannerText, cx, by + 40 * pillScale, bh.accentHex, 3.6);
+    }
+    ctx.restore();
+  }
+
+  // Career Runway / Carrier Departure Progress Strip
+  if (meta.departureHud && !meta.tutorialOverlay) {
+    const dh = meta.departureHud;
+    const dw = Math.min(width * 0.68, 420 * Math.max(0.9, dprScale));
+    const dy = Math.round(height * 0.72);
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 18, 34, 0.82)';
+    ctx.strokeStyle = '#7df6ff';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(cx - dw * 0.5, dy, dw, 42 * pillScale);
+    ctx.strokeRect(cx - dw * 0.5, dy, dw, 42 * pillScale);
+    ctx.fillStyle = 'rgba(125, 246, 255, 0.22)';
+    ctx.fillRect(cx - dw * 0.5 + 10, dy + 31 * pillScale, dw - 20, 5 * pillScale);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(cx - dw * 0.5 + 10, dy + 31 * pillScale, (dw - 20) * Math.max(0, Math.min(1, dh.progress)), 5 * pillScale);
+    ctx.fillStyle = '#7df6ff';
+    ctx.font = `bold ${hudPx(10.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`DEPARTURE · ${dh.stageLabel}`, cx, dy + 10 * pillScale);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${hudPx(11)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.fillText(dh.prompt, cx, dy + 22 * pillScale);
+    ctx.restore();
+  }
+
+  // Checkpoint saved toast
+  if (meta.checkpointText && !meta.tutorialOverlay && meta.activeWarnings.length === 0) {
+    ctx.save();
+    ctx.font = `bold ${hudPx(11)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.textAlign = 'center';
+    drawHaloText(meta.checkpointText, cx, Math.round(height * 0.24), '#6ee7b7', 3.4);
+    ctx.restore();
+  }
 
   // Brief non-blocking opening objective cue during first moments of flight (zero overlap with warnings/tutorial).
   if (meta.openingCueText && !meta.tutorialOverlay && meta.activeWarnings.length === 0) {

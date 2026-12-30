@@ -1,5 +1,14 @@
+import type { CareerLevelSpec, StageId } from '../shared/CareerContracts';
 import type { QualityTier } from '../shared/QualityTier';
 import { JetAudioEngine } from './audio/jetAudio';
+import {
+  CAREER_STAGES,
+  getCareerLevel,
+  getCareerLevelByNumber,
+  getCareerStage,
+  getStageLevels,
+} from './career/careerCatalog';
+import { CareerProgressRepository } from './career/careerRepo';
 import { DAILY_REWARD_SCHEDULE } from './meta/dailyRewards';
 import { SKILL_CHALLENGES } from './meta/challenges';
 import {
@@ -89,8 +98,15 @@ async function buildSortie(
   gpuCanvas: HTMLCanvasElement,
   hangar: HangarProgress,
   quality: QualityTier,
+  careerLevel?: CareerLevelSpec | null,
 ): Promise<LoadedSortie> {
-  const isOcean = mission.biome === 'ocean';
+  const stage = careerLevel ? getCareerStage(careerLevel.stageId) : null;
+  const activeBiome = stage ? stage.biome : mission.biome;
+  const activeSortie = stage ? stage.sortie : mission.sortie;
+  const activeTod = stage ? stage.timeOfDayHours : mission.timeOfDayHours;
+  const activeHum = stage ? stage.humidity : mission.humidity;
+  const activeTurb = stage ? stage.turbidity : mission.turbidity;
+  const isOcean = activeBiome === 'ocean';
   const airbaseX = isOcean ? -1280 : 0;
   const airbaseZ = isOcean ? -680 : -480;
   const airbaseH = isOcean ? 128 : 96;
@@ -98,7 +114,7 @@ async function buildSortie(
   const terrainSeed = isOcean ? WORLD_SEED + 7 : WORLD_SEED;
   const [bakedTerrain, wfcManifest] = await Promise.all([
     tryLoadBakedTerrainPack({
-      biome: mission.biome,
+      biome: activeBiome,
       seed: terrainSeed,
       revision: 1,
       size: 256,
@@ -116,14 +132,14 @@ async function buildSortie(
     }),
   ]);
   const terrain = bakedTerrain ?? await baker.bakeTerrain({
-    id: `${mission.id}-0-0`,
+    id: `${careerLevel ? careerLevel.id : mission.id}-0-0`,
     seed: terrainSeed,
     revision: 1,
     size: 256,
     chunkX: 0,
     chunkZ: 0,
     worldExtentMeters: WORLD_EXTENT_METERS,
-    biome: mission.biome,
+    biome: activeBiome,
     erosion: {
       iterations: isOcean ? 26000 : 48000,
       inertia: 0.08,
@@ -149,19 +165,20 @@ async function buildSortie(
 
   const terrainHeightAt = createTerrainHeightSampler(terrain.heights, terrain.size, terrain.meta);
   const world = new SimulationWorld({
-    id: `apex-fighter-${mission.id}`,
+    id: careerLevel ? `apex-career-${careerLevel.id}` : `apex-fighter-${mission.id}`,
     seed: WORLD_SEED,
-    sortie: mission.sortie,
+    sortie: activeSortie,
     missionId: mission.id,
     mode: 'solo-offline',
     shardId: null,
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
-    timeOfDayHours: mission.timeOfDayHours,
-    humidity: mission.humidity,
-    turbidity: mission.turbidity,
+    timeOfDayHours: activeTod,
+    humidity: activeHum,
+    turbidity: activeTurb,
     terrainHeightAt,
     spawnAiCount: mission.aiCount,
+    careerLevel: careerLevel ?? undefined,
   });
   world.applyHangarProgress(hangar);
   world.syncGroundTargetsFromManifest(wfcManifest);
@@ -170,9 +187,9 @@ async function buildSortie(
     seed: WORLD_SEED,
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
-    timeOfDayHours: mission.timeOfDayHours,
-    humidity: mission.humidity,
-    turbidity: mission.turbidity,
+    timeOfDayHours: activeTod,
+    humidity: activeHum,
+    turbidity: activeTurb,
     terrainHeightAt,
   });
   shardServer.addClient('player-1', 'local', [world.player.position.x, world.player.position.y, world.player.position.z], 'jet');
@@ -282,6 +299,29 @@ async function boot(): Promise<void> {
   const vicAdBonusBtn = document.getElementById('vic-ad-bonus-btn') as HTMLButtonElement | null;
   const vicHomeBtn = document.getElementById('vic-home-btn');
   const crashHomeBtn = document.getElementById('crash-home-btn');
+  const careerOpenBtn = document.getElementById('career-open-btn');
+  const skipDepartureBtn = document.getElementById('skip-departure-btn');
+  const careerStagesModal = document.getElementById('career-stages-modal');
+  const careerStageGrid = document.getElementById('career-stage-grid');
+  const careerRankPill = document.getElementById('career-rank-pill');
+  const careerStagesBackBtn = document.getElementById('career-stages-back-btn');
+  const careerContinueBtn = document.getElementById('career-continue-btn');
+  const careerLevelsModal = document.getElementById('career-levels-modal');
+  const careerStageTitle = document.getElementById('career-stage-title');
+  const careerStageStarsPill = document.getElementById('career-stage-stars-pill');
+  const careerLevelGrid = document.getElementById('career-level-grid');
+  const careerLevelDetail = document.getElementById('career-level-detail');
+  const careerLevelsBackBtn = document.getElementById('career-levels-back-btn');
+  const careerLevelPlayBtn = document.getElementById('career-level-play-btn') as HTMLButtonElement | null;
+  const careerResultModal = document.getElementById('career-result-modal');
+  const cresNextBtn = document.getElementById('cres-next-btn');
+  const cresReplayBtn = document.getElementById('cres-replay-btn');
+  const cresStagesBtn = document.getElementById('cres-stages-btn');
+  const cresHomeBtn = document.getElementById('cres-home-btn');
+  const careerCompleteModal = document.getElementById('career-complete-modal');
+  const ccompReplayBtn = document.getElementById('ccomp-replay-btn');
+  const ccompStagesBtn = document.getElementById('ccomp-stages-btn');
+  const ccompHomeBtn = document.getElementById('ccomp-home-btn');
   const tabAircraft = document.getElementById('tab-aircraft');
   const tabUpgrades = document.getElementById('tab-upgrades');
   const tabLivery = document.getElementById('tab-livery');
@@ -356,6 +396,10 @@ async function boot(): Promise<void> {
   ];
 
   const metaRepo = new MetaProfileRepository(platform.storage);
+  const careerRepo = new CareerProgressRepository(platform.storage);
+  let activeCareerLevel: CareerLevelSpec | null = null;
+  let selectedCareerStageId: StageId = 'stage-1';
+  let selectedCareerLevelId: string = careerRepo.getContinueLevelId();
   const tutorial = new TutorialController(metaRepo.snapshot.tutorial);
   const hangarPreview = hangarPreviewCanvas ? new HangarPreviewRenderer(hangarPreviewCanvas) : null;
   let hangar: HangarProgress = toRuntimeHangarProgress(metaRepo.snapshot);
@@ -400,12 +444,14 @@ async function boot(): Promise<void> {
   const seedVisuals = (s: LoadedSortie) => {
     for (const vp of vortexPools) vp.clear();
     particles.clear();
-    for (let pre = 0; pre < 18; pre++) {
-      s.world.stepFixed({ seq: pre, pitch: 0.015, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC);
-      const snap = s.world.createSnapshot();
-      for (let i = 0; i < Math.min(snap.entities.length, vortexPools.length); i++) {
-        const e = snap.entities[i];
-        if (e && e.kind !== 'missile') vortexPools[i]?.update(e.positionMeters, e.orientationQuat, 0.72, FIXED_DT_SEC);
+    if (!s.world.careerLevel) {
+      for (let pre = 0; pre < 18; pre++) {
+        s.world.stepFixed({ seq: pre, pitch: 0.015, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC);
+        const snap = s.world.createSnapshot();
+        for (let i = 0; i < Math.min(snap.entities.length, vortexPools.length); i++) {
+          const e = snap.entities[i];
+          if (e && e.kind !== 'missile') vortexPools[i]?.update(e.positionMeters, e.orientationQuat, 0.72, FIXED_DT_SEC);
+        }
       }
     }
     for (const gt of s.world.groundTargets) {
@@ -528,6 +574,7 @@ async function boot(): Promise<void> {
   let seq = 0;
 
   const isTutorialPaused = (): boolean => (
+    !activeCareerLevel &&
     isPlaying &&
     !isPaused &&
     !adPaused &&
@@ -535,6 +582,136 @@ async function boot(): Promise<void> {
     !active.world.missionComplete &&
     tutorial.isActive
   );
+
+  const syncCareerButton = () => {
+    if (!careerOpenBtn) return;
+    const snap = careerRepo.snapshot;
+    careerOpenBtn.textContent = snap.careerCompleted
+      ? `CAREER · ${careerRepo.getTotalStars()}/180 ★`
+      : `CAREER · LV ${snap.unlockedMaxLevel}/60`;
+  };
+  syncCareerButton();
+
+  const renderCareerStages = () => {
+    syncCareerButton();
+    const rank = careerRepo.getPilotRank();
+    const stars = careerRepo.getTotalStars();
+    if (careerRankPill) careerRankPill.textContent = `${rank.name.toUpperCase()} · ${stars}/180 ★`;
+    if (!careerStageGrid) return;
+    careerStageGrid.innerHTML = '';
+    for (const stage of CAREER_STAGES) {
+      const st = careerRepo.getStageStats(stage.id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `stage-card${st.unlocked ? '' : ' locked'}${st.completedCount === st.totalLevels ? ' done' : ''}`;
+      card.dataset['stageId'] = stage.id;
+      const badge = !st.unlocked ? '🔒 LOCKED' : st.completedCount === st.totalLevels ? '✓ COMPLETE' : `LV ${stage.levelStart}–${stage.levelEnd}`;
+      card.innerHTML = `
+        <div class="stage-art" style="background:linear-gradient(135deg, ${stage.themeGradient[0]}, ${stage.themeGradient[1]});">
+          <span>STAGE ${stage.number}</span>
+          <span>${badge}</span>
+        </div>
+        <div class="stage-body">
+          <div class="stage-name">${stage.name}</div>
+          <div class="stage-sub">${stage.departureLabel} · Boss: ${stage.bossName}</div>
+          <div class="stage-prog-bar"><div class="stage-prog-fill" style="width:${st.completionPct}%"></div></div>
+          <div class="stage-meta"><span>${st.completionPct}%</span><span>${st.starsEarned}/${st.maxStars} ★</span></div>
+        </div>`;
+      card.onclick = () => {
+        audio.playUiClick();
+        selectedCareerStageId = stage.id;
+        careerStagesModal?.classList.add('hidden');
+        renderCareerLevels(stage.id);
+        careerLevelsModal?.classList.remove('hidden');
+      };
+      careerStageGrid.appendChild(card);
+    }
+  };
+
+  const renderCareerLevels = (stageId: StageId) => {
+    selectedCareerStageId = stageId;
+    const stage = getCareerStage(stageId);
+    const stats = careerRepo.getStageStats(stageId);
+    const levels = getStageLevels(stageId);
+    if (!levels.some((l) => l.id === selectedCareerLevelId)) {
+      const firstOpen = [...levels].reverse().find((l) => careerRepo.isLevelUnlocked(l.levelNumber)) ?? levels[0]!;
+      selectedCareerLevelId = firstOpen.id;
+    }
+    if (careerStageTitle) careerStageTitle.textContent = `STAGE ${stage.number} · ${stage.shortName}`;
+    if (careerStageStarsPill) careerStageStarsPill.textContent = `${stats.starsEarned}/${stats.maxStars} ★`;
+    const snap = careerRepo.snapshot;
+    if (careerLevelGrid) {
+      careerLevelGrid.innerHTML = '';
+      for (const lvl of levels) {
+        const unlocked = careerRepo.isLevelUnlocked(lvl.levelNumber);
+        const stars = snap.levelStars[lvl.id] ?? 0;
+        const cleared = (snap.levelClears[lvl.id] ?? 0) > 0;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `lvl-card${lvl.id === selectedCareerLevelId ? ' selected' : ''}${cleared ? ' cleared' : ''}${lvl.boss ? ' boss' : ''}${!unlocked ? ' locked' : ''}`;
+        b.dataset['levelId'] = lvl.id;
+        const starStr = cleared ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : unlocked ? (lvl.boss ? 'BOSS' : lvl.departureKind ? 'TAKEOFF' : 'READY') : '🔒';
+        b.innerHTML = `<div class="lvl-num">LV ${lvl.levelNumber}</div><div class="lvl-nm">${lvl.name}</div><div class="lvl-stars">${starStr}</div>`;
+        b.onclick = () => {
+          audio.playUiClick();
+          selectedCareerLevelId = lvl.id;
+          renderCareerLevels(stageId);
+        };
+        careerLevelGrid.appendChild(b);
+      }
+    }
+    const sel = getCareerLevel(selectedCareerLevelId);
+    const selUnlocked = careerRepo.isLevelUnlocked(sel.levelNumber);
+    const selBest = snap.levelBests[sel.id];
+    if (careerLevelDetail) {
+      careerLevelDetail.innerHTML = `
+        <strong>LV ${sel.levelNumber}: ${sel.name}</strong> · ${sel.activity.toUpperCase()}${sel.hasCheckpoints ? ' · CHECKPOINTS' : ''}${selBest ? ` · Best ${selBest}` : ''}<br>
+        <strong>Goal:</strong> ${sel.objectiveText} · <strong>Bonus:</strong> ${sel.bonusGoalText}<br>
+        <strong>New:</strong> ${sel.uniqueDelta} · <strong>Fail:</strong> ${sel.failureCondition}`;
+    }
+    if (careerLevelPlayBtn) {
+      careerLevelPlayBtn.disabled = !selUnlocked;
+      careerLevelPlayBtn.textContent = selUnlocked ? `PLAY LV ${sel.levelNumber}` : `LOCKED — CLEAR LV ${sel.levelNumber - 1}`;
+    }
+  };
+
+  const launchCareerLevel = async (levelId: string) => {
+    if (loadingSortie) return;
+    const lvl = getCareerLevel(levelId);
+    if (!careerRepo.isLevelUnlocked(lvl.levelNumber)) return;
+    loadingSortie = true;
+    careerRepo.setLastPlayed(lvl.id);
+    activeCareerLevel = lvl;
+    selectedCareerStageId = lvl.stageId;
+    selectedCareerLevelId = lvl.id;
+    careerStagesModal?.classList.add('hidden');
+    careerLevelsModal?.classList.add('hidden');
+    careerResultModal?.classList.add('hidden');
+    careerCompleteModal?.classList.add('hidden');
+    crashModal?.classList.add('hidden');
+    victoryModal?.classList.add('hidden');
+    titleOverlay?.classList.add('hidden');
+    const old = active;
+    old.renderer?.dispose();
+    old.loopback.dispose();
+    active = await buildSortie(getMissionSpec(activeMissionId), baker, activeGpuCanvas, hangar, quality, lvl);
+    active.world.controlScheme = controlScheme;
+    crashModalShown = false;
+    victoryModalShown = false;
+    seedVisuals(active);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`career-${Date.now()}-${sortieCounter}`, lvl.id);
+    resetAfterburnerControl(abControl, active.world.player.throttle);
+    isPlaying = true;
+    isPaused = false;
+    cameraMode = preferredCam;
+    hudChrome?.classList.remove('hidden');
+    audio.unlock();
+    audio.playUiConfirm();
+    syncTutorialUi();
+    updateSortieUi();
+    loadingSortie = false;
+  };
 
   const nextMissionSpec = (): MissionSpec => {
     const idx = MISSION_PRESETS.findIndex((m) => m.id === activeMissionId);
@@ -627,13 +804,18 @@ async function boot(): Promise<void> {
       camChip.textContent = isTouch ? `CAM: ${lbl}` : `CAM: ${lbl} [C]`;
     }
     if (switchSortieBtn instanceof HTMLButtonElement) {
-      const nxt = nextMissionSpec();
-      if (nxt.id === activeMissionId) {
-        switchSortieBtn.textContent = 'LOCKED: CLEAR M1 OR TUTORIAL FOR M2';
-        switchSortieBtn.disabled = true;
-      } else {
-        switchSortieBtn.textContent = `NEXT: ${nxt.code} ${nxt.title}`;
+      if (activeCareerLevel) {
+        switchSortieBtn.textContent = 'CAREER STAGES';
         switchSortieBtn.disabled = false;
+      } else {
+        const nxt = nextMissionSpec();
+        if (nxt.id === activeMissionId) {
+          switchSortieBtn.textContent = 'LOCKED: CLEAR M1 OR TUTORIAL FOR M2';
+          switchSortieBtn.disabled = true;
+        } else {
+          switchSortieBtn.textContent = `NEXT: ${nxt.code} ${nxt.title}`;
+          switchSortieBtn.disabled = false;
+        }
       }
     }
     if (qualityBtn) qualityBtn.textContent = `QUALITY: ${quality.toUpperCase()}`;
@@ -1077,6 +1259,9 @@ async function boot(): Promise<void> {
     cameraMode = preferredCam;
     crashModal?.classList.add('hidden');
     victoryModal?.classList.add('hidden');
+    careerResultModal?.classList.add('hidden');
+    careerCompleteModal?.classList.add('hidden');
+    skipDepartureBtn?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
     setPaused(false);
     active.predictor.clear();
@@ -1086,6 +1271,7 @@ async function boot(): Promise<void> {
     isPlaying = false;
     isPaused = false;
     firstInputFired = false;
+    activeCareerLevel = null;
     cameraMode = 'orbit';
     tutToastText = '';
     tutToastTimerSec = 0;
@@ -1102,15 +1288,21 @@ async function boot(): Promise<void> {
     crashModalShown = false;
     victoryModalShown = false;
     hudChrome?.classList.add('hidden');
+    skipDepartureBtn?.classList.add('hidden');
     pauseModal?.classList.add('hidden');
     hangarModal?.classList.add('hidden');
     dailyModal?.classList.add('hidden');
+    careerStagesModal?.classList.add('hidden');
+    careerLevelsModal?.classList.add('hidden');
+    careerResultModal?.classList.add('hidden');
+    careerCompleteModal?.classList.add('hidden');
     crashModal?.classList.add('hidden');
     victoryModal?.classList.add('hidden');
     hangarPreview?.stop();
     titleOverlay?.classList.remove('hidden');
     active.predictor.clear();
     syncHangarFromRepo();
+    syncCareerButton();
     syncTutorialUi();
     updateSortieUi();
   };
@@ -1118,6 +1310,20 @@ async function boot(): Promise<void> {
   const startPlay = () => {
     audio.unlock();
     if (isPlaying) return;
+    activeCareerLevel = null;
+    if (active.world.careerLevel) {
+      void switchMission(activeMissionId, true).then(() => {
+        audio.playUiConfirm();
+        isPlaying = true;
+        isPaused = false;
+        resetAfterburnerControl(abControl, active.world.player.throttle);
+        cameraMode = preferredCam;
+        titleOverlay?.classList.add('hidden');
+        hudChrome?.classList.remove('hidden');
+        syncTutorialUi();
+      });
+      return;
+    }
     audio.playUiConfirm();
     isPlaying = true;
     isPaused = false;
@@ -1128,6 +1334,9 @@ async function boot(): Promise<void> {
     hangarModal?.classList.add('hidden');
     crashModal?.classList.add('hidden');
     victoryModal?.classList.add('hidden');
+    careerResultModal?.classList.add('hidden');
+    careerCompleteModal?.classList.add('hidden');
+    skipDepartureBtn?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
     syncTutorialUi();
   };
@@ -1179,6 +1388,58 @@ async function boot(): Promise<void> {
   };
 
   playBtn?.addEventListener('click', startPlay);
+  careerOpenBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    renderCareerStages();
+    careerStagesModal?.classList.remove('hidden');
+  });
+  careerStagesBackBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    careerStagesModal?.classList.add('hidden');
+  });
+  careerContinueBtn?.addEventListener('click', () => {
+    void launchCareerLevel(careerRepo.getContinueLevelId());
+  });
+  careerLevelsBackBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    careerLevelsModal?.classList.add('hidden');
+    renderCareerStages();
+    careerStagesModal?.classList.remove('hidden');
+  });
+  careerLevelPlayBtn?.addEventListener('click', () => {
+    void launchCareerLevel(selectedCareerLevelId);
+  });
+  skipDepartureBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    active.world.skipDeparture();
+    skipDepartureBtn.classList.add('hidden');
+  });
+  cresNextBtn?.addEventListener('click', () => {
+    if (!activeCareerLevel) return;
+    const nxtNum = Math.min(60, activeCareerLevel.levelNumber + 1);
+    void maybeShowInterstitial().then(() => launchCareerLevel(getCareerLevelByNumber(nxtNum).id));
+  });
+  cresReplayBtn?.addEventListener('click', () => {
+    if (!activeCareerLevel) return;
+    void maybeShowInterstitial().then(() => doRetry());
+  });
+  cresStagesBtn?.addEventListener('click', () => {
+    careerResultModal?.classList.add('hidden');
+    hudChrome?.classList.add('hidden');
+    isPlaying = false;
+    renderCareerStages();
+    careerStagesModal?.classList.remove('hidden');
+  });
+  cresHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
+  ccompReplayBtn?.addEventListener('click', () => { void launchCareerLevel('c-60'); });
+  ccompStagesBtn?.addEventListener('click', () => {
+    careerCompleteModal?.classList.add('hidden');
+    hudChrome?.classList.add('hidden');
+    isPlaying = false;
+    renderCareerStages();
+    careerStagesModal?.classList.remove('hidden');
+  });
+  ccompHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
   m1Btn?.addEventListener('click', () => { void switchMission('m1-ocean-strike'); });
   m2Btn?.addEventListener('click', () => { void switchMission('m2-valley-intercept'); });
   m3Btn?.addEventListener('click', () => { void switchMission('m3-iron-armada'); });
@@ -1354,6 +1615,15 @@ async function boot(): Promise<void> {
     setPlayModeLab(!shardLoopbackActive);
   });
   switchSortieBtn?.addEventListener('click', () => {
+    if (activeCareerLevel) {
+      pauseModal?.classList.add('hidden');
+      hudChrome?.classList.add('hidden');
+      isPlaying = false;
+      isPaused = false;
+      renderCareerStages();
+      careerStagesModal?.classList.remove('hidden');
+      return;
+    }
     const nxt = nextMissionSpec();
     void switchMission(nxt.id).then(() => setPaused(false));
   });
@@ -1436,12 +1706,19 @@ async function boot(): Promise<void> {
       return;
     }
     if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) {
-      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal]
+      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal, careerStagesModal, careerLevelsModal]
         .some((m) => m && !m.classList.contains('hidden'));
       if (!anyModalOpen) startPlay();
       return;
     }
+    if (isPlaying && !isPaused && active.world.departureActive && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId) && e.code === 'Enter' && !e.repeat) {
+      e.preventDefault();
+      active.world.skipDeparture();
+      return;
+    }
     if (e.code === 'Escape' && !e.repeat) {
+      if (careerLevelsModal && !careerLevelsModal.classList.contains('hidden')) { careerLevelsModal.classList.add('hidden'); renderCareerStages(); careerStagesModal?.classList.remove('hidden'); return; }
+      if (careerStagesModal && !careerStagesModal.classList.contains('hidden')) { careerStagesModal.classList.add('hidden'); return; }
       if (contactModal && !contactModal.classList.contains('hidden')) { closeContact(); return; }
       if (settingsModal && !settingsModal.classList.contains('hidden')) { closeSettings(); return; }
       if (modeModal && !modeModal.classList.contains('hidden')) { closeModeModal(); return; }
@@ -1701,7 +1978,62 @@ async function boot(): Promise<void> {
         victoryModalShown = true;
         sortiesEndedCount += 1;
         hudChrome?.classList.add('hidden');
+        skipDepartureBtn?.classList.add('hidden');
         syncTutorialUi();
+        if (activeCareerLevel) {
+          const lvl = activeCareerLevel;
+          if (lvl.departureKind) careerRepo.markDepartureSeen(lvl.stageId);
+          const stars = world.computeCareerStars();
+          const score = Math.max(world.score, stars * 400 + Math.round(world.player.health * 8));
+          const res = careerRepo.recordLevelCompletion({
+            levelId: lvl.id,
+            score,
+            elapsedSec: world.airborneSec,
+            stars,
+          });
+          if (res.rewardCredits > 0) metaRepo.grantCareerReward(lvl.id, res.rewardCredits);
+          syncHangarFromRepo();
+          syncCareerButton();
+          if (lvl.levelNumber === 60) {
+            audio.playUnlockChime();
+            const csEl = document.getElementById('ccomp-stars');
+            const csumEl = document.getElementById('ccomp-summary');
+            if (csEl) csEl.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}`;
+            if (csumEl) {
+              csumEl.textContent = `All 6 stages & 60 levels cleared! You defeated S-06 APEX SOVEREIGN and earned ${careerRepo.getTotalStars()}/180 Career stars. Pilot Rank: Apex Legend.`;
+            }
+            careerCompleteModal?.classList.remove('hidden');
+          } else {
+            if (res.unlockedNextStageId || res.newRankName) audio.playUnlockChime();
+            else audio.playUiConfirm();
+            const hd = document.getElementById('cres-heading');
+            const st = document.getElementById('cres-stars');
+            const bg = document.getElementById('cres-level-badge');
+            const rec = document.getElementById('cres-record-badge');
+            const ul = document.getElementById('cres-unlock');
+            const ob = document.getElementById('cres-obj');
+            const sc = document.getElementById('cres-score');
+            const rw = document.getElementById('cres-reward');
+            const rws = document.getElementById('cres-reward-sub');
+            const tm = document.getElementById('cres-time');
+            const rk = document.getElementById('cres-rank');
+            if (hd) hd.textContent = lvl.boss ? `BOSS DEFEATED: ${lvl.boss.name}` : 'LEVEL CLEARED';
+            if (st) st.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}`;
+            if (bg) bg.textContent = `STAGE ${lvl.stageNumber} · LV ${lvl.levelNumber}`;
+            if (rec) rec.classList.toggle('hidden', !res.isNewBest);
+            const notes: string[] = [];
+            if (res.unlockedNextStageId) notes.push(`✓ UNLOCKED: ${getCareerStage(res.unlockedNextStageId).name.toUpperCase()}`);
+            if (res.newRankName) notes.push(`✓ RANK UP: ${res.newRankName.toUpperCase()}`);
+            if (ul) { ul.textContent = notes.join(' · '); ul.classList.toggle('hidden', notes.length === 0); }
+            if (ob) ob.textContent = lvl.objectiveText;
+            if (sc) sc.textContent = `${res.score} / ${careerRepo.snapshot.levelBests[lvl.id] ?? res.score}`;
+            if (rw) rw.textContent = res.rewardCredits > 0 ? `+${res.rewardCredits} CR` : '0 CR';
+            if (rws) rws.textContent = res.duplicateRewardBlocked ? 'Replay (no duplicate payout)' : 'First-time reward';
+            if (tm) tm.textContent = `${Math.floor(world.airborneSec)}s / ${Math.round(world.player.health)}%`;
+            if (rk) rk.textContent = careerRepo.getPilotRank().name;
+            careerResultModal?.classList.remove('hidden');
+          }
+        } else {
         scoreTracker.recordShotStats(world.shotsFiredCount, world.shotsHitCount);
         const prevBest = metaRepo.snapshot.personalBests[active.mission.id] ?? 0;
         const breakdown = scoreTracker.finalize({
@@ -1767,6 +2099,7 @@ async function boot(): Promise<void> {
           vicAdBonusBtn.textContent = `DOUBLE PAYOUT (+${settled.credited} CR AD)`;
         }
         victoryModal?.classList.remove('hidden');
+        }
       }
     }
 
@@ -1876,6 +2209,15 @@ async function boot(): Promise<void> {
     if (loadingSortie) { requestAnimationFrame(frame); return; }
     const obj = world.getMissionObjective();
     const netStats = active.loopback.getStats();
+    const depStatus = isPlaying && !isPaused && world.player.alive && !world.missionComplete
+      ? world.getDepartureStatus()
+      : null;
+    const canSkipDep = Boolean(depStatus && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId));
+    skipDepartureBtn?.classList.toggle('hidden', !canSkipDep);
+    if (depStatus && activeCareerLevel && depStatus.progress >= 0.98) {
+      careerRepo.markDepartureSeen(activeCareerLevel.stageId);
+    }
+
     renderHudOverlay(hudCtx, hudCanvas.width, hudCanvas.height, snapshot, {
       backend: active.renderer ? active.renderer.backend : 'canvas2d-fallback',
       terrainMeta: active.terrain.meta,
@@ -1910,7 +2252,7 @@ async function boot(): Promise<void> {
       activeWarnings: world.activeWarnings,
       cameraMode,
       isCrashed: !world.player.alive || world.missionComplete,
-      missionLabel: active.mission.code,
+      missionLabel: activeCareerLevel ? `S${activeCareerLevel.stageNumber}-L${activeCareerLevel.levelNumber}` : active.mission.code,
       objectiveText: `${obj.label} ${obj.done}/${obj.total}`,
       rttMs: shardLoopbackActive ? netStats.rttMs : 0,
       packetsRx: shardLoopbackActive ? netStats.packetsReceived : 0,
@@ -1918,9 +2260,13 @@ async function boot(): Promise<void> {
       muted: audio.muted,
       reducedMotion,
       uiTextScale: uiTextSize === 'large' ? 1.15 : 1,
-      openingCueText: isPlaying && world.airborneSec < 4.5 && world.player.alive && !world.missionComplete
-        ? `${active.mission.code}: ${active.mission.brief}`
+      openingCueText: isPlaying && world.airborneSec < 4.5 && world.player.alive && !world.missionComplete && !depStatus && !activeCareerLevel?.boss
+        ? (activeCareerLevel ? `LV ${activeCareerLevel.levelNumber}: ${activeCareerLevel.objectiveText}` : `${active.mission.code}: ${active.mission.brief}`)
         : undefined,
+      careerTimerSec: activeCareerLevel ? world.timeRemainingSec : null,
+      checkpointText: world.checkpointBannerTimerSec > 0 ? world.checkpointBannerText : undefined,
+      bossHud: activeCareerLevel ? world.getBossStatus() : null,
+      departureHud: depStatus ? { progress: depStatus.progress, stageLabel: depStatus.stageLabel, prompt: depStatus.prompt } : null,
       showDebug,
       isPlaying,
       gates: world.gates,

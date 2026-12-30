@@ -10,7 +10,8 @@ export type CrashReason =
   | 'OCEAN SPLASHDOWN'
   | 'NAVAL COLLISION'
   | 'MID-AIR COLLISION'
-  | 'SHOT DOWN';
+  | 'SHOT DOWN'
+  | 'TIME EXPIRED';
 
 export type WarningCode =
   | 'PULL_UP'

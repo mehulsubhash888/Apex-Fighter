@@ -14,7 +14,12 @@ Open the local URL printed by Vite in Chrome, Edge, Firefox, or Safari. Press `F
 - **Mobile / Tablet Touch:** Landscape thumbstick steering + right-side weapon buttons (`AAM`, `ASM`, `30mm`), left `FLR`, bottom-right `SPEED +` / `SPEED −`, top-left `||` & `CAM`, safe-area insets, and portrait rotate-to-landscape guard. Keyboards keep working simultaneously on tablets. Switch anytime via **INPUT: KEYBOARD / TOUCH**.
 - **Tutorial:** Launches paused and dimmed with spotlight cutouts and green leader-line callouts (one step at a time). Click/tap the tutorial panel, click `NEXT` (`PLAY` on final step), or press `Enter` / `ArrowRight` to advance without firing weapons. `SKIP` resumes live flight; **Settings → Reset Tutorial** replays it.
 - **Settings (`⚙ SETTINGS` on Title or Pause):** Audio volume & mute, steering sensitivity (`60%–150%`), graphics quality (`portal-fast` / `standard` / `cinema`), **auto quality** (gradual frame-pacing adjustment with manual override lock), **text size** (`Normal` / `Large`), control scheme, input mode, **touch height** (`Low` / `Mid` / `High` in touch mode), **auto-acceleration (OFF by default)**, reduced motion, and reset tutorial. Preferences save safely in `localStorage` with an in-memory fallback.
-- **Missions & Progression:**
+- **Career Mode (6 Stages · 60 Levels):**
+  - Click **CAREER · LV 1/60** on the title screen to play all 6 stages sequentially (`Coastal Flight Academy`, `Tropical Archipelago`, `Himalayan Passage`, `Ocean Carrier Zone`, `Storm Highlands`, `Apex Frontier`).
+  - Level 1 of each stage features a playable runway/carrier departure (~11.5 s, **Skip Intro** on repeat attempts).
+  - Level 10 of each stage features a multi-phase fictional boss (`IRON GULL`, `REEF VIPER`, `SUMMIT CONDOR`, `AEGIS TITAN`, `TEMPEST SPECTRE`, and 4-phase finale `APEX SOVEREIGN` unlocking the **Career Complete** screen).
+  - Saves separately in `apex_fighter_career_v1` so Quick Play progress stays untouched. Full catalog: [docs/CAREER_CATALOG.md](./docs/CAREER_CATALOG.md).
+- **Quick Play Missions & Progression:**
   - `M1: OCEAN STRIKE` (Clear Daylight · Fleet Assault, unlocked) — sink the carrier, 3 destroyers & 2 oil rigs.
   - `M2: VALLEY INTERCEPT` (Golden Sunset · Gate Run + Strike, unlock via M1 clear or Tutorial) — clear 6 canyon gates & hit airbase sites.
   - `M3: IRON ARMADA` (Amber Dusk · Heavy Raid, unlock via M2 clear) — tougher dusk armada guarded by 5 fighters.
@@ -34,6 +39,7 @@ Open the local URL printed by Vite in Chrome, Edge, Firefox, or Safari. Press `F
 
 ## Documentation
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — module boundaries, QualityTier matrix, portal build modes, and phase status.
+- [docs/CAREER_CATALOG.md](./docs/CAREER_CATALOG.md) — complete 6-stage, 60-level Career Mode catalog, difficulty curve, and Pilot Ranks.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — milestone log, verification notes, and limitations.
 - [portal-submission/README.md](./portal-submission/README.md) — organized Poki & CrazyGames upload package (store copy, preview plan, real gameplay cover images, and build zip paths).
 - [docs/PLAYTEST_GUIDE.md](./docs/PLAYTEST_GUIDE.md) — volunteer tester checklist, safe test-build sharing options & questionnaire.

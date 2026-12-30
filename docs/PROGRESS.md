@@ -129,3 +129,12 @@ Local recovery tag: `checkpoint-pre-release-prep` (`6fc0c9d`).
   - Real HUD-free WebGPU gameplay captures & exact-dimension covers in `portal-submission/images/`: `crazygames-landscape-1920x1080.png`, `crazygames-portrait-800x1200.png`, `crazygames-square-800x800.png` (title only), `poki-square-1080x1080.png` (text-free), and `raw-m{1..4}-*.png`.
 - **Real playtesting guide (`docs/PLAYTEST_GUIDE.md`):** Updated with 3 safe sharing methods, 5–10 volunteer tester checklist, "would you play again?" questionnaire, and response tracker template.
 - **Note:** Zero portal submissions, purchases, or multiplayer deployments were performed. Real device testing, audible audio check, muted video recording on a dedicated GPU, and volunteer playtests remain pending owner action.
+
+---
+
+## Career Mode Pass (6 Stages · 60 Playable Levels)
+Local recovery tag: `checkpoint-pre-career-mode` (`fa86127`).
+- **Phase A — Foundation (`shared/CareerContracts.ts`, `src/career/careerCatalog.ts`, `src/career/careerRepo.ts`):** Defined 6 distinct stages, 60 individually authored levels (`c-01`..`c-60`), smooth inter-stage difficulty curve (Stage `N+1` Lv 1 starts near Stage `N` Lv 8–9), Pilot Ranks (`0–180 ★`), and separate backward-compatible persistence (`apex_fighter_career_v1`, zero interference with Quick Play `apex_fighter_meta_v1`, deduplicated reward payouts).
+- **Phases B & C — Departures, Bosses & All 6 Stages (`src/sim/world.ts`, `src/sim/worldEvents.ts`, `src/meta/storageRepo.ts`):** Added 6 playable `11.5 s` runway/carrier departures (with repeat skip), 6 multi-phase stage bosses (`S-01 IRON GULL` through 4-phase finale `S-06 APEX SOVEREIGN`), checkpoint gate refills, endurance timers, fair mission timers (`TIME EXPIRED`), and lightweight Stage 5 crosswind drift. Only the active stage's terrain pack loads at entry.
+- **Phase D — UI & Polish (`index.html`, `src/main.ts`, `src/render/fallbackHud.ts`, `docs/CAREER_CATALOG.md`, `docs/PLAYTEST_GUIDE.md`):** Added clear **QUICK PLAY** vs **CAREER MODE** title entry, 6-card Stage Select, 10-card Level Select with detail strip, in-flight Departure bar + Skip Intro button, Boss HP/Phase bar, Checkpoint toast, Career Results modal, and special Level 60 **Career Complete** screen. All existing Quick Play missions, tutorial, Settings, Contact Us (`support.apexfighter@gmail.com` only), and portal SDK hooks preserved.
+- **Bundle size:** Only `+15.5 KiB` zipped total (`584.0–584.1 KiB` across standalone, Poki, and CrazyGames).

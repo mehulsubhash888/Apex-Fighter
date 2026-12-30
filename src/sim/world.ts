@@ -1,3 +1,4 @@
+import type { CareerLevelSpec } from '../../shared/CareerContracts';
 import type { ScoreEvent } from '../../shared/MetaContracts';
 import {
   STATE_SNAPSHOT_SCHEMA_VERSION,
@@ -52,6 +53,7 @@ export interface WorldConfig {
   readonly terrainHeightAt?: ((x: number, z: number) => number) | undefined;
   readonly waterLevelMeters?: number | null | undefined;
   readonly spawnAiCount?: number | undefined;
+  readonly careerLevel?: CareerLevelSpec | undefined;
 }
 
 interface AiAgentSlot {
@@ -99,7 +101,21 @@ export class SimulationWorld {
   public readonly seed: number;
   public readonly sortie: SortieId;
   public readonly missionId: MissionId;
+  public readonly careerLevel: CareerLevelSpec | null;
   public readonly waterLevelMeters: number | null;
+  public departureActive = false;
+  public departureTimerSec = 0;
+  public readonly departureDurationSec = 11.5;
+  public bossHealth = 0;
+  public bossMaxHealth = 0;
+  public bossPhaseIndex = 1;
+  public bossBannerTimerSec = 0;
+  public bossBannerText = '';
+  public checkpointBannerTimerSec = 0;
+  public checkpointBannerText = '';
+  public timeRemainingSec: number | null = null;
+  public enduranceElapsedSec = 0;
+  public careerKillsCount = 0;
   public mode: SimulationMode;
   public shardId: string | null;
   public controlScheme: ControlScheme = 'arcade';
@@ -193,7 +209,10 @@ export class SimulationWorld {
   constructor(config: WorldConfig) {
     this.id = config.id;
     this.seed = config.seed;
-    this.sortie = config.sortie ?? 'sunset-canyon';
+    this.careerLevel = config.careerLevel ?? null;
+    this.sortie = config.careerLevel
+      ? (config.careerLevel.stageNumber === 1 || config.careerLevel.stageNumber === 2 || config.careerLevel.stageNumber === 4 ? 'ocean-strike' : 'sunset-canyon')
+      : (config.sortie ?? 'sunset-canyon');
     this.missionId = config.missionId ?? (this.sortie === 'ocean-strike' ? 'm1-ocean-strike' : 'm2-valley-intercept');
     this.waterLevelMeters = config.waterLevelMeters !== undefined
       ? config.waterLevelMeters
@@ -207,20 +226,227 @@ export class SimulationWorld {
     this.turbidity = clamp(config.turbidity, 1, 10);
     this.terrainHeightAt = config.terrainHeightAt ?? (() => 0);
     this.player = createInitialFighter('player-1', 'local');
-    this.player.position = this.sortie === 'ocean-strike' ? { x: 0, y: 270, z: 540 } : { x: 0, y: 310, z: 620 };
-    this.player.velocity = { x: 0, y: 0, z: -285 };
-
-    const aiCount = config.spawnAiCount ?? 0;
-    for (let i = 0; i < aiCount; i++) {
-      this.spawnAiDrone(`drone-${i + 1}`, i);
-    }
-
-    if (this.sortie === 'ocean-strike') {
-      this.spawnNavalFleet();
-    } else if (aiCount > 0 && this.missionId !== 'm4-canyon-showdown') {
-      this.buildSkyGateCourse();
-    }
+    this.setupInitialLayout(config.spawnAiCount ?? 0);
     this.syncPrevAll();
+  }
+
+  private setupInitialLayout(quickPlayAiCount: number): void {
+    this.aiAgents.length = 0;
+    this.gates.length = 0;
+    this.groundTargets.length = 0;
+    this.bossHealth = 0;
+    this.bossMaxHealth = 0;
+    this.bossPhaseIndex = 1;
+    this.bossBannerTimerSec = 0;
+    this.bossBannerText = '';
+    this.checkpointBannerTimerSec = 0;
+    this.checkpointBannerText = '';
+    this.enduranceElapsedSec = 0;
+    this.careerKillsCount = 0;
+
+    if (!this.careerLevel) {
+      this.departureActive = false;
+      this.departureTimerSec = 0;
+      this.timeRemainingSec = null;
+      this.player.position = this.sortie === 'ocean-strike' ? { x: 0, y: 270, z: 540 } : { x: 0, y: 310, z: 620 };
+      this.player.velocity = { x: 0, y: 0, z: -285 };
+      for (let i = 0; i < quickPlayAiCount; i++) this.spawnAiDrone(`drone-${i + 1}`, i);
+      if (this.sortie === 'ocean-strike') this.spawnNavalFleet();
+      else if (quickPlayAiCount > 0 && this.missionId !== 'm4-canyon-showdown') this.buildSkyGateCourse();
+      return;
+    }
+
+    const lvl = this.careerLevel;
+    this.timeRemainingSec = lvl.difficulty.timeLimitSec;
+    this.departureActive = lvl.departureKind !== null;
+    this.departureTimerSec = 0;
+    const waterY = this.waterLevelMeters ?? -999;
+    const groundAtSpawn = Math.max(waterY, this.terrainHeightAt(lvl.spawnPos[0], lvl.spawnPos[2]));
+    this.player.position = {
+      x: lvl.spawnPos[0],
+      y: this.departureActive ? Math.max(groundAtSpawn + 12, lvl.spawnPos[1]) : Math.max(groundAtSpawn + 120, lvl.spawnPos[1]),
+      z: lvl.spawnPos[2],
+    };
+    this.player.velocity = { x: 0, y: 0, z: this.departureActive ? -92 : -260 };
+
+    if (lvl.boss) {
+      const bossHp = lvl.boss.maxHealth;
+      this.bossHealth = bossHp;
+      this.bossMaxHealth = bossHp;
+      this.bossPhaseIndex = 1;
+      this.bossBannerText = `${lvl.boss.code} ${lvl.boss.name} — PHASE 1/${lvl.boss.phaseCount}`;
+      this.bossBannerTimerSec = 4.2;
+      const bossEnt = createInitialFighter('boss-lead', 'ai');
+      bossEnt.kind = 'drone';
+      bossEnt.health = bossHp;
+      bossEnt.position = { x: 0, y: Math.max(waterY + 190, 340), z: -180 };
+      bossEnt.velocity = { x: 0, y: 0, z: -270 };
+      bossEnt.throttle = 0.94;
+      this.aiAgents.push({
+        entity: bossEnt,
+        prevPos: { ...bossEnt.position },
+        prevQuat: { ...bossEnt.orientation },
+        prevVel: { ...bossEnt.velocity },
+        orbitCenterX: 0,
+        orbitCenterZ: -450,
+        orbitRadius: 680,
+        targetAlt: Math.max(waterY + 185, 345),
+        phase: 0,
+        fireCooldownSec: 4.5,
+        respawnTimerSec: 0,
+      });
+      for (let i = 0; i < lvl.boss.escortCount; i++) {
+        this.spawnAiDrone(`escort-${i + 1}`, i + 1);
+      }
+    } else {
+      for (let i = 0; i < lvl.difficulty.enemyCount; i++) {
+        this.spawnAiDrone(`drone-${i + 1}`, i);
+        const slot = this.aiAgents[this.aiAgents.length - 1];
+        if (slot) {
+          slot.entity.health = Math.round(100 * lvl.difficulty.enemyHpScale);
+          slot.fireCooldownSec = lvl.difficulty.enemyFireCooldownSec + i * 1.1;
+        }
+      }
+    }
+
+    if (lvl.difficulty.gateCount > 0) this.buildCareerGateCourse(lvl);
+    if (lvl.difficulty.targetCount > 0) this.buildCareerTargets(lvl);
+  }
+
+  private buildCareerGateCourse(lvl: CareerLevelSpec): void {
+    this.gates.length = 0;
+    const count = lvl.difficulty.gateCount;
+    const waterY = this.waterLevelMeters ?? -999;
+    const isOcean = this.sortie === 'ocean-strike';
+    const swayAmp = isOcean ? 260 + lvl.stageNumber * 35 : 210 + lvl.stageNumber * 25;
+    for (let i = 0; i < count; i++) {
+      const t = i / Math.max(1, count - 1);
+      const x = Math.sin(t * Math.PI * (lvl.stageNumber % 2 === 0 ? 2.1 : 1.5) + lvl.levelNumber * 0.27) * swayAmp * (i === 0 ? 0.15 : 1);
+      const z = 120 - i * (isOcean ? 245 : 230);
+      const gnd = Math.max(waterY, this.terrainHeightAt(x, z));
+      const desiredY = (isOcean ? 215 : 255) + Math.sin(i * 1.1) * 32;
+      const y = Math.max(desiredY, gnd + (isOcean ? 75 : 95));
+      this.gates.push({
+        id: `cgate-${i + 1}`,
+        position: [Math.round(x), Math.round(y), Math.round(z)],
+        radiusMeters: lvl.difficulty.gateRadiusMeters,
+        yawRad: Math.cos(t * Math.PI * 1.6) * 0.35,
+        cleared: false,
+        order: i,
+      });
+    }
+  }
+
+  private buildCareerTargets(lvl: CareerLevelSpec): void {
+    this.groundTargets.length = 0;
+    const count = lvl.difficulty.targetCount;
+    if (this.sortie === 'ocean-strike') {
+      // Verified open-water coordinates well clear of island hillsides.
+      const sea = 90;
+      const pool: readonly GroundTarget[] = [
+        { id: 'c-rig-1', kind: 'oilrig', position: [-350, sea, -600], headingRad: 0, speedMps: 0, hitRadiusMeters: 62, health: 100, maxHealth: 100, alive: true, burning: true, smokeTimer: 0, aaCooldownSec: 5.8 },
+        { id: 'c-ddg-1', kind: 'destroyer', position: [285, sea, -20], headingRad: 1.15, speedMps: 8.5, hitRadiusMeters: 60, health: 120, maxHealth: 120, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.5 },
+        { id: 'c-rig-2', kind: 'oilrig', position: [460, sea, -820], headingRad: 0.4, speedMps: 0, hitRadiusMeters: 62, health: 115, maxHealth: 115, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 6.2 },
+        { id: 'c-ddg-2', kind: 'destroyer', position: [-250, sea, -125], headingRad: 1.35, speedMps: 8.0, hitRadiusMeters: 60, health: 125, maxHealth: 125, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.8 },
+        { id: 'c-carrier-1', kind: 'carrier', position: [15, sea, -255], headingRad: 1.05, speedMps: 6.5, hitRadiusMeters: 92, health: 220, maxHealth: 220, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 3.8 },
+      ];
+      for (let i = 0; i < Math.min(count, pool.length); i++) {
+        const p = pool[i]!;
+        this.groundTargets.push({ ...p, position: [...p.position] });
+      }
+    } else {
+      const spots: readonly [number, number, 'fuel' | 'radar'][] = [
+        [110, -520, 'fuel'],
+        [-120, -430, 'radar'],
+        [240, -760, 'fuel'],
+        [-210, -880, 'radar'],
+      ];
+      for (let i = 0; i < Math.min(count, spots.length); i++) {
+        const [sx, sz, kind] = spots[i]!;
+        const y = this.terrainHeightAt(sx, sz);
+        this.groundTargets.push({
+          id: `c-gnd-${i + 1}`,
+          kind,
+          position: [sx, y + 6, sz],
+          headingRad: 0,
+          speedMps: 0,
+          hitRadiusMeters: 40,
+          health: 100,
+          maxHealth: 100,
+          alive: true,
+          burning: false,
+          smokeTimer: 0,
+          aaCooldownSec: 99,
+        });
+      }
+    }
+    this.syncPrevGroundTargets();
+  }
+
+  public skipDeparture(): void {
+    if (!this.departureActive || !this.careerLevel) return;
+    this.departureActive = false;
+    this.departureTimerSec = this.departureDurationSec;
+    const waterY = this.waterLevelMeters ?? -999;
+    const gnd = Math.max(waterY, this.terrainHeightAt(0, 420));
+    this.player.position = { x: 0, y: Math.max(gnd + 125, this.sortie === 'ocean-strike' ? 235 : 275), z: 420 };
+    this.player.velocity = { x: 0, y: 0, z: -260 };
+    this.syncPrevAll();
+  }
+
+  public getDepartureStatus(): {
+    readonly active: boolean;
+    readonly progress: number;
+    readonly stageLabel: string;
+    readonly prompt: string;
+  } | null {
+    if (!this.departureActive || !this.careerLevel) return null;
+    const p = clamp(this.departureTimerSec / this.departureDurationSec, 0, 1);
+    const prompt = p < 0.36
+      ? 'ACCELERATING — Hold SHIFT / SPEED + to roll out'
+      : p < 0.78
+        ? 'LIFT OFF — Pull UP (W / ↑ or Stick Up) to climb!'
+        : 'CLIMBING OUT — Entering mission airspace';
+    return { active: true, progress: p, stageLabel: this.careerLevel.startLocationLabel.toUpperCase(), prompt };
+  }
+
+  public getBossStatus(): {
+    readonly code: string;
+    readonly name: string;
+    readonly hp: number;
+    readonly maxHp: number;
+    readonly phase: number;
+    readonly phaseCount: number;
+    readonly phaseName: string;
+    readonly accentHex: string;
+    readonly bannerText: string;
+  } | null {
+    const boss = this.careerLevel?.boss;
+    if (!boss) return null;
+    const slot = this.aiAgents.find((a) => a.entity.id === 'boss-lead');
+    const hp = slot && slot.entity.alive ? Math.max(0, Math.round(slot.entity.health)) : 0;
+    const phaseName = boss.phaseNames[Math.max(0, Math.min(boss.phaseNames.length - 1, this.bossPhaseIndex - 1))] ?? 'Phase';
+    return {
+      code: boss.code,
+      name: boss.name,
+      hp,
+      maxHp: boss.maxHealth,
+      phase: this.bossPhaseIndex,
+      phaseCount: boss.phaseCount,
+      phaseName,
+      accentHex: boss.accentHex,
+      bannerText: this.bossBannerTimerSec > 0 ? this.bossBannerText : '',
+    };
+  }
+
+  public computeCareerStars(): 1 | 2 | 3 {
+    const hp = this.player.health;
+    const rem = this.timeRemainingSec ?? 99;
+    if (this.careerLevel?.boss) return hp >= 60 ? 3 : hp >= 35 ? 2 : 1;
+    if (this.careerLevel?.difficulty.timeLimitSec && rem < 10) return 1;
+    if (hp >= 75 && rem >= 18) return 3;
+    if (hp >= 50) return 2;
+    return 1;
   }
 
   public applyHangarProgress(progress: HangarProgress): void {
@@ -243,6 +469,30 @@ export class SimulationWorld {
   }
 
   public getMissionObjective(): { readonly label: string; readonly done: number; readonly total: number } {
+    if (this.careerLevel) {
+      const lvl = this.careerLevel;
+      if (lvl.boss) {
+        const boss = this.aiAgents.find((a) => a.entity.id === 'boss-lead');
+        const hp = boss && boss.entity.alive ? Math.max(0, Math.round(boss.entity.health)) : 0;
+        return { label: lvl.boss.code, done: lvl.boss.maxHealth - hp, total: lvl.boss.maxHealth };
+      }
+      if (lvl.difficulty.enduranceSec !== null) {
+        const targetSec = Math.round(lvl.difficulty.enduranceSec);
+        return { label: 'HOLD', done: Math.min(targetSec, Math.floor(this.enduranceElapsedSec)), total: targetSec };
+      }
+      if (lvl.activity === 'intercept') {
+        const total = Math.max(1, lvl.difficulty.enemyCount);
+        return { label: 'JETS', done: Math.min(total, this.careerKillsCount), total };
+      }
+      const gTotal = this.gates.length;
+      const gDone = this.gates.filter((g) => g.cleared).length;
+      const tTotal = this.groundTargets.length;
+      const tDone = this.groundTargets.filter((g) => !g.alive).length;
+      if (gTotal + tTotal > 0) {
+        return { label: gTotal > 0 && tTotal === 0 ? 'GATES' : tTotal > 0 && gTotal === 0 ? 'TARGETS' : 'OBJ', done: gDone + tDone, total: gTotal + tTotal };
+      }
+      return { label: 'FLY', done: this.departureActive ? 0 : 1, total: 1 };
+    }
     if (this.sortie === 'ocean-strike') {
       const total = this.groundTargets.length;
       const done = this.groundTargets.filter((g) => !g.alive).length;
@@ -264,10 +514,13 @@ export class SimulationWorld {
 
   private checkMissionComplete(): void {
     if (this.missionComplete || !this.player.alive) return;
+    if (this.careerLevel && this.departureActive) return;
     const obj = this.getMissionObjective();
     if (obj.total > 0 && obj.done >= obj.total) {
       this.missionComplete = true;
-      this.missionStars = this.player.health >= 70 ? 3 : this.player.health >= 40 ? 2 : 1;
+      this.missionStars = this.careerLevel
+        ? this.computeCareerStars()
+        : (this.player.health >= 70 ? 3 : this.player.health >= 40 ? 2 : 1);
       this.activeWarnings = [];
       this.pendingEvents.push({
         kind: 'mission-complete',
@@ -379,6 +632,7 @@ export class SimulationWorld {
   }
 
   public syncGroundTargetsFromManifest(manifest: WfcSeedManifest): void {
+    if (this.careerLevel) return;
     if (this.sortie === 'ocean-strike') {
       if (this.groundTargets.length === 0) this.spawnNavalFleet();
       return;
@@ -540,6 +794,11 @@ export class SimulationWorld {
     this.screenShake = 0;
     this.incomingWarning = false;
     this.pullUpWarning = false;
+    if (this.careerLevel) {
+      this.setupInitialLayout(0);
+      this.syncPrevAll();
+      return;
+    }
     if (this.sortie === 'ocean-strike') {
       this.spawnNavalFleet();
     } else if (this.missionId === 'm4-canyon-showdown') {
@@ -731,6 +990,56 @@ export class SimulationWorld {
       return;
     }
     this.airborneSec += clampedDt;
+    if (this.bossBannerTimerSec > 0) this.bossBannerTimerSec = Math.max(0, this.bossBannerTimerSec - clampedDt);
+    if (this.checkpointBannerTimerSec > 0) this.checkpointBannerTimerSec = Math.max(0, this.checkpointBannerTimerSec - clampedDt);
+
+    if (this.careerLevel && !this.missionComplete) {
+      if (this.departureActive) {
+        this.departureTimerSec += clampedDt;
+        const p = clamp(this.departureTimerSec / this.departureDurationSec, 0, 1);
+        const targetSpd = 92 + p * 185 + (input.throttle - 0.6) * 40;
+        const waterY = this.waterLevelMeters ?? -999;
+        const gnd = Math.max(waterY, this.terrainHeightAt(this.player.position.x, this.player.position.z));
+        if (p < 0.36) {
+          this.player.position.y = Math.max(this.player.position.y, gnd + 12);
+          this.player.velocity.y = 0;
+          this.player.velocity.z = -Math.max(92, targetSpd);
+        } else {
+          const climb = Math.max(0.2, input.pitch * 0.8 + 0.35);
+          this.player.velocity.y = Math.max(8, climb * 34);
+          this.player.velocity.z = -Math.max(150, targetSpd);
+        }
+        this.player.position.x += this.player.velocity.x * clampedDt;
+        this.player.position.y += this.player.velocity.y * clampedDt;
+        this.player.position.z += this.player.velocity.z * clampedDt;
+        this.player.throttle = Math.max(0.75, input.throttle);
+        this.player.stallActive = false;
+        if (this.departureTimerSec >= this.departureDurationSec) {
+          this.departureActive = false;
+          this.player.position.y = Math.max(this.player.position.y, gnd + 95);
+        }
+        this.tick += 1;
+        this.simTimeSec += clampedDt;
+        this.lastProcessedInputSeq = input.seq;
+        return;
+      }
+      if (this.timeRemainingSec !== null) {
+        this.timeRemainingSec = Math.max(0, this.timeRemainingSec - clampedDt);
+        if (this.timeRemainingSec <= 0) {
+          this.triggerPlayerCrash('TIME EXPIRED');
+          this.tick += 1;
+          this.simTimeSec += clampedDt;
+          return;
+        }
+      }
+      if (this.careerLevel.difficulty.enduranceSec !== null) {
+        this.enduranceElapsedSec += clampedDt;
+      }
+      if (this.careerLevel.difficulty.windStrength > 0) {
+        const gust = Math.sin(this.simTimeSec * 0.72) * this.careerLevel.difficulty.windStrength * 14;
+        this.player.velocity.x += gust * clampedDt;
+      }
+    }
 
     // Smooth auto-reloading timers driving curved HUD ammo gauges.
     if (this.ammoMissiles < this.maxAmmoMissiles) {
@@ -892,15 +1201,26 @@ export class SimulationWorld {
         });
         this.boostTimerSec = 1.6;
         this.ammoMissiles = Math.min(this.maxAmmoMissiles, this.ammoMissiles + 1);
+        if (this.careerLevel && this.careerLevel.difficulty.checkpointGates.includes(g.order + 1)) {
+          this.player.health = Math.min(100, this.player.health + 20);
+          this.ammoFlares = Math.min(this.maxAmmoFlares, this.ammoFlares + 1);
+          this.ammoCannon = Math.min(this.maxAmmoCannon, this.ammoCannon + 30);
+          this.checkpointBannerText = '✓ CHECKPOINT SAVED · +20% HULL & AMMO';
+          this.checkpointBannerTimerSec = 2.6;
+        }
         this.pendingEvents.push({ kind: 'gate-pass', position: g.position, intensity: 1 });
       }
     }
     if (this.gates.length > 0 && this.gates.every((g) => g.cleared)) {
-      this.wave += 1;
-      if (this.sortie === 'sunset-canyon' && this.groundTargets.every((gt) => !gt.alive)) {
+      if (this.careerLevel) {
         this.checkMissionComplete();
       } else {
-        for (const g of this.gates) g.cleared = false;
+        this.wave += 1;
+        if (this.sortie === 'sunset-canyon' && this.groundTargets.every((gt) => !gt.alive)) {
+          this.checkMissionComplete();
+        } else {
+          for (const g of this.gates) g.cleared = false;
+        }
       }
     }
 
@@ -945,7 +1265,7 @@ export class SimulationWorld {
       const a = this.aiAgents[i];
       if (!a) continue;
       if (!a.entity.alive) {
-        if (this.missionId === 'm4-canyon-showdown') continue;
+        if (this.missionId === 'm4-canyon-showdown' || this.careerLevel) continue;
         a.respawnTimerSec -= clampedDt;
         if (a.respawnTimerSec <= 0) {
           a.entity.alive = true;
@@ -1094,6 +1414,7 @@ export class SimulationWorld {
           this.shotsHitCount += 1;
           this.hitMarkerTimerSec = 0.22;
           this.pendingEvents.push({ kind: 'hit', position: [b.x, b.y, b.z], intensity: 0.7 });
+          if (a.entity.id === 'boss-lead') this.updateBossPhase(a.entity.health);
           if (a.entity.health <= 0) {
             this.destroyAiAgent(a);
           }
@@ -1165,7 +1486,15 @@ export class SimulationWorld {
         if (d < hitDist) {
           if (hitAi) {
             this.shotsHitCount += 1;
-            this.destroyAiAgent(hitAi);
+            if (hitAi.entity.id === 'boss-lead') {
+              hitAi.entity.health -= 95 * this.weaponDmgMult;
+              this.updateBossPhase(hitAi.entity.health);
+              this.hitMarkerTimerSec = 0.32;
+              this.pendingEvents.push({ kind: 'hit', position: [hitAi.entity.position.x, hitAi.entity.position.y, hitAi.entity.position.z], intensity: 1.0 });
+              if (hitAi.entity.health <= 0) this.destroyAiAgent(hitAi);
+            } else {
+              this.destroyAiAgent(hitAi);
+            }
           } else if (hitGnd) {
             this.shotsHitCount += 1;
             const dmg = (m.isAgm ? 135 : 65) * this.weaponDmgMult;
@@ -1298,20 +1627,42 @@ export class SimulationWorld {
     }
   }
 
+  private updateBossPhase(curHp: number): void {
+    const boss = this.careerLevel?.boss;
+    if (!boss) return;
+    this.bossHealth = Math.max(0, curHp);
+    const ratio = clamp(this.bossHealth / Math.max(1, boss.maxHealth), 0, 1);
+    const computedPhase = Math.min(boss.phaseCount, Math.floor((1 - ratio) * boss.phaseCount) + 1);
+    if (computedPhase > this.bossPhaseIndex && this.bossHealth > 0) {
+      this.bossPhaseIndex = computedPhase;
+      const pName = boss.phaseNames[computedPhase - 1] ?? `Phase ${computedPhase}`;
+      this.bossBannerText = `${boss.code} ${boss.name} — PHASE ${computedPhase}/${boss.phaseCount}: ${pName.toUpperCase()}`;
+      this.bossBannerTimerSec = 3.2;
+      this.screenShake = Math.min(1, this.screenShake + 0.35);
+      const lead = this.aiAgents.find((a) => a.entity.id === 'boss-lead');
+      if (lead) lead.fireCooldownSec = Math.min(lead.fireCooldownSec, 2.2);
+    }
+  }
+
   private destroyAiAgent(a: AiAgentSlot): void {
     a.entity.alive = false;
     a.entity.health = 0;
     a.respawnTimerSec = 5.0;
+    if (a.entity.id === 'boss-lead') {
+      this.bossHealth = 0;
+    } else if (this.careerLevel) {
+      this.careerKillsCount += 1;
+    }
     this.hits += 1;
     this.combo = Math.min(8, this.combo + 1);
     this.comboTimerSec = 9;
-    this.score += 250 * this.combo;
-    this.creditsEarned += 150;
+    this.score += (a.entity.id === 'boss-lead' ? 1500 : 250) * this.combo;
+    this.creditsEarned += a.entity.id === 'boss-lead' ? 500 : 150;
     this.pendingScoreEvents.push({
       kind: 'kill',
       targetKind: a.entity.kind,
       combo: this.combo,
-      basePoints: 250,
+      basePoints: a.entity.id === 'boss-lead' ? 1500 : 250,
       simTimeSec: this.simTimeSec,
     });
     this.hitMarkerTimerSec = 0.35;
@@ -1319,9 +1670,9 @@ export class SimulationWorld {
     this.pendingEvents.push({
       kind: 'explosion',
       position: [a.entity.position.x, a.entity.position.y, a.entity.position.z],
-      intensity: 1.35,
+      intensity: a.entity.id === 'boss-lead' ? 2.2 : 1.35,
     });
-    if (this.missionId === 'm4-canyon-showdown') {
+    if (this.missionId === 'm4-canyon-showdown' || this.careerLevel) {
       this.checkMissionComplete();
     }
   }

@@ -929,6 +929,130 @@
         margin-bottom: 6px;
       }
 
+      /* -------- Career Mode Screens -------- */
+      #career-open-btn {
+        cursor: pointer;
+        border: 1px solid rgba(167, 139, 250, 0.85);
+        background: linear-gradient(135deg, rgba(79, 70, 229, 0.90), rgba(14, 116, 144, 0.88));
+        color: #f8fbff;
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        padding: 12px 22px;
+        border-radius: 999px;
+        box-shadow: 0 8px 24px rgba(79, 70, 229, 0.35);
+      }
+      #career-open-btn:hover { transform: translateY(-1px); border-color: #c4b5fd; }
+      #skip-departure-btn {
+        pointer-events: auto;
+        cursor: pointer;
+        position: fixed;
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        min-height: 44px;
+        padding: 8px 20px;
+        border-radius: 999px;
+        border: 1.5px solid #7df6ff;
+        background: rgba(6, 26, 46, 0.86);
+        color: #e8ffff;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+      }
+      #skip-departure-btn.hidden { display: none; }
+      .career-card-wide { width: min(96vw, 760px) !important; }
+      .stage-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin: 10px 0 12px;
+      }
+      .stage-card {
+        cursor: pointer;
+        text-align: left;
+        border: 1px solid rgba(125, 246, 255, 0.28);
+        border-radius: 12px;
+        background: rgba(10, 32, 52, 0.82);
+        color: #f0fcff;
+        padding: 0;
+        overflow: hidden;
+        transition: transform 0.12s ease, border-color 0.12s ease;
+      }
+      .stage-card:hover:not(:disabled) { transform: translateY(-2px); border-color: #7df6ff; }
+      .stage-card.locked { opacity: 0.56; border-style: dashed; }
+      .stage-card.done { border-color: #34d399; }
+      .stage-art {
+        height: 44px;
+        padding: 6px 10px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+      }
+      .stage-body { padding: 8px 10px; }
+      .stage-name { font-size: 12px; font-weight: 800; margin-bottom: 2px; }
+      .stage-sub { font-size: 10px; color: rgba(205, 238, 255, 0.78); margin-bottom: 5px; }
+      .stage-prog-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden; margin-bottom: 4px; }
+      .stage-prog-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); }
+      .stage-meta { display: flex; justify-content: space-between; font-size: 10px; font-family: ui-monospace, monospace; color: #ffe484; }
+      .level-grid {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 7px;
+        margin: 8px 0 10px;
+      }
+      .lvl-card {
+        cursor: pointer;
+        border: 1px solid rgba(125, 246, 255, 0.28);
+        border-radius: 10px;
+        background: rgba(12, 36, 58, 0.76);
+        color: #f0fcff;
+        padding: 7px 6px;
+        min-height: 58px;
+        text-align: center;
+        font-size: 10.5px;
+      }
+      .lvl-card.selected { border-color: #7df6ff; box-shadow: 0 0 12px rgba(125, 246, 255, 0.35); background: rgba(14, 116, 144, 0.6); }
+      .lvl-card.cleared { border-color: #34d399; }
+      .lvl-card.boss { border-color: rgba(251, 146, 60, 0.72); }
+      .lvl-card.locked { opacity: 0.48; border-style: dashed; }
+      .lvl-num { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 800; color: #7df6ff; }
+      .lvl-nm { font-size: 10px; font-weight: 700; margin: 2px 0; line-height: 1.15; }
+      .lvl-stars { font-size: 11px; color: #ffd84d; letter-spacing: 1px; }
+      .lvl-detail-box {
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(10, 32, 52, 0.85);
+        border: 1px solid rgba(125, 246, 255, 0.28);
+        margin-bottom: 10px;
+        font-size: 11.5px;
+        line-height: 1.38;
+      }
+      .lvl-detail-box strong { color: #7df6ff; }
+      @media (max-height: 540px) {
+        .career-card-wide { padding: 10px 14px !important; }
+        .stage-grid { gap: 6px; margin: 6px 0 8px; }
+        .stage-art { height: 28px; padding: 4px 8px; font-size: 9px; }
+        .stage-body { padding: 5px 8px; }
+        .stage-name { font-size: 11px; }
+        .level-grid { gap: 5px; margin: 5px 0 7px; }
+        .lvl-card { min-height: 46px; padding: 4px; }
+        .lvl-detail-box { padding: 6px 9px; font-size: 10.5px; margin-bottom: 7px; }
+        #career-open-btn { padding: 9px 16px; font-size: 12px; }
+      }
+      @media (max-width: 640px) {
+        .stage-grid { grid-template-columns: repeat(2, 1fr); }
+        .level-grid { grid-template-columns: repeat(2, 1fr); }
+      }
+
       /* -------- Touch Controls (active only when body.input-touch is set) -------- */
       #touch-stick {
         display: none;
@@ -1125,6 +1249,7 @@
       <div id="touch-stick" role="application" aria-label="Flight Steering Stick">
         <div id="touch-stick-knob"></div>
       </div>
+      <button id="skip-departure-btn" class="hidden" type="button">SKIP INTRO [ENTER]</button>
     </div>
 
     <!-- Rotate-to-landscape guard shown only in touch mode while in portrait orientation -->
@@ -1157,7 +1282,8 @@
       <div class="mission-meta-tag" id="mission-meta-tag">Clear Daylight · Fleet Assault</div>
       <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs</div>
       <div class="action-row" style="flex-wrap:wrap; justify-content:center;">
-        <button id="play-btn" type="button">LAUNCH SORTIE</button>
+        <button id="play-btn" type="button">QUICK PLAY</button>
+        <button id="career-open-btn" type="button">CAREER · LV 1/60</button>
         <button id="tutorial-open-btn" class="sortie-pill" type="button">TUTORIAL</button>
         <button id="hangar-open-btn" type="button">HANGAR</button>
       </div>
@@ -1328,6 +1454,78 @@
           <button id="replay-mission-btn" class="menu-btn" type="button">REPLAY MISSION</button>
           <button id="vic-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
           <button id="vic-home-btn" class="menu-btn" type="button">HOME PAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Career Mode: Stage Selection (6 Stages, 60 Levels) -->
+    <div id="career-stages-modal" class="modal-backdrop hidden" role="dialog" aria-label="Career Stages">
+      <div class="modal-card career-card-wide">
+        <div class="modal-head">
+          <h2>CAREER MODE · 6 STAGES</h2>
+          <span id="career-rank-pill" class="credits-pill">CADET · 0/180 ★</span>
+        </div>
+        <div id="career-stage-grid" class="stage-grid"></div>
+        <div class="action-row" style="justify-content:flex-end; flex-wrap:wrap;">
+          <button id="career-stages-back-btn" class="menu-btn" type="button">BACK</button>
+          <button id="career-continue-btn" class="menu-btn primary" type="button">CONTINUE CAREER</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Career Mode: Level Selection (10 Levels per Stage) -->
+    <div id="career-levels-modal" class="modal-backdrop hidden" role="dialog" aria-label="Career Levels">
+      <div class="modal-card career-card-wide">
+        <div class="modal-head">
+          <h2 id="career-stage-title">STAGE 1 · COASTAL ACADEMY</h2>
+          <span id="career-stage-stars-pill" class="credits-pill">0/30 ★</span>
+        </div>
+        <div id="career-level-grid" class="level-grid"></div>
+        <div id="career-level-detail" class="lvl-detail-box"></div>
+        <div class="action-row" style="justify-content:flex-end; flex-wrap:wrap;">
+          <button id="career-levels-back-btn" class="menu-btn" type="button">STAGES</button>
+          <button id="career-level-play-btn" class="menu-btn primary" type="button">PLAY LEVEL</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Career Mode: Level Results Modal -->
+    <div id="career-result-modal" class="modal-backdrop hidden" role="dialog" aria-label="Career Level Results">
+      <div class="modal-card" style="text-align:center;">
+        <h2 id="cres-heading" style="margin:0 0 4px; letter-spacing:0.14em; color:#34d399;">LEVEL CLEARED</h2>
+        <div id="cres-stars" class="star-row">★★★</div>
+        <div style="margin-bottom:6px;">
+          <span id="cres-level-badge" class="rank-badge">STAGE 1 · LV 1</span>
+          <span id="cres-record-badge" class="record-pill hidden">★ NEW BEST</span>
+        </div>
+        <div id="cres-unlock" class="unlock-banner hidden"></div>
+        <div id="cres-obj" class="upg-sub" style="margin-bottom:10px;"></div>
+        <div class="debrief-grid">
+          <div class="debrief-cell"><div class="debrief-lbl">SCORE / BEST</div><div id="cres-score" class="debrief-val">0</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">REWARD</div><div id="cres-reward" class="debrief-val">+0 CR</div><div id="cres-reward-sub" class="payout-sub"></div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TIME / HULL</div><div id="cres-time" class="debrief-val">0s / 100%</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">PILOT RANK</div><div id="cres-rank" class="debrief-val">Cadet</div></div>
+        </div>
+        <div class="menu-list" style="grid-template-columns:1fr 1fr;">
+          <button id="cres-next-btn" class="menu-btn primary" style="grid-column:1 / -1;" type="button">NEXT LEVEL</button>
+          <button id="cres-replay-btn" class="menu-btn" type="button">REPLAY LEVEL</button>
+          <button id="cres-stages-btn" class="menu-btn" type="button">STAGE SELECT</button>
+          <button id="cres-home-btn" class="menu-btn" style="grid-column:1 / -1;" type="button">HOME PAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Career Mode: Special Finale Complete Screen (Level 60!) -->
+    <div id="career-complete-modal" class="modal-backdrop hidden" role="dialog" aria-label="Career Complete">
+      <div class="modal-card" style="text-align:center; border-color:#f472b6;">
+        <h2 style="margin:0 0 6px; letter-spacing:0.16em; color:#f472b6;">CAREER COMPLETE</h2>
+        <div class="star-row" id="ccomp-stars">★★★</div>
+        <div class="rank-badge" style="border-color:#f472b6; color:#fbcfe8;">APEX LEGEND</div>
+        <p id="ccomp-summary" class="upg-sub" style="margin:10px 0 14px; font-size:12.5px; line-height:1.45;"></p>
+        <div class="menu-list">
+          <button id="ccomp-replay-btn" class="menu-btn primary" type="button">REPLAY FINALE (LV 60)</button>
+          <button id="ccomp-stages-btn" class="menu-btn" type="button">STAGE SELECT</button>
+          <button id="ccomp-home-btn" class="menu-btn" type="button">HOME PAGE</button>
         </div>
       </div>
     </div>

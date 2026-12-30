@@ -331,6 +331,21 @@ export class MetaProfileRepository {
     return this.state.unlockedMissionIds.includes(missionId);
   }
 
+  /** Grants a capped, deduplicated first-time Career level credit reward into the shared Hangar wallet. */
+  public grantCareerReward(levelId: string, amount: number): number {
+    const key = `career:${levelId}`;
+    if (!levelId || this.state.settledSortieIds.includes(key)) return 0;
+    const safeAmt = sanitizeCredits(amount, 2500);
+    if (safeAmt <= 0) return 0;
+    const credited = this.addCreditsInternal(safeAmt);
+    this.state.settledSortieIds.push(key);
+    if (this.state.settledSortieIds.length > MAX_HISTORY_IDS) {
+      this.state.settledSortieIds.shift();
+    }
+    this.persist();
+    return credited;
+  }
+
   public unlockMission(missionId: string): boolean {
     if (!MISSION_PRESETS.some((m) => m.id === missionId)) return false;
     if (this.state.unlockedMissionIds.includes(missionId)) return false;

@@ -48,7 +48,7 @@ npm run package:portals
 
 ### On a Laptop or Desktop (Chrome / Edge / Firefox / Safari)
 1. Open the test link in your browser (resize to normal full window or a smaller `800×450` window to check readability).
-2. Click **LAUNCH SORTIE**.
+2. Click **QUICK PLAY** (M1–M4) or **CAREER · LV 1/60** (6 stages, 60 levels).
 3. Click the green tutorial panel (or press `Enter` / `→`) to step through each tip, or click **SKIP**.
 4. **Controls:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` air missile · `K` strike missile · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
 5. Play **M1: Ocean Strike** (try aiming at the ships and offshore oil rigs!), and if you unlock **M2**, try the sunset canyon gates too.
@@ -62,9 +62,11 @@ Try to include at least **2 regular laptops**, **1 gaming PC**, **2 Android phon
 | # | Quick Check | Pass / Issue? |
 | :-: | :--- | :---: |
 | 1 | Loading bar finishes smoothly with no blank screen | ☐ Pass ☐ Issue |
-| 2 | First 30 seconds after **LAUNCH SORTIE** feel clear | ☐ Pass ☐ Issue |
+| 2 | First 30 seconds after **QUICK PLAY** or **CAREER MODE** feel clear | ☐ Pass ☐ Issue |
 | 3 | Paused green tutorial works (`NEXT`, `SKIP`, and keys don't fire while paused) | ☐ Pass ☐ Issue |
 | 4 | Both offshore oil rigs in M1 sit cleanly in open water | ☐ Pass ☐ Issue |
+| 5 | In **Career Mode**, Stage 1 Lv 1 (**Seaside Takeoff**) departure works, and replaying shows **Skip Intro** | ☐ Pass ☐ Issue |
+| 6 | Stage 1 completion unlocks Stage 2 (and Quick Play progress stays separate) | ☐ Pass ☐ Issue |
 | 5 | Flying, shooting, crashing, retry & results screen feel responsive | ☐ Pass ☐ Issue |
 | 6 | **Settings** changes save after refresh (`AUTO-ACCEL` starts **OFF** for new players) | ☐ Pass ☐ Issue |
 | 7 | **Contact Us** shows only `support.apexfighter@gmail.com` and **Copy Email** works | ☐ Pass ☐ Issue |
@@ -79,7 +81,7 @@ Try to include at least **2 regular laptops**, **1 gaming PC**, **2 Android phon
 4. **Confusing controls:** Did any key or touch button feel confusing, awkward, hard to reach, or stuck?
 5. **Enjoyment:** What was the most fun moment? What felt boring or frustrating?
 6. **Readability:** Was any text, marker, warning, or button hard to read on your screen?
-7. **Would you play again?** *(Yes / Maybe / No — and one sentence why!)*
+7. **Would you play again / continue Career?** *(Did Stage 1 make you want to unlock Stage 2 toward Level 60? Yes / Maybe / No — why?)*
 8. **Stopping point:** When did you feel like stopping?
 
 ---
