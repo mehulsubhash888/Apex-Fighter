@@ -409,6 +409,26 @@ export function createPackedFleetBuffers(): PackedFleetBuffers {
   };
 }
 
+function rotateShipLocalPoint(
+  lx: number,
+  ly: number,
+  lz: number,
+  roll: number,
+  pitch: number,
+  yaw: number,
+): readonly [number, number, number] {
+  const cr = Math.cos(roll); const sr = Math.sin(roll);
+  const cp = Math.cos(pitch); const sp = Math.sin(pitch);
+  const cy = Math.cos(yaw); const sy = Math.sin(yaw);
+  const rx = lx * cr - ly * sr;
+  const ry = lx * sr + ly * cr;
+  const rz = lz;
+  const px = rx;
+  const py = ry * cp - rz * sp;
+  const pz = ry * sp + rz * cp;
+  return [px * cy + pz * sy, py, -px * sy + pz * cy];
+}
+
 export function packFleetAndGates(
   groundTargets: readonly GroundTarget[],
   gates: readonly SkyGate[],
@@ -444,10 +464,9 @@ export function packFleetAndGates(
       out.carrierInstData[off + 8] = sinkRoll; out.carrierInstData[off + 9] = sinkPitch; out.carrierInstData[off + 10] = 0.36; out.carrierInstData[off + 11] = hp;
       carrierCount += 1;
       if (radarCount < MAX_RADAR_INSTANCES && sinkRaw < 0.55) {
-        const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
-        const mx = 22.5 * c + (-1.0) * s; const mz = -22.5 * s + (-1.0) * c;
+        const [mx, my, mz] = rotateShipLocalPoint(22.5, 57.5, -1.0, sinkRoll, sinkPitch, gt.headingRad);
         const ro = radarCount * 12;
-        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + 57.5; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.1;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + my; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.1;
         out.radarInstData[ro + 4] = 1.25; out.radarInstData[ro + 5] = 1.1; out.radarInstData[ro + 6] = 1.1; out.radarInstData[ro + 7] = 0;
         out.radarInstData[ro + 8] = sinkRoll; out.radarInstData[ro + 9] = sinkPitch; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
         radarCount += 1;
@@ -465,10 +484,9 @@ export function packFleetAndGates(
       out.ddgInstData[off + 8] = sinkRoll; out.ddgInstData[off + 9] = sinkPitch; out.ddgInstData[off + 10] = 0.41; out.ddgInstData[off + 11] = hp;
       ddgCount += 1;
       if (radarCount < MAX_RADAR_INSTANCES && sinkRaw < 0.55) {
-        const c = Math.cos(gt.headingRad); const s = Math.sin(gt.headingRad);
-        const mz = -7.5 * c; const mx = -7.5 * s;
+        const [mx, my, mz] = rotateShipLocalPoint(0, 42.2, -7.5, sinkRoll, sinkPitch, gt.headingRad);
         const ro = radarCount * 12;
-        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + 42.2; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.6 + ddgCount;
+        out.radarInstData[ro + 0] = gt.position[0] + mx; out.radarInstData[ro + 1] = drawY + my; out.radarInstData[ro + 2] = gt.position[2] + mz; out.radarInstData[ro + 3] = gt.headingRad + simTimeSec * 2.6 + ddgCount;
         out.radarInstData[ro + 4] = 0.9; out.radarInstData[ro + 5] = 0.9; out.radarInstData[ro + 6] = 0.9; out.radarInstData[ro + 7] = 0;
         out.radarInstData[ro + 8] = sinkRoll; out.radarInstData[ro + 9] = sinkPitch; out.radarInstData[ro + 10] = 0.72; out.radarInstData[ro + 11] = hp;
         radarCount += 1;

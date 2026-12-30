@@ -646,6 +646,69 @@ async function boot(): Promise<void> {
     syncStickVisual();
   };
   const isPortraitViewport = () => window.innerHeight > window.innerWidth;
+  let qaObserveTargetId: string | null = null;
+  let qaObserveAngleSec = 0;
+  let qaObserveHideHud = false;
+  if (IS_TEST_UNLOCK_BUILD && typeof window !== 'undefined') {
+    (window as unknown as Record<string, unknown>)['__apexTestQa'] = {
+      observeTarget: (id: string | null, hideHud = false) => {
+        qaObserveTargetId = id;
+        qaObserveHideHud = hideHud;
+        if (hideHud) hudChrome?.classList.add('hidden');
+        else if (isPlaying) hudChrome?.classList.remove('hidden');
+      },
+      sinkTarget: (id: string) => {
+        const gt = active.world.groundTargets.find((g) => g.id === id);
+        if (!gt || !gt.alive) return false;
+        gt.health = 0;
+        gt.alive = false;
+        gt.burning = true;
+        gt.sinkProgress = 0;
+        gt.sunkRemoved = false;
+        particles.spawnExplosion([gt.position[0], gt.position[1] + 18, gt.position[2]], 2.1);
+        particles.spawnShipFirePlume([gt.position[0], gt.position[1] + 14, gt.position[2]], 1.5);
+        return true;
+      },
+      getTelemetry: () => {
+        const w = active.world;
+        const ai = w.aiAgents
+          .filter((a) => a.entity.alive)
+          .map((a) => {
+            const floor = w.sampleObstacleFloor(a.entity.position.x, a.entity.position.z);
+            return {
+              id: a.entity.id,
+              x: Math.round(a.entity.position.x),
+              y: Math.round(a.entity.position.y * 10) / 10,
+              z: Math.round(a.entity.position.z),
+              floor: Math.round(floor * 10) / 10,
+              clearance: Math.round((a.entity.position.y - floor) * 10) / 10,
+            };
+          });
+        return {
+          simTimeSec: Math.round(w.simTimeSec * 100) / 100,
+          backend: active.renderer?.backend ?? 'canvas2d-fallback',
+          missionId: activeMissionId,
+          careerLevelId: activeCareerLevel?.id ?? null,
+          departureActive: w.departureActive,
+          departureLiftoff: w.departureLiftoff,
+          playerSpeedKph: Math.round(Math.hypot(w.player.velocity.x, w.player.velocity.y, w.player.velocity.z) * 3.6),
+          playerY: Math.round(w.player.position.y * 10) / 10,
+          playerZ: Math.round(w.player.position.z * 10) / 10,
+          playerAgl: Math.round(w.player.aglMeters * 10) / 10,
+          playerAlive: w.player.alive,
+          ai,
+          targets: w.groundTargets.map((g) => ({
+            id: g.id,
+            kind: g.kind,
+            alive: g.alive,
+            burning: g.burning,
+            sinkProgress: Math.round((g.sinkProgress ?? 0) * 1000) / 1000,
+            sunkRemoved: Boolean(g.sunkRemoved),
+          })),
+        };
+      },
+    };
+  }
   const abControl: AfterburnerControlState = {
     throttle: active.world.player.throttle,
     afterburner: true,
@@ -1303,7 +1366,7 @@ async function boot(): Promise<void> {
   };
 
   const switchMission = async (missionId: MissionId, bypassLock = false) => {
-    if (loadingSortie || missionId === activeMissionId) return;
+    if (loadingSortie || (missionId === activeMissionId && !active.world.careerLevel)) return;
     if (!bypassLock && !metaRepo.isMissionUnlocked(missionId)) {
       const reqIdx = MISSION_PRESETS.findIndex((m) => m.id === missionId);
       const prev = reqIdx > 0 ? MISSION_PRESETS[reqIdx - 1] : null;
@@ -2043,11 +2106,14 @@ async function boot(): Promise<void> {
       if (smokePulseTimer <= 0) {
         smokePulseTimer = 0.18;
         for (const gt of world.groundTargets) {
-          if (!gt.sunkRemoved && (gt.burning || (!gt.alive && (gt.sinkProgress ?? 0) < 0.72))) {
-            particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.3 : gt.kind === 'carrier' ? 1.4 : 0.9);
+          if (gt.sunkRemoved) continue;
+          if (gt.alive && gt.burning) {
+            particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.05 : gt.kind === 'carrier' ? 1.1 : 0.72);
+          } else if (!gt.alive && (gt.sinkProgress ?? 0) < 0.38) {
+            particles.spawnShipFirePlume(gt.position, 0.34);
           }
         }
-        if (!world.player.alive && world.crashPos) particles.spawnShipFirePlume(world.crashPos, 1.65);
+        if (!world.player.alive && world.crashPos) particles.spawnShipFirePlume(world.crashPos, 1.45);
       }
       particles.update(simDt);
 
@@ -2301,6 +2367,18 @@ async function boot(): Promise<void> {
       const renderTargetsForGpu = activeCareerLevel?.stageNumber === 4 && renderGroundTargets.length === 0
         ? (activeCareerLevel.departureKind === 'carrier-deck' ? STAGE_4_DEPARTURE_CARRIER_FLEET : STAGE_SCENIC_CARRIER_FLEET)
         : renderGroundTargets;
+      let effCamMode: CameraViewMode = cameraMode;
+      let effCrashPos = world.crashPos;
+      let effCrashTimer = world.crashTimerSec;
+      if (IS_TEST_UNLOCK_BUILD && qaObserveTargetId) {
+        const obs = renderTargetsForGpu.find((g) => g.id === qaObserveTargetId);
+        if (obs) {
+          qaObserveAngleSec += clampedFrameDt;
+          effCamMode = 'crash';
+          effCrashPos = [obs.position[0], obs.position[1] + 8, obs.position[2]];
+          effCrashTimer = qaObserveAngleSec * 0.6;
+        }
+      }
       active.renderer.render(
         snapshot, active.terrain.meta, vortexPools,
         {
@@ -2308,14 +2386,14 @@ async function boot(): Promise<void> {
           groundTargets: renderTargetsForGpu,
           tracers: renderTracers,
           particles,
-          cameraMode,
+          cameraMode: effCamMode,
           screenShake: reducedMotion ? 0 : world.screenShake,
           liveryIndex: hangar.liveryIndex,
           aircraftIndex: hangar.aircraftIndex,
           lockedTargetPos,
           stallActive: world.player.alive && world.player.stallActive,
-          crashPos: world.crashPos,
-          crashTimerSec: world.crashTimerSec,
+          crashPos: effCrashPos,
+          crashTimerSec: effCrashTimer,
           ammoMissiles: world.ammoMissiles,
           ammoAgm: world.ammoAgm,
           stageStyleId: activeCareerLevel ? activeCareerLevel.stageNumber : 0,
@@ -2324,13 +2402,17 @@ async function boot(): Promise<void> {
       );
     }
 
-    if (loadingSortie) { requestAnimationFrame(frame); return; }
+    if (loadingSortie || (IS_TEST_UNLOCK_BUILD && qaObserveHideHud)) {
+      if (IS_TEST_UNLOCK_BUILD && qaObserveHideHud) hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+      requestAnimationFrame(frame);
+      return;
+    }
     const obj = world.getMissionObjective();
     const netStats = active.loopback.getStats();
     const depStatus = isPlaying && !isPaused && world.player.alive && !world.missionComplete
       ? world.getDepartureStatus(inputMode === 'touch')
       : null;
-    const canSkipDep = Boolean(depStatus && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId));
+    const canSkipDep = Boolean(depStatus && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId) && (!world.departureLiftoff || world.player.aglMeters < 35));
     skipDepartureBtn?.classList.toggle('hidden', !canSkipDep);
     if (depStatus && activeCareerLevel && depStatus.progress >= 0.98) {
       careerRepo.markDepartureSeen(activeCareerLevel.stageId);

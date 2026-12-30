@@ -35,7 +35,7 @@ function assertHtmlCompliance(htmlPath, target) {
     for (const f of fs.readdirSync(assetsDir)) {
       if (!f.endsWith('.js')) continue;
       const js = fs.readFileSync(path.join(assetsDir, f), 'utf8');
-      if (js.includes('TEST BUILD · ALL 6 UNLOCKED') || js.includes('CAREER · TEST (ALL 60)') || js.includes('apex_fighter_career_test_v1')) {
+      if (js.includes('TEST BUILD · ALL 6 UNLOCKED') || js.includes('CAREER · TEST (ALL 60)') || js.includes('apex_fighter_career_test_v1') || js.includes('__apexTestQa')) {
         throw new Error(`Release/portal bundle ${f} leaked test-unlock code!`);
       }
     }

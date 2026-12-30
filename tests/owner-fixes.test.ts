@@ -232,6 +232,11 @@ describe('Owner-reported regression fixes', () => {
       expect(sawRoll).toBe(true);
       expect(world.departureActive).toBe(false);
       expect(world.player.position.y).toBeGreaterThan(world.departureSurface!.deckY + 45);
+      // Confirm unobstructed climb-out corridor ahead of every stage runway/carrier deck (zero cliff walls!).
+      for (let z = 720; z >= -200; z -= 80) {
+        const hCenter = sampler(0, z);
+        expect(hCenter).toBeLessThan(180);
+      }
     }
   });
 

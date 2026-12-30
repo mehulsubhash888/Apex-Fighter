@@ -218,7 +218,7 @@ function fbmHimalayanPassage(nx: number, nz: number, seed: number): number {
   const wallMask = smoothstep(0.09, 0.44, d);
   const knifeEdge = Math.pow(ridge, 0.85) * 1080 * (0.28 + 0.96 * wallMask) + wallMask * 340;
   const glacierFloor = 96 + floorNoise * 42;
-  const backCols = smoothstep(0.35, 0.50, Math.abs(Math.sin((nz - 0.06) * Math.PI))) * ridge * 260;
+  const backCols = smoothstep(0.35, 0.50, Math.abs(Math.sin((nz - 0.06) * Math.PI))) * ridge * 260 * wallMask;
   return clamp(glacierFloor * (1 - wallMask) + knifeEdge * wallMask + backCols, 45, 1380);
 }
 
@@ -266,7 +266,7 @@ function fbmApexFrontier(nx: number, nz: number, seed: number): number {
   const terraced = steps / 6;
   const corridor = Math.abs(Math.sin((nx - 0.5) * Math.PI));
   const wallMask = smoothstep(0.12, 0.42, corridor);
-  const citadelWall = smoothstep(0.32, 0.50, Math.abs(Math.sin((nz - 0.08) * Math.PI))) * (180 + terraced * 420);
+  const citadelWall = smoothstep(0.32, 0.50, Math.abs(Math.sin((nz - 0.08) * Math.PI))) * (180 + terraced * 420) * wallMask;
   // Dramatic twin monolith spires flanking the northern citadel gateway!
   const monoL = smoothBump(px, pz, -360, -1280, 220, 720, 1.35);
   const monoR = smoothBump(px, pz, 360, -1280, 220, 720, 1.35);
