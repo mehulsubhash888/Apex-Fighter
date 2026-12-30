@@ -157,6 +157,10 @@ export interface MissionSpec {
   readonly sortie: SortieId;
   readonly biome: WorldBiome;
   readonly timeOfDayHours: number;
+  readonly humidity: number;
+  readonly turbidity: number;
+  readonly atmosphereLabel: string;
+  readonly roleLabel: string;
   readonly aiCount: number;
   readonly brief: string;
   readonly unlocksMissionId?: MissionId | undefined;
@@ -170,6 +174,10 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     sortie: 'ocean-strike',
     biome: 'ocean',
     timeOfDayHours: 15.15,
+    humidity: 0.56,
+    turbidity: 2.2,
+    atmosphereLabel: 'Clear Daylight',
+    roleLabel: 'Fleet Assault',
     aiCount: 3,
     brief: 'Sink the carrier, 3 destroyers & 2 oil rigs',
     unlocksMissionId: 'm2-valley-intercept',
@@ -181,8 +189,12 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     sortie: 'sunset-canyon',
     biome: 'canyon',
     timeOfDayHours: 17.28,
+    humidity: 0.72,
+    turbidity: 3.1,
+    atmosphereLabel: 'Golden Sunset',
+    roleLabel: 'Gate Run + Strike',
     aiCount: 3,
-    brief: 'Clear all 6 canyon gates & strike airbase sites',
+    brief: 'Fly through all 6 canyon gates & hit airbase sites',
     unlocksMissionId: 'm3-iron-armada',
   },
   {
@@ -192,8 +204,12 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     sortie: 'ocean-strike',
     biome: 'ocean',
     timeOfDayHours: 16.45,
+    humidity: 0.88,
+    turbidity: 4.3,
+    atmosphereLabel: 'Amber Dusk',
+    roleLabel: 'Heavy Raid',
     aiCount: 5,
-    brief: 'Heavy dusk fleet assault vs 5 enemy fighters',
+    brief: 'Break a tougher dusk armada guarded by 5 fighters',
     unlocksMissionId: 'm4-canyon-showdown',
   },
   {
@@ -203,6 +219,10 @@ export const MISSION_PRESETS: readonly MissionSpec[] = [
     sortie: 'sunset-canyon',
     biome: 'canyon',
     timeOfDayHours: 17.28,
+    humidity: 0.50,
+    turbidity: 4.8,
+    atmosphereLabel: 'Crimson Haze',
+    roleLabel: 'Ace Patrol',
     aiCount: 4,
     brief: 'Defeat the 4-jet ace patrol & destroy base sites',
   },

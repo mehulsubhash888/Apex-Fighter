@@ -7,7 +7,10 @@ import {
   clampVolume,
   loadGameSettings,
   saveGameSetting,
+  type TouchLayoutOffset,
+  type UiTextSize,
 } from './meta/settings';
+import { AutoQualityGovernor } from './render/autoQuality';
 import {
   getAircraftUnlockCost,
   getEffectiveStats,
@@ -150,8 +153,8 @@ async function buildSortie(
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
     timeOfDayHours: mission.timeOfDayHours,
-    humidity: isOcean ? 0.62 : 0.85,
-    turbidity: isOcean ? 2.4 : 3.4,
+    humidity: mission.humidity,
+    turbidity: mission.turbidity,
     terrainHeightAt,
     spawnAiCount: mission.aiCount,
   });
@@ -163,8 +166,8 @@ async function buildSortie(
     terrainRevision: terrain.meta.revision,
     wfcRevision: wfcManifest.revision,
     timeOfDayHours: mission.timeOfDayHours,
-    humidity: isOcean ? 0.62 : 0.85,
-    turbidity: isOcean ? 2.4 : 3.4,
+    humidity: mission.humidity,
+    turbidity: mission.turbidity,
     terrainHeightAt,
   });
   shardServer.addClient('player-1', 'local', [world.player.position.x, world.player.position.y, world.player.position.z], 'jet');
@@ -216,6 +219,7 @@ async function boot(): Promise<void> {
   const m2Btn = document.getElementById('mission-m2') as HTMLButtonElement | null;
   const m3Btn = document.getElementById('mission-m3') as HTMLButtonElement | null;
   const m4Btn = document.getElementById('mission-m4') as HTMLButtonElement | null;
+  const missionMetaTagEl = document.getElementById('mission-meta-tag');
   const missionBriefEl = document.getElementById('mission-brief');
   const titleCtrlBtn = document.getElementById('title-ctrl-toggle');
   const titleAutoAccelBtn = document.getElementById('title-auto-accel-btn');
@@ -254,17 +258,25 @@ async function boot(): Promise<void> {
   const setSensInput = document.getElementById('set-sens') as HTMLInputElement | null;
   const setSensVal = document.getElementById('set-sens-val');
   const reducedMotionBtn = document.getElementById('reduced-motion-btn');
+  const autoQualityBtn = document.getElementById('auto-quality-btn');
+  const autoQualityStatus = document.getElementById('auto-quality-status');
+  const textSizeBtn = document.getElementById('text-size-btn');
+  const touchOffsetBtn = document.getElementById('touch-offset-btn');
   const modeModal = document.getElementById('mode-modal');
   const modeCloseBtn = document.getElementById('mode-close-btn');
   const modeSelectSolo = document.getElementById('mode-select-solo');
   const modeSoloBox = document.getElementById('mode-solo-box');
   const modeLabBox = document.getElementById('mode-lab-box');
   const contactModal = document.getElementById('contact-modal');
+  const contactCopyBtn = document.getElementById('contact-copy-btn');
+  const contactCopyStatus = document.getElementById('contact-copy-status');
   const contactCloseBtn = document.getElementById('contact-close-btn');
   const pauseSettingsBtn = document.getElementById('pause-settings-btn');
   const pauseModeBtn = document.getElementById('pause-mode-btn');
   const pauseContactBtn = document.getElementById('pause-contact-btn');
   const vicAdBonusBtn = document.getElementById('vic-ad-bonus-btn') as HTMLButtonElement | null;
+  const vicHomeBtn = document.getElementById('vic-home-btn');
+  const crashHomeBtn = document.getElementById('crash-home-btn');
   const tabAircraft = document.getElementById('tab-aircraft');
   const tabUpgrades = document.getElementById('tab-upgrades');
   const tabLivery = document.getElementById('tab-livery');
@@ -355,6 +367,11 @@ async function boot(): Promise<void> {
   audio.muted = initialSettings.muted;
 
   let quality: QualityTier = initialSettings.quality;
+  let autoQuality: boolean = initialSettings.autoQuality;
+  let uiTextSize: UiTextSize = initialSettings.uiTextSize;
+  let touchLayoutOffset: TouchLayoutOffset = initialSettings.touchLayoutOffset;
+  let autoQualityNote = '';
+  const qualityGovernor = new AutoQualityGovernor(quality, autoQuality);
   let activeMissionId: MissionId = 'm1-ocean-strike';
   let active = await buildSortie(getMissionSpec(activeMissionId), baker, gpuCanvas, hangar, quality);
   scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
@@ -524,6 +541,9 @@ async function boot(): Promise<void> {
   const updateSortieUi = () => {
     const spec = getMissionSpec(activeMissionId);
     renderMissionPills();
+    if (missionMetaTagEl) {
+      missionMetaTagEl.textContent = `${spec.atmosphereLabel} · ${spec.roleLabel}`;
+    }
     if (missionBriefEl) {
       const best = metaRepo.snapshot.personalBests[spec.id];
       missionBriefEl.textContent = best ? `${spec.brief} · Best ${best}` : spec.brief;
@@ -545,6 +565,14 @@ async function boot(): Promise<void> {
     if (setSensVal) setSensVal.textContent = `${Math.round(sensitivity * 100)}%`;
     document.body.classList.toggle('reduced-motion', reducedMotion);
     if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
+    document.body.classList.toggle('ui-large-text', uiTextSize === 'large');
+    if (textSizeBtn) textSizeBtn.textContent = `TEXT SIZE: ${uiTextSize.toUpperCase()}`;
+    if (autoQualityBtn) autoQualityBtn.textContent = `AUTO QUALITY: ${autoQuality ? 'ON' : 'OFF'}`;
+    if (autoQualityStatus) autoQualityStatus.textContent = autoQualityNote;
+    document.body.classList.remove('touch-offset-mid', 'touch-offset-high');
+    if (touchLayoutOffset === 'mid') document.body.classList.add('touch-offset-mid');
+    else if (touchLayoutOffset === 'high') document.body.classList.add('touch-offset-high');
+    if (touchOffsetBtn) touchOffsetBtn.textContent = `TOUCH HEIGHT: ${touchLayoutOffset.toUpperCase()}`;
     if (titleCtrlHint) {
       titleCtrlHint.innerHTML = isSim
         ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles</span>'
@@ -596,23 +624,63 @@ async function boot(): Promise<void> {
     controlScheme = controlScheme === 'arcade' ? 'sim-inverted' : 'arcade';
     active.world.controlScheme = controlScheme;
     saveGameSetting(platform.storage, 'controlScheme', controlScheme);
+    audio.playUiClick();
     updateSortieUi();
   };
   const toggleAutoAccel = () => {
     autoAccel = !autoAccel;
     saveGameSetting(platform.storage, 'autoAccel', autoAccel);
+    audio.playUiClick();
     updateSortieUi();
   };
   const toggleInputMode = () => {
     inputMode = inputMode === 'touch' ? 'keyboard' : 'touch';
     saveGameSetting(platform.storage, 'inputMode', inputMode);
     releaseAllTouchControls();
+    audio.playUiClick();
     updateSortieUi();
     syncTutorialUi();
   };
   const toggleReducedMotion = () => {
     reducedMotion = !reducedMotion;
     saveGameSetting(platform.storage, 'reducedMotion', reducedMotion);
+    audio.playUiClick();
+    updateSortieUi();
+  };
+  const toggleAutoQuality = () => {
+    autoQuality = !autoQuality;
+    qualityGovernor.enabled = autoQuality;
+    qualityGovernor.reset(quality);
+    autoQualityNote = autoQuality ? `Auto adjusts down below 26 FPS (ceiling: ${quality.toUpperCase()}).` : 'Manual quality locked.';
+    saveGameSetting(platform.storage, 'autoQuality', autoQuality);
+    audio.playUiClick();
+    updateSortieUi();
+  };
+  const toggleTextSize = () => {
+    uiTextSize = uiTextSize === 'normal' ? 'large' : 'normal';
+    saveGameSetting(platform.storage, 'uiTextSize', uiTextSize);
+    audio.playUiClick();
+    updateSortieUi();
+  };
+  const cycleTouchOffset = () => {
+    const order: TouchLayoutOffset[] = ['low', 'mid', 'high'];
+    touchLayoutOffset = order[(order.indexOf(touchLayoutOffset) + 1) % order.length] ?? 'low';
+    saveGameSetting(platform.storage, 'touchLayoutOffset', touchLayoutOffset);
+    audio.playUiClick();
+    updateSortieUi();
+  };
+  const applyManualQuality = (next: QualityTier) => {
+    quality = next;
+    autoQuality = false;
+    qualityGovernor.enabled = false;
+    qualityGovernor.reset(quality);
+    autoQualityNote = `Manual quality locked: ${quality.toUpperCase()}`;
+    saveGameSetting(platform.storage, 'quality', quality);
+    saveGameSetting(platform.storage, 'autoQuality', false);
+    if (active.renderer) active.renderer.quality = quality;
+    resize();
+    hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
+    audio.playUiClick();
     updateSortieUi();
   };
   const setPlayModeLab = (lab: boolean) => {
@@ -910,19 +978,21 @@ async function boot(): Promise<void> {
         const card = document.createElement('div');
         card.className = `ch-card${done ? ' done' : ''}`;
         card.innerHTML = `
-          <div><div class="upg-title">${ch.title}</div><div class="upg-sub">${ch.description}</div></div>
-          <span class="ch-badge">${done ? 'COMPLETE' : `+${ch.rewardCredits} CR`}</span>`;
+          <div><div class="upg-title">${done ? '✓ ' : ''}${ch.title}</div><div class="upg-sub">${ch.description}</div></div>
+          <span class="ch-badge">${done ? '✓ DONE' : `+${ch.rewardCredits} CR`}</span>`;
         panelChallenges.appendChild(card);
       }
     }
   };
 
   const openHangar = () => {
+    audio.playUiClick();
     renderHangarUi();
     hangarModal?.classList.remove('hidden');
     hangarPreview?.start();
   };
   const closeHangar = () => {
+    audio.playUiClick();
     hangarPreview?.stop();
     hangarModal?.classList.add('hidden');
     if (isPaused) pauseModal?.classList.remove('hidden');
@@ -1021,6 +1091,7 @@ async function boot(): Promise<void> {
   const startPlay = () => {
     audio.unlock();
     if (isPlaying) return;
+    audio.playUiConfirm();
     isPlaying = true;
     isPaused = false;
     resetAfterburnerControl(abControl, active.world.player.throttle);
@@ -1044,22 +1115,27 @@ async function boot(): Promise<void> {
   };
 
   const openSettings = (from: 'title' | 'pause') => {
+    audio.playUiClick();
     settingsReturnTo = from;
     if (from === 'pause') pauseModal?.classList.add('hidden');
     updateSortieUi();
     settingsModal?.classList.remove('hidden');
   };
   const closeSettings = () => {
+    audio.playUiClick();
     settingsModal?.classList.add('hidden');
     if (settingsReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
   };
   const openContact = (from: 'title' | 'pause' | 'settings') => {
+    audio.playUiClick();
     contactReturnTo = from;
+    if (contactCopyStatus) contactCopyStatus.textContent = '';
     if (from === 'pause') pauseModal?.classList.add('hidden');
     if (from === 'settings') settingsModal?.classList.add('hidden');
     contactModal?.classList.remove('hidden');
   };
   const closeContact = () => {
+    audio.playUiClick();
     contactModal?.classList.add('hidden');
     if (contactReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
     else if (contactReturnTo === 'settings') settingsModal?.classList.remove('hidden');
@@ -1087,6 +1163,44 @@ async function boot(): Promise<void> {
   titleInputBtn?.addEventListener('click', toggleInputMode);
   inputModeBtn?.addEventListener('click', toggleInputMode);
   reducedMotionBtn?.addEventListener('click', toggleReducedMotion);
+  autoQualityBtn?.addEventListener('click', toggleAutoQuality);
+  textSizeBtn?.addEventListener('click', toggleTextSize);
+  touchOffsetBtn?.addEventListener('click', cycleTouchOffset);
+  contactCopyBtn?.addEventListener('click', () => {
+    const email = 'support.apexfighter@gmail.com';
+    const report = (ok: boolean) => {
+      audio.playUiClick();
+      if (contactCopyStatus) {
+        contactCopyStatus.textContent = ok ? '✓ Email copied to clipboard.' : 'Could not copy — select the email link above.';
+      }
+    };
+    const fallbackCopy = (): boolean => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = email;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(email).then(
+        () => report(true),
+        () => report(fallbackCopy()),
+      );
+    } else {
+      report(fallbackCopy());
+    }
+  });
+  vicHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
+  crashHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
   setVolumeInput?.addEventListener('input', () => {
     const v = clampVolume(Number(setVolumeInput.value) / 100);
     audio.setMasterVolume(v);
@@ -1123,7 +1237,9 @@ async function boot(): Promise<void> {
   dailyOpenBtn?.addEventListener('click', () => { renderDailyUi(); dailyModal?.classList.remove('hidden'); });
   dailyCloseBtn?.addEventListener('click', () => dailyModal?.classList.add('hidden'));
   dailyClaimBtn?.addEventListener('click', () => {
-    metaRepo.claimDailyReward();
+    const claimed = metaRepo.claimDailyReward();
+    if (claimed.ok) audio.playUnlockChime();
+    else audio.playUiClick();
     syncHangarFromRepo();
     renderDailyUi();
   });
@@ -1182,8 +1298,8 @@ async function boot(): Promise<void> {
       }
     });
   });
-  pauseBtn?.addEventListener('click', () => setPaused(!isPaused));
-  resumeBtn?.addEventListener('click', () => setPaused(false));
+  pauseBtn?.addEventListener('click', () => { audio.playUiClick(); setPaused(!isPaused); });
+  resumeBtn?.addEventListener('click', () => { audio.playUiClick(); setPaused(false); });
   restartBtn?.addEventListener('click', doRetry);
   retryBtn?.addEventListener('click', () => { void maybeShowInterstitial().then(doRetry); });
   replayMissionBtn?.addEventListener('click', () => { void maybeShowInterstitial().then(doRetry); });
@@ -1204,12 +1320,8 @@ async function boot(): Promise<void> {
   });
   qualityBtn?.addEventListener('click', () => {
     const order: QualityTier[] = ['portal-fast', 'standard', 'cinema'];
-    quality = order[(order.indexOf(quality) + 1) % order.length] ?? 'cinema';
-    saveGameSetting(platform.storage, 'quality', quality);
-    if (active.renderer) active.renderer.quality = quality;
-    resize();
-    hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
-    updateSortieUi();
+    const next = order[(order.indexOf(quality) + 1) % order.length] ?? 'cinema';
+    applyManualQuality(next);
   });
   shardBtn?.addEventListener('click', () => {
     setPlayModeLab(!shardLoopbackActive);
@@ -1345,9 +1457,9 @@ async function boot(): Promise<void> {
       updateSortieUi();
     }
     if (e.code === 'KeyR' && !e.repeat && isPlaying) doRetry();
-    if (e.code === 'Digit1') { quality = 'portal-fast'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
-    else if (e.code === 'Digit2') { quality = 'standard'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
-    else if (e.code === 'Digit3') { quality = 'cinema'; if (active.renderer) active.renderer.quality = quality; resize(); updateSortieUi(); }
+    if (e.code === 'Digit1') applyManualQuality('portal-fast');
+    else if (e.code === 'Digit2') applyManualQuality('standard');
+    else if (e.code === 'Digit3') applyManualQuality('cinema');
     keys.add(e.code);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -1393,6 +1505,23 @@ async function boot(): Promise<void> {
     const tutPaused = isTutorialPaused();
     btnBoost?.classList.toggle('lit', isPlaying && !tutPaused && boostHeld);
     btnBrake?.classList.toggle('lit', isPlaying && !tutPaused && brakeHeld);
+
+    const autoQualityActive = isPlaying && !isPaused && !adPaused && !loadingSortie && !tutPaused && !document.hidden && world.player.alive && !world.missionComplete;
+    const qualityDecision = qualityGovernor.update({
+      rawDtSec: rawDt,
+      active: autoQualityActive,
+      currentTier: quality,
+    });
+    if (qualityDecision) {
+      quality = qualityDecision.nextTier;
+      if (active.renderer) active.renderer.quality = quality;
+      resize();
+      hangarPreview?.setSelection(hangar.aircraftIndex, hangar.liveryIndex, quality);
+      autoQualityNote = qualityDecision.direction === 'down'
+        ? `Auto-adjusted to ${quality.toUpperCase()} (${Math.round(1000 / Math.max(1, qualityDecision.avgFrameMs))} FPS)`
+        : `Recovered to ${quality.toUpperCase()} (${Math.round(1000 / Math.max(1, qualityDecision.avgFrameMs))} FPS)`;
+      updateSortieUi();
+    }
 
     if (!isPaused && !adPaused && !loadingSortie && !tutPaused) {
       if (isPlaying && !world.missionComplete) {
@@ -1568,29 +1697,39 @@ async function boot(): Promise<void> {
         renderMissionPills();
         const stEl = document.getElementById('vic-stars');
         const rkEl = document.getElementById('vic-rank');
+        const recEl = document.getElementById('vic-record-badge');
         const ulEl = document.getElementById('vic-unlock');
         const tiEl = document.getElementById('vic-title');
         const scEl = document.getElementById('vic-score');
         const pyEl = document.getElementById('vic-payout');
+        const pySubEl = document.getElementById('vic-payout-sub');
         const acEl = document.getElementById('vic-acc');
         const hpEl = document.getElementById('vic-hp');
         if (stEl) stEl.textContent = `${'★'.repeat(breakdown.stars)}${'☆'.repeat(3 - breakdown.stars)}`;
-        if (rkEl) rkEl.textContent = `RANK ${breakdown.rank}${settled.isNewBest ? ' · NEW BEST!' : ''}`;
+        if (rkEl) rkEl.textContent = `RANK ${breakdown.rank}`;
+        if (recEl) recEl.classList.toggle('hidden', !settled.isNewBest);
         if (ulEl) {
           const notes: string[] = [];
           if (settled.unlockedMissionId) {
             const unlockedSpec = getMissionSpec(settled.unlockedMissionId as MissionId);
-            notes.push(`UNLOCKED: ${unlockedSpec.code} ${unlockedSpec.title}`);
+            notes.push(`✓ UNLOCKED: ${unlockedSpec.code} ${unlockedSpec.title}`);
           }
           if (chBonus.completedTitles.length > 0) {
-            notes.push(`CHALLENGE +${chBonus.bonusCredits} CR: ${chBonus.completedTitles.join(', ')}`);
+            notes.push(`✓ CHALLENGE +${chBonus.bonusCredits} CR: ${chBonus.completedTitles.join(', ')}`);
           }
           ulEl.textContent = notes.join(' · ');
           ulEl.classList.toggle('hidden', notes.length === 0);
         }
+        if (settled.unlockedMissionId || chBonus.bonusCredits > 0) audio.playUnlockChime();
+        else audio.playUiConfirm();
         if (tiEl) tiEl.textContent = `${active.mission.title} CLEARED`;
         if (scEl) scEl.textContent = `${breakdown.totalScore} / ${metaRepo.snapshot.personalBests[active.mission.id] ?? breakdown.totalScore}`;
         if (pyEl) pyEl.textContent = `+${lastSettledPayout} CR`;
+        if (pySubEl) {
+          pySubEl.textContent = chBonus.bonusCredits > 0
+            ? `Sortie +${settled.credited} · Challenges +${chBonus.bonusCredits}`
+            : `Sortie payout`;
+        }
         if (acEl) acEl.textContent = `${breakdown.kills + breakdown.surfaceStrikes} / ${Math.round(breakdown.accuracyRatio * 100)}%`;
         if (hpEl) hpEl.textContent = `${Math.floor(world.airborneSec)}s / ${Math.round(world.player.health)}%`;
         if (vicAdBonusBtn) {
@@ -1751,6 +1890,10 @@ async function boot(): Promise<void> {
       handoffs: shardLoopbackActive ? active.shardServer.handoffCount : 0,
       muted: audio.muted,
       reducedMotion,
+      uiTextScale: uiTextSize === 'large' ? 1.15 : 1,
+      openingCueText: isPlaying && world.airborneSec < 4.5 && world.player.alive && !world.missionComplete
+        ? `${active.mission.code}: ${active.mission.brief}`
+        : undefined,
       showDebug,
       isPlaying,
       gates: world.gates,

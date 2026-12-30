@@ -70,6 +70,7 @@
         justify-content: center;
         margin-top: 8px;
       }
+      #settings-modal .modal-card { width: min(96vw, 540px); }
       .settings-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -94,8 +95,15 @@
       }
       .setting-slider-box input[type='range'] {
         width: 100%;
+        min-height: 28px;
         accent-color: #38bdf8;
         cursor: pointer;
+      }
+      .settings-note {
+        grid-column: 1 / -1;
+        font-size: 11px;
+        color: rgba(200, 238, 255, 0.78);
+        text-align: center;
       }
       .mode-box {
         padding: 12px;
@@ -163,6 +171,77 @@
         background: rgba(255, 216, 77, 0.12);
       }
       .ch-card.done .ch-badge { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.65); background: rgba(16, 185, 129, 0.2); }
+      button:focus-visible, a:focus-visible, input[type='range']:focus-visible {
+        outline: 2.5px solid #7df6ff;
+        outline-offset: 2px;
+      }
+      .contact-email-box {
+        padding: 16px 14px;
+        border-radius: 12px;
+        background: rgba(12, 38, 60, 0.76);
+        border: 1px solid rgba(125, 246, 255, 0.36);
+        text-align: center;
+        margin-bottom: 12px;
+      }
+      #contact-email-link {
+        color: #7df6ff;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: clamp(13px, 3.6vw, 15.5px);
+        font-weight: 800;
+        text-decoration: underline;
+        word-break: break-all;
+      }
+      #contact-email-link:hover { color: #d8fbff; }
+      .contact-copy-status {
+        min-height: 18px;
+        margin-top: 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #6ee7b7;
+      }
+      .record-pill {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(255, 216, 77, 0.20);
+        border: 1px solid #ffd84d;
+        color: #ffe89e;
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        margin-left: 6px;
+      }
+      .record-pill.hidden { display: none; }
+      .payout-sub {
+        font-size: 10.5px;
+        color: rgba(168, 255, 192, 0.88);
+        margin-top: 2px;
+      }
+      .mission-meta-tag {
+        display: inline-block;
+        padding: 2px 10px;
+        margin-bottom: 4px;
+        border-radius: 999px;
+        border: 1px solid rgba(125, 246, 255, 0.38);
+        background: rgba(6, 24, 42, 0.62);
+        color: #9cf8ff;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      body.ui-large-text .icon-pill,
+      body.ui-large-text .sortie-pill,
+      body.ui-large-text .menu-btn,
+      body.ui-large-text .controls-strip,
+      body.ui-large-text .mission-brief,
+      body.ui-large-text .tut-main { font-size: 14px; }
+      body.ui-large-text .tut-tip,
+      body.ui-large-text .upg-sub,
+      body.ui-large-text .debrief-lbl { font-size: 12px; }
+      body.ui-large-text .debrief-val { font-size: 16px; }
+      body.ui-large-text .slot-key { font-size: 10.5px; }
       body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after {
         animation: none !important;
         transition: none !important;
@@ -640,10 +719,16 @@
         .modal-head h2 { font-size: 16px; }
         .menu-list { gap: 6px; }
         .menu-btn { padding: 7px 12px; font-size: 11.5px; }
-        #pause-modal .modal-card, #settings-modal .modal-card { width: min(94vw, 560px); }
-        #pause-modal .menu-list { grid-template-columns: 1fr 1fr; }
+        #pause-modal .modal-card, #victory-modal .modal-card { width: min(94vw, 560px); }
+        #settings-modal .modal-card { width: min(96vw, 720px); padding: 10px 14px; }
+        #pause-modal .menu-list, #victory-modal .menu-list { grid-template-columns: 1fr 1fr; }
+        #victory-modal #vic-ad-bonus-btn { grid-column: 1 / -1; }
         #pause-modal #resume-btn, #pause-modal #switch-sortie-btn { grid-column: 1 / -1; }
-        .settings-grid { gap: 6px; margin-bottom: 8px; }
+        .settings-grid { gap: 5px; margin-bottom: 6px; grid-template-columns: repeat(4, 1fr); }
+        .settings-grid .setting-slider-box { grid-column: span 2; padding: 5px 10px; }
+        #settings-modal .setting-slider-box input[type='range'] { min-height: 22px; }
+        #settings-modal .menu-btn { padding: 5px 8px; font-size: 11px; line-height: 1.15; }
+        .settings-grid #settings-contact-btn { grid-column: span 2 !important; }
         .setting-slider-box { padding: 6px 10px; }
         #hangar-modal .modal-card { display: flex; flex-direction: column; overflow: hidden; }
         #hangar-preview-canvas { height: 96px; margin-bottom: 8px; }
@@ -857,12 +942,24 @@
       body.input-touch #slot-aim { right: calc(14px + env(safe-area-inset-right, 0px)); }
       body.input-touch #slot-agm { right: calc(14px + env(safe-area-inset-right, 0px)); }
       body.input-touch #slot-cannon { right: calc(14px + env(safe-area-inset-right, 0px)); }
+      body.input-touch .icon-pill,
+      body.input-touch .menu-btn,
+      body.input-touch .sortie-pill,
+      body.input-touch .tut-next,
+      body.input-touch .tut-skip { min-height: 44px; }
+      body.input-touch #cam-chip { min-height: 44px; display: inline-flex; align-items: center; }
+      body.input-touch #pause-btn { min-width: 58px; min-height: 46px; }
+      body.input-touch #touch-stick {
+        bottom: calc(20px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
+      }
       body.input-touch #throttle-stack {
         right: calc(96px + env(safe-area-inset-right, 0px));
-        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        bottom: calc(18px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
         flex-direction: row;
         gap: 8px;
       }
+      body.input-touch.touch-offset-mid { --touch-offset: 18px; }
+      body.input-touch.touch-offset-high { --touch-offset: 36px; }
       body.input-touch .tutorial-pill {
         left: 50%;
         bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -872,7 +969,7 @@
       @media (max-height: 540px) {
         #touch-stick {
           left: calc(14px + env(safe-area-inset-left, 0px));
-          bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+          bottom: calc(12px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
           width: 108px;
           height: 108px;
         }
@@ -881,7 +978,7 @@
         body.input-touch #slot-flare { left: calc(12px + env(safe-area-inset-left, 0px)); top: 42%; }
         body.input-touch #throttle-stack {
           right: calc(108px + env(safe-area-inset-right, 0px));
-          bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+          bottom: calc(10px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
         }
         body.input-touch .tutorial-pill {
           left: 41%;
@@ -1009,6 +1106,7 @@
         <button id="mission-m3" class="sortie-pill" type="button">M3: IRON ARMADA</button>
         <button id="mission-m4" class="sortie-pill" type="button">M4: CANYON SHOWDOWN</button>
       </div>
+      <div class="mission-meta-tag" id="mission-meta-tag">Clear Daylight · Fleet Assault</div>
       <div class="mission-brief" id="mission-brief">Sink the carrier, 3 destroyers &amp; 2 oil rigs</div>
       <div class="action-row" style="flex-wrap:wrap; justify-content:center;">
         <button id="play-btn" type="button">LAUNCH SORTIE</button>
@@ -1049,7 +1147,7 @@
 
     <!-- Settings Modal (all live working options saved safely in localStorage) -->
     <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-label="Settings">
-      <div class="modal-card" style="width:min(94vw, 490px);">
+      <div class="modal-card">
         <div class="modal-head">
           <h2>SETTINGS</h2>
           <span class="credits-pill" style="border-color:rgba(125,246,255,0.45);color:#7df6ff;background:rgba(12,48,74,0.4);">SAVED LOCALLY</span>
@@ -1065,12 +1163,16 @@
           </div>
           <button id="mute-btn" class="menu-btn" type="button">AUDIO: ON</button>
           <button id="quality-btn" class="menu-btn" type="button">QUALITY: CINEMA</button>
+          <button id="auto-quality-btn" class="menu-btn" type="button">AUTO QUALITY: ON</button>
+          <button id="text-size-btn" class="menu-btn" type="button">TEXT SIZE: NORMAL</button>
           <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
           <button id="input-mode-btn" class="menu-btn" type="button">INPUT: KEYBOARD</button>
           <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: OFF</button>
           <button id="reduced-motion-btn" class="menu-btn" type="button">REDUCED MOTION: OFF</button>
+          <button id="touch-offset-btn" class="menu-btn" type="button">TOUCH HEIGHT: LOW</button>
           <button id="reset-tut-btn" class="menu-btn" type="button">RESET TUTORIAL</button>
-          <button id="settings-contact-btn" class="menu-btn" type="button">CONTACT US</button>
+          <button id="settings-contact-btn" class="menu-btn" style="grid-column:1 / -1;" type="button">CONTACT US</button>
+          <div id="auto-quality-status" class="settings-note" aria-live="polite"></div>
         </div>
         <button id="settings-close-btn" class="menu-btn primary" style="width:100%;" type="button">DONE</button>
       </div>
@@ -1100,29 +1202,20 @@
       </div>
     </div>
 
-    <!-- Contact Us Modal (no invented owner contact info, no outbound form submission) -->
+    <!-- Contact Us Modal (support email only) -->
     <div id="contact-modal" class="modal-backdrop hidden" role="dialog" aria-label="Contact Us">
-      <div class="modal-card" style="width:min(92vw, 440px);">
-        <div class="modal-head">
+      <div class="modal-card" style="width:min(92vw, 420px); text-align:center;">
+        <div class="modal-head" style="justify-content:center;">
           <h2>CONTACT US</h2>
-          <span class="credits-pill">PENDING DETAILS</span>
         </div>
-        <div class="honest-note">
-          Contact details are awaiting confirmation from the game owner. No messages are collected or sent by this screen yet.
+        <div class="contact-email-box">
+          <a id="contact-email-link" href="mailto:support.apexfighter@gmail.com">support.apexfighter@gmail.com</a>
+          <div id="contact-copy-status" class="contact-copy-status" role="status" aria-live="polite"></div>
         </div>
-        <div class="contact-field">
-          <div class="k">STUDIO / DISPLAY NAME</div>
-          <div class="v">Awaiting owner details</div>
+        <div class="menu-list">
+          <button id="contact-copy-btn" class="menu-btn" type="button">COPY EMAIL</button>
+          <button id="contact-close-btn" class="menu-btn primary" type="button">BACK</button>
         </div>
-        <div class="contact-field">
-          <div class="k">SUPPORT EMAIL / CHANNEL</div>
-          <div class="v">Awaiting owner details</div>
-        </div>
-        <div class="contact-field">
-          <div class="k">CONTACT METHOD</div>
-          <div class="v">Pending decision: direct email link or hosted form</div>
-        </div>
-        <button id="contact-close-btn" class="menu-btn primary" style="width:100%; margin-top:4px;" type="button">BACK</button>
       </div>
     </div>
 
@@ -1169,13 +1262,16 @@
       <div class="modal-card" style="text-align:center;">
         <h2 style="margin:0 0 4px; letter-spacing:0.16em; color:#34d399;">MISSION COMPLETE</h2>
         <div id="vic-stars" class="star-row">★★★</div>
-        <div id="vic-rank" class="rank-badge">RANK A</div>
+        <div style="margin-bottom:6px;">
+          <span id="vic-rank" class="rank-badge">RANK A</span>
+          <span id="vic-record-badge" class="record-pill hidden">★ NEW RECORD</span>
+        </div>
         <div id="vic-unlock" class="unlock-banner hidden">UNLOCKED: M2</div>
         <div id="vic-title" class="upg-sub" style="margin-bottom:10px;">OCEAN STRIKE CLEARED</div>
         <div class="debrief-grid">
           <div class="debrief-cell"><div class="debrief-lbl">SCORE / BEST</div><div id="vic-score" class="debrief-val">0</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">PAYOUT</div><div id="vic-payout" class="debrief-val">+0 CR</div></div>
-          <div class="debrief-cell"><div class="debrief-lbl">KILLS / ACC</div><div id="vic-acc" class="debrief-val">0 / 0%</div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">CREDITS EARNED</div><div id="vic-payout" class="debrief-val">+0 CR</div><div id="vic-payout-sub" class="payout-sub"></div></div>
+          <div class="debrief-cell"><div class="debrief-lbl">TARGETS / ACC</div><div id="vic-acc" class="debrief-val">0 / 0%</div></div>
           <div class="debrief-cell"><div class="debrief-lbl">TIME / HULL</div><div id="vic-hp" class="debrief-val">0s / 100%</div></div>
         </div>
         <div class="menu-list">
@@ -1183,6 +1279,7 @@
           <button id="next-mission-btn" class="menu-btn primary" type="button">NEXT MISSION</button>
           <button id="replay-mission-btn" class="menu-btn" type="button">REPLAY MISSION</button>
           <button id="vic-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+          <button id="vic-home-btn" class="menu-btn" type="button">HOME PAGE</button>
         </div>
       </div>
     </div>
@@ -1201,6 +1298,7 @@
         <div class="menu-list">
           <button id="retry-btn" class="menu-btn primary" type="button">RETRY SORTIE [R]</button>
           <button id="crash-hangar-btn" class="menu-btn" type="button">OPEN HANGAR</button>
+          <button id="crash-home-btn" class="menu-btn" type="button">HOME PAGE</button>
         </div>
       </div>
     </div>

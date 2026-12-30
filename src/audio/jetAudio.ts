@@ -384,6 +384,58 @@ export class JetAudioEngine {
     this.playBeep(440, 0.07, 0.06);
   }
 
+  /** Subtle menu click tick gated by mute & master volume. */
+  public playUiClick(): void {
+    if (!this.ctx || this.isEffectivelyMuted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(540, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.045);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.026, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
+  /** Subtle confirmation chime for toggles, launches, and claimed rewards. */
+  public playUiConfirm(): void {
+    if (!this.ctx || this.isEffectivelyMuted) return;
+    const now = this.ctx.currentTime;
+    [440, 659.25].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.032, now + idx * 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.14);
+      osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
+      osc.start(now + idx * 0.045);
+      osc.stop(now + idx * 0.045 + 0.16);
+    });
+  }
+
+  /** Gentle triad chime when unlocking a mission or completing a skill challenge. */
+  public playUnlockChime(): void {
+    if (!this.ctx || this.isEffectivelyMuted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.065);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.034, now + idx * 0.065);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.065 + 0.24);
+      osc.connect(gain).connect(this.masterGain ?? this.ctx.destination);
+      osc.start(now + idx * 0.065);
+      osc.stop(now + idx * 0.065 + 0.26);
+    });
+  }
+
   public dispose(): void {
     try {
       const synth = typeof window !== 'undefined' ? (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis : null;

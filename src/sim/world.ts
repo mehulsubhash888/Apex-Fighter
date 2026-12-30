@@ -279,6 +279,10 @@ export class SimulationWorld {
 
   private spawnNavalFleet(): void {
     this.groundTargets.length = 0;
+    const isArmada = this.missionId === 'm3-iron-armada';
+    const carrierHp = isArmada ? 260 : 220;
+    const ddgHp = isArmada ? 145 : 120;
+    const aaScale = isArmada ? 0.8 : 1.0;
     const sea = 90;
     const rig1Y = Math.max(sea, this.terrainHeightAt(-360, -1180) - 4);
     const rig2Y = Math.max(sea, this.terrainHeightAt(510, -1310) - 4);
@@ -288,56 +292,56 @@ export class SimulationWorld {
         kind: 'carrier',
         position: [15, sea, -255],
         headingRad: 1.05,
-        speedMps: 6.5,
+        speedMps: isArmada ? 7.8 : 6.5,
         hitRadiusMeters: 92,
-        health: 220,
-        maxHealth: 220,
+        health: carrierHp,
+        maxHealth: carrierHp,
         alive: true,
         burning: false,
         smokeTimer: 0,
-        aaCooldownSec: 3.8,
+        aaCooldownSec: 3.8 * aaScale,
       },
       {
         id: 'ddg-1',
         kind: 'destroyer',
         position: [285, sea, -20],
         headingRad: 1.15,
-        speedMps: 9.0,
+        speedMps: isArmada ? 10.2 : 9.0,
         hitRadiusMeters: 58,
-        health: 120,
-        maxHealth: 120,
+        health: ddgHp,
+        maxHealth: ddgHp,
         alive: true,
         burning: false,
         smokeTimer: 0,
-        aaCooldownSec: 2.6,
+        aaCooldownSec: 2.6 * aaScale,
       },
       {
         id: 'ddg-2',
         kind: 'destroyer',
         position: [-250, sea, -125],
         headingRad: 1.35,
-        speedMps: 8.5,
+        speedMps: isArmada ? 9.6 : 8.5,
         hitRadiusMeters: 58,
-        health: 120,
-        maxHealth: 120,
+        health: ddgHp,
+        maxHealth: ddgHp,
         alive: true,
         burning: false,
         smokeTimer: 0,
-        aaCooldownSec: 4.5,
+        aaCooldownSec: 4.5 * aaScale,
       },
       {
         id: 'ddg-3',
         kind: 'destroyer',
         position: [265, sea, -520],
         headingRad: -1.18,
-        speedMps: 5.0,
+        speedMps: isArmada ? 6.2 : 5.0,
         hitRadiusMeters: 58,
-        health: 70,
-        maxHealth: 120,
+        health: isArmada ? 100 : 70,
+        maxHealth: ddgHp,
         alive: true,
         burning: true,
         smokeTimer: 0,
-        aaCooldownSec: 5.2,
+        aaCooldownSec: 5.2 * aaScale,
       },
       {
         id: 'rig-1',
@@ -346,7 +350,7 @@ export class SimulationWorld {
         headingRad: 0,
         speedMps: 0,
         hitRadiusMeters: 58,
-        health: 90,
+        health: isArmada ? 110 : 90,
         maxHealth: 120,
         alive: true,
         burning: true,
@@ -449,6 +453,7 @@ export class SimulationWorld {
       [-155, 385, -140, 0.85],
       [285, 420, -490, 0.92],
       [-280, 360, -560, 0.90],
+      [40, 440, -760, 0.94],
     ];
     const preset = offsets[index] ?? [180 * (index + 1), 360, -250 * index, 0.88];
     const drone = createInitialFighter(id, 'ai');
@@ -457,6 +462,8 @@ export class SimulationWorld {
     drone.position = { x: preset[0], y: preset[1], z: preset[2] };
     drone.velocity = { x: 0, y: 0, z: -265 };
     drone.throttle = preset[3];
+    const fireBase = this.missionId === 'm4-canyon-showdown' ? 4.2 : 5.5;
+    const fireStep = this.missionId === 'm4-canyon-showdown' ? 1.5 : 2.0;
     this.aiAgents.push({
       entity: drone,
       prevPos: { ...drone.position },
@@ -467,7 +474,7 @@ export class SimulationWorld {
       orbitRadius: 720 + index * 180,
       targetAlt: preset[1],
       phase: index * 1.4,
-      fireCooldownSec: 5.5 + index * 2.0,
+      fireCooldownSec: fireBase + index * fireStep,
       respawnTimerSec: 0,
     });
   }

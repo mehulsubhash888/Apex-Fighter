@@ -15,9 +15,15 @@ export const SETTINGS_KEYS = {
   volume: 'apex_volume_v1',
   muted: 'apex_muted_v1',
   quality: 'apex_quality_v1',
+  autoQuality: 'apex_auto_quality_v1',
   sensitivity: 'apex_sensitivity_v1',
   reducedMotion: 'apex_reduced_motion_v1',
+  uiTextSize: 'apex_ui_text_size_v1',
+  touchLayoutOffset: 'apex_touch_offset_v1',
 } as const;
+
+export type UiTextSize = 'normal' | 'large';
+export type TouchLayoutOffset = 'low' | 'mid' | 'high';
 
 export const MIN_SENSITIVITY = 0.6;
 export const MAX_SENSITIVITY = 1.5;
@@ -28,11 +34,14 @@ export interface GameSettings {
   volume: number;
   muted: boolean;
   quality: QualityTier;
+  autoQuality: boolean;
   controlScheme: ControlScheme;
   autoAccel: boolean;
   sensitivity: number;
   inputMode: InputMode;
   reducedMotion: boolean;
+  uiTextSize: UiTextSize;
+  touchLayoutOffset: TouchLayoutOffset;
 }
 
 export function clampVolume(value: unknown, fallback: number = DEFAULT_VOLUME): number {
@@ -67,6 +76,10 @@ export function detectPrefersReducedMotion(): boolean {
  * (`apex_ctrl_v1`, `apex_auto_accel_v1`, `apex_input_mode_v1`) and keeping
  * auto-acceleration OFF by default when no saved preference exists.
  */
+function isTouchLayoutOffset(value: string | null): value is TouchLayoutOffset {
+  return value === 'low' || value === 'mid' || value === 'high';
+}
+
 export function loadGameSettings(
   storage: SafeStorage,
   deviceType: DeviceType,
@@ -74,12 +87,16 @@ export function loadGameSettings(
   prefersReducedMotion: boolean = detectPrefersReducedMotion(),
 ): GameSettings {
   const savedQuality = storage.getItem(SETTINGS_KEYS.quality);
+  const savedAutoQuality = storage.getItem(SETTINGS_KEYS.autoQuality);
   const savedMuted = storage.getItem(SETTINGS_KEYS.muted);
   const savedReduced = storage.getItem(SETTINGS_KEYS.reducedMotion);
+  const savedTextSize = storage.getItem(SETTINGS_KEYS.uiTextSize);
+  const savedTouchOffset = storage.getItem(SETTINGS_KEYS.touchLayoutOffset);
   return {
     volume: clampVolume(storage.getItem(SETTINGS_KEYS.volume), DEFAULT_VOLUME),
     muted: savedMuted === '1' || savedMuted === 'true',
     quality: isQualityTier(savedQuality) ? savedQuality : recommendedQuality,
+    autoQuality: savedAutoQuality === '0' || savedAutoQuality === 'false' ? false : true,
     controlScheme: storage.getItem(SETTINGS_KEYS.ctrl) === 'sim-inverted' ? 'sim-inverted' : 'arcade',
     autoAccel: resolveInitialAutoAccel(storage.getItem(SETTINGS_KEYS.autoAccel)),
     sensitivity: clampSensitivity(storage.getItem(SETTINGS_KEYS.sensitivity), DEFAULT_SENSITIVITY),
@@ -90,6 +107,8 @@ export function loadGameSettings(
         : savedReduced === '0' || savedReduced === 'false'
           ? false
           : prefersReducedMotion,
+    uiTextSize: savedTextSize === 'large' ? 'large' : 'normal',
+    touchLayoutOffset: isTouchLayoutOffset(savedTouchOffset) ? savedTouchOffset : 'low',
   };
 }
 
@@ -108,6 +127,9 @@ export function saveGameSetting<K extends keyof GameSettings>(
     case 'quality':
       storage.setItem(SETTINGS_KEYS.quality, String(value));
       break;
+    case 'autoQuality':
+      storage.setItem(SETTINGS_KEYS.autoQuality, value ? '1' : '0');
+      break;
     case 'controlScheme':
       storage.setItem(SETTINGS_KEYS.ctrl, String(value));
       break;
@@ -122,6 +144,12 @@ export function saveGameSetting<K extends keyof GameSettings>(
       break;
     case 'reducedMotion':
       storage.setItem(SETTINGS_KEYS.reducedMotion, value ? '1' : '0');
+      break;
+    case 'uiTextSize':
+      storage.setItem(SETTINGS_KEYS.uiTextSize, value === 'large' ? 'large' : 'normal');
+      break;
+    case 'touchLayoutOffset':
+      storage.setItem(SETTINGS_KEYS.touchLayoutOffset, String(value));
       break;
   }
 }

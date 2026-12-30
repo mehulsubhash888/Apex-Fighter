@@ -60,6 +60,8 @@ export interface HudRenderMeta {
   readonly handoffs: number;
   readonly muted: boolean;
   readonly reducedMotion?: boolean | undefined;
+  readonly uiTextScale?: number | undefined;
+  readonly openingCueText?: string | undefined;
   readonly showDebug: boolean;
   readonly isPlaying: boolean;
   readonly gates: readonly SkyGate[];
@@ -156,9 +158,21 @@ export function renderHudOverlay(
   const displayMach = entity.vfx.mach * DISPLAY_SPEED_SCALE;
   const hdgDeg = ((headingRad * 180) / Math.PI + 360) % 360;
   const dprScale = Math.max(0.75, Math.min(2, height / 720));
+  const textScale = Math.max(1, Math.min(1.18, meta.uiTextScale ?? 1));
   // Enforce CrazyGames >=11px text readability floor on compact 800x450 iframes without altering >=720p sizing.
-  const hudPx = (base: number): number => Math.max(11, Math.round(base * dprScale));
+  const hudPx = (base: number): number => Math.max(11, Math.round(base * dprScale * textScale));
   const pillScale = height < 540 ? Math.max(dprScale, 0.94) : dprScale;
+
+  const drawHaloText = (text: string, x: number, y: number, fill: string, strokeW = 3.2): void => {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(2, 10, 20, 0.88)';
+    ctx.lineWidth = strokeW;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  };
 
   if (meta.backend === 'canvas2d-fallback') {
     ctx.save();
@@ -256,9 +270,9 @@ export function renderHudOverlay(
       ctx.closePath();
       ctx.stroke();
     }
-    ctx.fillStyle = locked ? hudGold : '#ffb3ad';
     ctx.textAlign = 'center';
-    ctx.fillText(`${(d / 1000).toFixed(1)}km`, pt.x, pt.y + sz + 11 * dprScale);
+    const distLbl = `${(d / 1000).toFixed(1)}km`;
+    drawHaloText(locked ? `LOCK ${distLbl}` : distLbl, pt.x, pt.y + sz + 11 * dprScale, locked ? hudGold : '#ffd1cd');
   }
 
   for (const gt of meta.groundTargets) {
@@ -305,7 +319,8 @@ export function renderHudOverlay(
       const d = vec3Length(nextGate.position[0] - entity.positionMeters[0], nextGate.position[1] - entity.positionMeters[1], nextGate.position[2] - entity.positionMeters[2]);
       ctx.strokeStyle = '#38d9ff'; ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 11 * dprScale); ctx.lineTo(pt.x + 11 * dprScale, pt.y); ctx.lineTo(pt.x, pt.y + 11 * dprScale); ctx.lineTo(pt.x - 11 * dprScale, pt.y); ctx.closePath(); ctx.stroke();
-      ctx.fillStyle = '#38d9ff'; ctx.textAlign = 'center'; ctx.fillText(`GATE ${Math.round(d)}m`, pt.x, pt.y + 24 * dprScale);
+      ctx.textAlign = 'center';
+      drawHaloText(`GATE ${Math.round(d)}m`, pt.x, pt.y + 24 * dprScale, '#7df6ff');
     }
   }
 
@@ -408,12 +423,8 @@ export function renderHudOverlay(
     ctx.fillText(label, alignLeft ? x + w * 0.5 : x - w * 0.5, y);
 
     if (sub) {
-      ctx.fillStyle = '#e8ffff';
       ctx.font = `bold ${hudPx(10)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-      ctx.shadowBlur = 4;
-      ctx.fillText(sub, alignLeft ? x + w * 0.5 : x - w * 0.5, y + h * 0.5 + 11 * pillScale);
-      ctx.shadowBlur = 0;
+      drawHaloText(sub, alignLeft ? x + w * 0.5 : x - w * 0.5, y + h * 0.5 + 11 * pillScale, '#e8ffff', 3.4);
     }
     ctx.restore();
   };
@@ -511,16 +522,14 @@ export function renderHudOverlay(
   const fw = 76 * pillScale;
   const fx = cx - arcR + pillOffset + 4 * pillScale;
   const fy = pillY + 38 * pillScale;
-  ctx.fillStyle = 'rgba(6, 26, 40, 0.62)';
+  ctx.fillStyle = 'rgba(6, 26, 40, 0.72)';
   ctx.fillRect(fx, fy, fw, 6 * pillScale);
   ctx.fillStyle = meta.fuel < 20 ? hudRed : meta.fuel < 40 ? hudGold : '#7df6ff';
   ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * pillScale);
-  ctx.fillStyle = '#e8ffff';
   ctx.font = `bold ${hudPx(9)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   ctx.textAlign = 'left';
-  ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3;
-  ctx.fillText(`FUEL ${Math.round(meta.fuel)}%`, fx, fy + 16 * pillScale);
-  ctx.shadowBlur = 0;
+  const fuelLbl = meta.fuel < 20 ? `FUEL ${Math.round(meta.fuel)}% !` : `FUEL ${Math.round(meta.fuel)}%`;
+  drawHaloText(fuelLbl, fx, fy + 16 * pillScale, meta.fuel < 20 ? '#ffd1cd' : '#e8ffff', 3.2);
   ctx.restore();
 
   // Crisp subtle green gun pip slightly ahead of the jet nose + hitmarker X!
@@ -557,19 +566,37 @@ export function renderHudOverlay(
     10 * dprScale + 12 * pillScale,
   );
   if (meta.objectiveText) {
-    const ow = Math.max(200 * dprScale, height < 540 ? 200 : 0);
+    const ow = Math.max(216 * dprScale, height < 540 ? 216 : 0);
     const oy = 10 * dprScale + 24 * pillScale + 4;
-    ctx.fillStyle = 'rgba(6, 36, 48, 0.68)';
-    ctx.fillRect(cx - ow * 0.5, oy, ow, 18 * pillScale);
-    ctx.strokeStyle = 'rgba(125, 246, 255, 0.42)';
-    ctx.strokeRect(cx - ow * 0.5, oy, ow, 18 * pillScale);
-    ctx.fillStyle = '#7df6ff';
+    ctx.fillStyle = 'rgba(4, 24, 38, 0.78)';
+    ctx.fillRect(cx - ow * 0.5, oy, ow, 19 * pillScale);
+    ctx.strokeStyle = 'rgba(125, 246, 255, 0.56)';
+    ctx.strokeRect(cx - ow * 0.5, oy, ow, 19 * pillScale);
+    ctx.fillStyle = '#9cf8ff';
     ctx.font = `bold ${hudPx(9.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, oy + 9 * pillScale);
+    ctx.fillText(`${meta.missionLabel} · ${meta.objectiveText}`, cx, oy + 9.5 * pillScale);
   }
   ctx.restore();
 
-  // Priority-Ordered Cockpit Voice Warning Banner Stack!
+  // Brief non-blocking opening objective cue during first moments of flight (zero overlap with warnings/tutorial).
+  if (meta.openingCueText && !meta.tutorialOverlay && meta.activeWarnings.length === 0) {
+    ctx.save();
+    ctx.font = `bold ${hudPx(11.5)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    const cueW = Math.min(width * 0.72, ctx.measureText(meta.openingCueText).width + 28 * dprScale);
+    const cueY = Math.round(height * 0.16);
+    ctx.fillStyle = 'rgba(4, 22, 36, 0.80)';
+    ctx.strokeStyle = 'rgba(82, 255, 122, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(cx - cueW * 0.5, cueY - 12 * pillScale, cueW, 24 * pillScale);
+    ctx.strokeRect(cx - cueW * 0.5, cueY - 12 * pillScale, cueW, 24 * pillScale);
+    ctx.fillStyle = '#eaffef';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(meta.openingCueText, cx, cueY);
+    ctx.restore();
+  }
+
+  // Priority-Ordered Cockpit Voice Warning Banner Stack (shape + color redundancy)!
   if (meta.activeWarnings.length > 0) {
     ctx.save();
     ctx.textAlign = 'center';
@@ -578,17 +605,17 @@ export function renderHudOverlay(
     shown.forEach((w, idx) => {
       const y = height * 0.16 + idx * 28 * dprScale;
       const isP1 = w.priority === 1;
-      const bg = isP1 ? (flashOn ? 'rgba(185, 22, 22, 0.86)' : 'rgba(90, 12, 12, 0.72)') : 'rgba(160, 92, 6, 0.80)';
-      const bw = Math.max(150, w.label.length * 12.5 + 32) * dprScale;
+      const bg = isP1 ? (flashOn ? 'rgba(185, 22, 22, 0.88)' : 'rgba(90, 12, 12, 0.76)') : 'rgba(160, 92, 6, 0.84)';
+      const bw = Math.max(150, w.label.length * 12.5 + 34) * dprScale;
       ctx.fillStyle = bg;
-      ctx.strokeStyle = isP1 ? '#ff7c7c' : '#ffe173';
+      ctx.strokeStyle = isP1 ? '#ff8b8b' : '#ffe484';
       ctx.lineWidth = 1.6 * dprScale;
       ctx.fillRect(cx - bw * 0.5, y - 12 * dprScale, bw, 24 * dprScale);
       ctx.strokeRect(cx - bw * 0.5, y - 12 * dprScale, bw, 24 * dprScale);
       ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${Math.round(13 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+      ctx.font = `bold ${hudPx(13)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
       ctx.textBaseline = 'middle';
-      ctx.fillText(`⚠ ${w.label}`, cx, y);
+      ctx.fillText(`${isP1 ? '▲' : '◆'} ${w.label}`, cx, y);
     });
     ctx.restore();
   }
