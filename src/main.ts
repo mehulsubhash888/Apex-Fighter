@@ -1,4 +1,3 @@
-import { inject } from '@vercel/analytics';
 import type { CareerLevelSpec, StageId } from '../shared/CareerContracts';
 import type { QualityTier } from '../shared/QualityTier';
 import { JetAudioEngine } from './audio/jetAudio';
@@ -39,6 +38,7 @@ import { LoopbackShardTransport, PredictionClient } from './net/predictionClient
 import { SpatialShardServer } from './net/shardServer';
 import {
   createPlatformAdapter,
+  maybeInitVercelAnalytics,
   shouldShowRewardedAdButton,
   shouldTriggerInterstitialAd,
   type InputMode,
@@ -2576,7 +2576,7 @@ async function boot(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-// Initialize Vercel Analytics
-inject();
+// Initialize optional Vercel Web Analytics only when explicitly enabled for Vercel-hosted builds.
+void maybeInitVercelAnalytics();
 
 void boot();

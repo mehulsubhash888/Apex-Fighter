@@ -245,3 +245,16 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Desktop `1280×720` WebGPU: **`307 s`**, **`41,192` frames** (`~129.8–145.7 FPS`), mid-soak Settings/Career/Hangar/Multiplayer modals opened & closed cleanly, returning Home from **Quick Play M1** (`+15 s`) and **Career Lv 1** (`+20 s`) both restored the clean Home showcase, `0` console errors, `0` page errors, `0` popups.
     - Mobile landscape `800×450` WebGL2 + touch emulation: **`306 s`**, **`41,573` frames** (`~128.8–143.4 FPS`), mid-soak modal taps clean, returning Home from **Quick Play M1** (`+15 s`) restored clean Home showcase, `0` console errors, `0` page errors, `0` popups.
     - Note: Edge touch emulation on the development laptop does not replace physical phone/tablet testing.
+
+---
+
+## Optional Vercel Web Analytics (Strictly Opt-In for Vercel Web Build)
+- Integrated remote PR #1 (`c214226` / `@vercel/analytics@2.0.1`) via clean merge (`npm i @vercel/analytics`, `0` vulnerabilities) and replaced unconditional top-level `inject()` with strict build- and runtime-gated initialization in `src/platform/vercelAnalytics.ts`.
+- **Build-level hard isolation (`vite.config.ts`, `scripts/build-vercel.mjs`, `scripts/package-portals.mjs`, `scripts/package-test-unlock.mjs`):**
+  - Enabled only when `VITE_ENABLE_VERCEL_ANALYTICS === 'true'` **and** build mode is not `poki`, `crazygames`, or `test-unlock`.
+  - Pre-resolution Vite plugin (`apex-vercel-analytics-gate`) aliases `@vercel/analytics` to a no-op module whenever disabled, ensuring Vite 8 / Rolldown emits zero analytics chunks into standalone, Poki, CrazyGames, or test-unlock builds even if `VITE_ENABLE_VERCEL_ANALYTICS=true` is set in the shell.
+  - Added `/_vercel/insights`, `va-script`, `vercel-analytics`, and `@vercel/analytics` leak guards to both packaging scripts.
+- **Privacy & resilience (`src/platform/vercelAnalytics.ts`):**
+  - Page views only; `sanitizeAnalyticsEvent` strips query strings and hashes and drops non-pageview custom events (zero names, emails, saved progress, or PII).
+  - Runtime portal guards skip initialization if `window.PokiSDK`, `window.CrazyGames`, `meta[name="apex-platform"]`, or `meta[name="apex-build"]="test-unlock"` is present; failures are caught so gameplay stays unaffected if analytics is blocked/offline.
+- **Verification:** `npx tsc --noEmit` (`0`), `npx vitest run` (`26/26` files, `110/110` tests including `tests/vercel-analytics.test.ts`), `npm run build:vercel` (`dist-vercel/` `80` modules with `/_vercel/insights` active), forced-env isolation checks (`build:poki`, `build:crazygames`, `build:test-unlock` all `79` modules, `0` leaks), `npm run package:portals` (`596.6 KiB`, `10` files, `0` leaks), and `npm run package:test-unlock` (`597.2 KiB`, `0` leaks).

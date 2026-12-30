@@ -18,13 +18,22 @@ if (!html.includes('content="test-unlock"')) {
 if (html.includes('poki-sdk.js') || html.includes('crazygames-sdk-v3.js')) {
   throw new Error('Test-only build must not include portal SDK scripts');
 }
+if (html.includes('/_vercel/insights') || html.includes('vercel-analytics') || html.includes('@vercel/analytics')) {
+  throw new Error('Test-only build must not include Vercel Analytics');
+}
 
 const assetsDir = path.join(outDir, 'assets');
-const foundMarker = fs.readdirSync(assetsDir)
-  .filter((f) => f.endsWith('.js'))
+const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
+const foundMarker = jsFiles
   .some((f) => fs.readFileSync(path.join(assetsDir, f), 'utf8').includes('TEST BUILD · ALL 6 UNLOCKED'));
 if (!foundMarker) {
   throw new Error('dist-test-unlock bundle is missing expected all-unlocked test UI marker');
+}
+for (const f of jsFiles) {
+  const js = fs.readFileSync(path.join(assetsDir, f), 'utf8');
+  if (js.includes('/_vercel/insights') || js.includes('va-script') || js.includes('@vercel/analytics')) {
+    throw new Error(`Test-only bundle ${f} leaked Vercel Analytics code!`);
+  }
 }
 
 if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);

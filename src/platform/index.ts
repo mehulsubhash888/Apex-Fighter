@@ -22,6 +22,11 @@ export {
   shouldShowRewardedAdButton,
   shouldTriggerInterstitialAd,
 } from './types';
+export {
+  IS_VERCEL_ANALYTICS_ENABLED,
+  maybeInitVercelAnalytics,
+  sanitizeAnalyticsEvent,
+} from './vercelAnalytics';
 
 export function detectPlatformTarget(): PlatformTarget {
   if (typeof window === 'undefined') return 'standalone';

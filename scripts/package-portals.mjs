@@ -30,6 +30,9 @@ function assertHtmlCompliance(htmlPath, target) {
   if (html.includes('apex-build') || html.includes('test-unlock')) {
     throw new Error(`Release/portal build ${htmlPath} leaked test-unlock marker!`);
   }
+  if (html.includes('/_vercel/insights') || html.includes('vercel-analytics') || html.includes('@vercel/analytics')) {
+    throw new Error(`Release/portal build ${htmlPath} leaked Vercel Analytics markup!`);
+  }
   const assetsDir = path.join(path.dirname(htmlPath), 'assets');
   if (fs.existsSync(assetsDir)) {
     for (const f of fs.readdirSync(assetsDir)) {
@@ -37,6 +40,9 @@ function assertHtmlCompliance(htmlPath, target) {
       const js = fs.readFileSync(path.join(assetsDir, f), 'utf8');
       if (js.includes('TEST BUILD · ALL 6 UNLOCKED') || js.includes('CAREER · TEST (ALL 60)') || js.includes('apex_fighter_career_test_v1') || js.includes('__apexTestQa')) {
         throw new Error(`Release/portal bundle ${f} leaked test-unlock code!`);
+      }
+      if (js.includes('/_vercel/insights') || js.includes('va-script') || js.includes('@vercel/analytics')) {
+        throw new Error(`Release/portal bundle ${f} leaked Vercel Analytics code!`);
       }
     }
   }
@@ -84,7 +90,10 @@ for (const t of targets) {
   const args = t.mode === 'production' ? ['build'] : ['build', '--mode', t.mode];
   const zipPath = path.join(outRoot, t.zipName);
   console.log(`\n==> Building ${path.relative(process.cwd(), zipPath)} (vite ${args.join(' ')})`);
-  execFileSync(process.execPath, [viteBin, ...args], { stdio: 'inherit' });
+  execFileSync(process.execPath, [viteBin, ...args], {
+    stdio: 'inherit',
+    env: { ...process.env, VITE_ENABLE_VERCEL_ANALYTICS: 'false' },
+  });
   assertHtmlCompliance(path.join(t.outDir, 'index.html'), t);
   const { count, totalBytes } = countAndSizeFiles(t.outDir);
   if (count > MAX_FILE_COUNT) throw new Error(`${t.outDir} exceeds ${MAX_FILE_COUNT} files (${count})`);
