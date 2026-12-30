@@ -377,6 +377,11 @@ async function boot(): Promise<void> {
   const vicHomeBtn = document.getElementById('vic-home-btn');
   const crashHomeBtn = document.getElementById('crash-home-btn');
   const careerOpenBtn = document.getElementById('career-open-btn');
+  const careerCardSub = document.getElementById('career-card-sub');
+  const multiplayerLockedBtn = document.getElementById('multiplayer-locked-btn');
+  const mpDevModal = document.getElementById('mp-dev-modal');
+  const mpDevOkBtn = document.getElementById('mp-dev-ok-btn');
+  let mpDevTimerId: number | null = null;
   const skipDepartureBtn = document.getElementById('skip-departure-btn');
   const careerStagesModal = document.getElementById('career-stages-modal');
   const careerStageGrid = document.getElementById('career-stage-grid');
@@ -727,15 +732,17 @@ async function boot(): Promise<void> {
   );
 
   const syncCareerButton = () => {
-    if (!careerOpenBtn) return;
     const snap = careerRepo.snapshot;
     if (IS_TEST_UNLOCK_BUILD) {
-      careerOpenBtn.textContent = 'CAREER · TEST (ALL 60)';
+      if (careerCardSub) careerCardSub.textContent = 'TEST · ALL 60';
+      if (careerOpenBtn) careerOpenBtn.setAttribute('aria-label', 'CAREER · TEST (ALL 60)');
       return;
     }
-    careerOpenBtn.textContent = snap.careerCompleted
-      ? `CAREER · ${careerRepo.getTotalStars()}/180 ★`
-      : `CAREER · LV ${snap.unlockedMaxLevel}/60`;
+    const subText = snap.careerCompleted
+      ? `${careerRepo.getTotalStars()}/180 ★`
+      : `LV ${snap.unlockedMaxLevel}/60`;
+    if (careerCardSub) careerCardSub.textContent = subText;
+    if (careerOpenBtn) careerOpenBtn.setAttribute('aria-label', `Career Mode — ${subText}`);
   };
   syncCareerButton();
 
@@ -929,9 +936,14 @@ async function boot(): Promise<void> {
     else if (touchLayoutOffset === 'high') document.body.classList.add('touch-offset-high');
     if (touchOffsetBtn) touchOffsetBtn.textContent = `TOUCH HEIGHT: ${touchLayoutOffset.toUpperCase()}`;
     if (titleCtrlHint) {
-      titleCtrlHint.innerHTML = isSim
-        ? '<span><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles</span>'
-        : '<span><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn</span><span><kbd>Shift/+</kbd> Faster · <kbd>Ctrl/−</kbd> Slower · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles · <kbd>C</kbd> Cam</span>';
+      const isTouchHint = inputMode === 'touch';
+      if (isTouchHint) {
+        titleCtrlHint.innerHTML = '<span class="hint-full">Left stick Steer · <b>SPEED +/−</b> Throttle · Tap <b>AAM/ASM/FLR</b> · Hold <b>30mm</b></span><span class="hint-compact">Stick Steer · SPEED +/− · Tap/Hold Weapons</span>';
+      } else if (isSim) {
+        titleCtrlHint.innerHTML = '<span class="hint-full"><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder · <kbd>Shift/+</kbd> Speed · <kbd>Space</kbd> 30mm</span><span class="hint-compact"><kbd>WASD</kbd> Fly · <kbd>Q/E</kbd> Yaw · <kbd>Shift</kbd> Speed · <kbd>Space/J/K</kbd> Fire</span>';
+      } else {
+        titleCtrlHint.innerHTML = '<span class="hint-full"><kbd>W/↑</kbd> Climb · <kbd>S/↓</kbd> Dive · <kbd>A/D/←/→</kbd> Turn · <kbd>Shift/+</kbd> Speed · <kbd>Space</kbd> 30mm · <kbd>J/K</kbd> Missiles</span><span class="hint-compact"><kbd>WASD</kbd> Fly · <kbd>Shift</kbd> Speed · <kbd>Space/J/K</kbd> Fire</span>';
+      }
     }
     const isTouch = inputMode === 'touch';
     document.body.classList.toggle('input-touch', isTouch);
@@ -1351,7 +1363,9 @@ async function boot(): Promise<void> {
   };
 
   const openHangar = () => {
+    if (hangarModal && !hangarModal.classList.contains('hidden')) return;
     audio.playUiClick();
+    closeMpDevNotice();
     renderHangarUi();
     hangarModal?.classList.remove('hidden');
     hangarPreview?.start();
@@ -1467,6 +1481,8 @@ async function boot(): Promise<void> {
     audio.unlock();
     if (isPlaying) return;
     activeCareerLevel = null;
+    careerStagesModal?.classList.add('hidden');
+    careerLevelsModal?.classList.add('hidden');
     if (active.world.careerLevel) {
       void switchMission(activeMissionId, true).then(() => {
         audio.playUiConfirm();
@@ -1507,7 +1523,9 @@ async function boot(): Promise<void> {
   };
 
   const openSettings = (from: 'title' | 'pause') => {
+    if (settingsModal && !settingsModal.classList.contains('hidden')) return;
     audio.playUiClick();
+    closeMpDevNotice();
     settingsReturnTo = from;
     if (from === 'pause') pauseModal?.classList.add('hidden');
     updateSortieUi();
@@ -1543,9 +1561,36 @@ async function boot(): Promise<void> {
     if (modeReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
   };
 
+  const closeMpDevNotice = () => {
+    if (mpDevTimerId !== null) {
+      window.clearTimeout(mpDevTimerId);
+      mpDevTimerId = null;
+    }
+    mpDevModal?.classList.add('hidden');
+  };
+  const openMpDevNotice = () => {
+    audio.playUiClick();
+    if (mpDevTimerId !== null) window.clearTimeout(mpDevTimerId);
+    mpDevModal?.classList.remove('hidden');
+    mpDevOkBtn?.focus();
+    mpDevTimerId = window.setTimeout(() => {
+      closeMpDevNotice();
+    }, 4500);
+  };
+  multiplayerLockedBtn?.addEventListener('click', openMpDevNotice);
+  mpDevOkBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    closeMpDevNotice();
+  });
+  mpDevModal?.addEventListener('click', (e) => {
+    if (e.target === mpDevModal) closeMpDevNotice();
+  });
+
   playBtn?.addEventListener('click', startPlay);
   careerOpenBtn?.addEventListener('click', () => {
+    if (careerStagesModal && !careerStagesModal.classList.contains('hidden')) return;
     audio.playUiClick();
+    closeMpDevNotice();
     renderCareerStages();
     careerStagesModal?.classList.remove('hidden');
   });
@@ -1738,6 +1783,10 @@ async function boot(): Promise<void> {
       pauseModal?.classList.add('hidden');
       isPaused = false;
     }
+    if (!isPlaying) {
+      startPlay();
+      return;
+    }
     syncTutorialUi();
   });
   vicAdBonusBtn?.addEventListener('click', () => {
@@ -1870,8 +1919,16 @@ async function boot(): Promise<void> {
       // Strictly swallow all flight, steering, throttle, and weapon keys while tutorial is paused!
       return;
     }
+    if (mpDevModal && !mpDevModal.classList.contains('hidden')) {
+      if (!e.repeat && (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        closeMpDevNotice();
+      }
+      return;
+    }
     if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) {
-      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal, careerStagesModal, careerLevelsModal]
+      if (e.target instanceof HTMLElement && e.target.closest('button, a, input')) return;
+      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal, careerStagesModal, careerLevelsModal, mpDevModal]
         .some((m) => m && !m.classList.contains('hidden'));
       if (!anyModalOpen) startPlay();
       return;

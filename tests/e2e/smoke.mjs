@@ -115,7 +115,11 @@ try {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(1600);
+  await page.waitForFunction(() => {
+    const el = document.getElementById('boot-loader');
+    return !el || el.classList.contains('done');
+  }, null, { timeout: 25000 });
+  await page.waitForTimeout(400);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
   // First-time players auto-enter the compulsory paused/dimmed tutorial (SKIP hidden).
@@ -131,6 +135,9 @@ try {
     }
     await page.waitForTimeout(200);
   } else {
+    // Quick Play lives inside the dedicated Career screen on the 4-choice home hub.
+    await page.click('#career-open-btn');
+    await page.waitForSelector('#play-btn', { state: 'visible', timeout: 10000 });
     await page.click('#play-btn');
     await page.waitForTimeout(300);
     if (await tutSkip.isVisible()) {
