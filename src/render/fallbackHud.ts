@@ -573,7 +573,7 @@ export function renderHudOverlay(
   if (meta.activeWarnings.length > 0) {
     ctx.save();
     ctx.textAlign = 'center';
-    const flashOn = Math.floor(snapshot.simTimeSec * 6.5) % 2 === 0;
+    const flashOn = meta.reducedMotion ? true : Math.floor(snapshot.simTimeSec * 6.5) % 2 === 0;
     const shown = meta.activeWarnings.slice(0, 3);
     shown.forEach((w, idx) => {
       const y = height * 0.16 + idx * 28 * dprScale;
@@ -629,8 +629,8 @@ export function renderHudOverlay(
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(rcx, rcy, rSize * 0.25, 0, Math.PI * 2); ctx.stroke();
 
-  // Rotating cyan radar sweep cone wedge!
-  const sweepAngle = (snapshot.simTimeSec * 2.15) % (Math.PI * 2);
+  // Rotating cyan radar sweep cone wedge (stationary soft cone under reduced motion).
+  const sweepAngle = meta.reducedMotion ? -Math.PI * 0.5 : (snapshot.simTimeSec * 2.15) % (Math.PI * 2);
   ctx.save();
   ctx.translate(rcx, rcy);
   ctx.rotate(sweepAngle);

@@ -9,18 +9,18 @@ npm run dev
 ```
 Open the local URL printed by Vite in Chrome, Edge, Firefox, or Safari. Press `F3` in-flight to inspect the active renderer backend (`WEBGPU` or `WEBGL2`), FPS, quality tier, terrain pack hash, and VFX telemetry.
 
-## Controls
-| Action | Keys |
-|---|---|
-| Pitch / Climb & Dive | `W`/`↑` climb, `S`/`↓` dive *(inverted in `SIM INVERTED` mode)* |
-| Turn / Bank | `A`/`D` or `←`/`→` *(arcade mode caps bank and auto-levels wings)* |
-| Rudder | `Q` / `E` |
-| Speed Up / Slow Down | `Shift` / `+` faster, `Ctrl` / `−` slower *(or bottom-right buttons)* |
-| Afterburner Toggle | `F` *(stays respected even while `AUTO-ACCEL: ON`; `Shift` boost re-engages AB)* |
-| Auto-Acceleration | Toggle `AUTO-ACCEL: ON/OFF` on Title or Pause menu |
-| Weapons & Flares | `Space` 30 mm cannon · `J` AAM missile · `K` ASM strike · `X` flares |
-| Camera / Lock | `C` cycle (`Chase` / `HUD` / `Lock`) · `V` target-lock view |
-| Utilities | `P` / `Esc` pause · `R` retry · `M` mute audio · `T` shift time of day · `1`/`2`/`3` quality tier · `F3` debug overlay · `N` toggle solo / shard loopback |
+## Controls & Modes
+- **Keyboard:** `W`/`↑` climb, `S`/`↓` dive *(inverted in Sim mode)* · `A`/`D`/`←`/`→` turn/bank · `Q`/`E` rudder · `Shift`/`+` speed up · `Ctrl`/`−` slow down · `F` afterburner toggle · `Space` 30 mm cannon · `J` AAM · `K` ASM · `X` flares · `C` camera cycle (`Chase` / `HUD` / `Lock`) · `V` lock cam · `P`/`Esc` pause · `R` retry · `M` mute · `1`/`2`/`3` quality · `F3` debug HUD.
+- **Mobile / Tablet Touch:** Landscape thumbstick steering + right-side weapon buttons (`AAM`, `ASM`, `30mm`), left `FLR`, bottom-right `SPEED +` / `SPEED −`, top-left `||` & `CAM`, safe-area insets, and portrait rotate-to-landscape guard. Keyboards keep working simultaneously on tablets. Switch anytime via **INPUT: KEYBOARD / TOUCH**.
+- **Tutorial:** Launches paused and dimmed with spotlight cutouts and green leader-line callouts (one step at a time). Click/tap the tutorial panel, click `NEXT` (`PLAY` on final step), or press `Enter` / `ArrowRight` to advance without firing weapons. `SKIP` resumes live flight; **Settings → Reset Tutorial** replays it.
+- **Settings (`⚙ SETTINGS` on Title or Pause):** Audio volume & mute, steering sensitivity (`60%–150%`), graphics quality (`portal-fast` / `standard` / `cinema`), control scheme, input mode, **auto-acceleration (OFF by default)**, reduced motion, and reset tutorial. Preferences save safely in `localStorage` with an in-memory fallback.
+- **Missions & Progression:**
+  - `M1: OCEAN STRIKE` (unlocked) — sink the carrier, 3 destroyers & 2 oil rigs.
+  - `M2: VALLEY INTERCEPT` (unlock via M1 clear or Tutorial) — clear 6 canyon gates & strike base sites.
+  - `M3: IRON ARMADA` (unlock via M2 clear) — heavy dusk fleet assault vs 5 fighters.
+  - `M4: CANYON SHOWDOWN` (unlock via M3 clear) — defeat the 4-jet ace patrol & destroy base sites (no gates, no respawn).
+- **Play Mode:** **Solo Offline** is fully playable immediately. **Multiplayer Lab** is a local in-browser simulation loopback only — live online rooms and servers are **not** connected yet.
+- **Contact Us:** Placeholder panel awaiting the game owner's display name, contact address/channel, and preferred method (sends no data).
 
 ## Commands
 - `npm run typecheck` — strict TypeScript check (`npx tsc --noEmit`).
@@ -34,4 +34,4 @@ Open the local URL printed by Vite in Chrome, Edge, Firefox, or Safari. Press `F
 
 ## Documentation
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — module boundaries, QualityTier matrix, portal build modes, and phase status.
-- [docs/PROGRESS.md](./docs/PROGRESS.md) — Phase 3 milestone log, verification notes, and limitations.
+- [docs/PROGRESS.md](./docs/PROGRESS.md) — milestone log, verification notes, and limitations.
