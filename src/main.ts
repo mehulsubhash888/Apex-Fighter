@@ -9,6 +9,7 @@ import {
   getStageLevels,
 } from './career/careerCatalog';
 import { CareerProgressRepository } from './career/careerRepo';
+import { IS_TEST_UNLOCK_BUILD } from './career/testBuild';
 import { DAILY_REWARD_SCHEDULE } from './meta/dailyRewards';
 import { SKILL_CHALLENGES } from './meta/challenges';
 import {
@@ -452,7 +453,10 @@ async function boot(): Promise<void> {
   ];
 
   const metaRepo = new MetaProfileRepository(platform.storage);
-  const careerRepo = new CareerProgressRepository(platform.storage);
+  const careerRepo = new CareerProgressRepository(
+    platform.storage,
+    IS_TEST_UNLOCK_BUILD ? { unlockAllStages: true, storageKey: 'apex_fighter_career_test_v1' } : undefined,
+  );
   let activeCareerLevel: CareerLevelSpec | null = null;
   let selectedCareerStageId: StageId = 'stage-1';
   let selectedCareerLevelId: string = careerRepo.getContinueLevelId();
@@ -642,6 +646,10 @@ async function boot(): Promise<void> {
   const syncCareerButton = () => {
     if (!careerOpenBtn) return;
     const snap = careerRepo.snapshot;
+    if (IS_TEST_UNLOCK_BUILD) {
+      careerOpenBtn.textContent = 'CAREER · TEST (ALL 60)';
+      return;
+    }
     careerOpenBtn.textContent = snap.careerCompleted
       ? `CAREER · ${careerRepo.getTotalStars()}/180 ★`
       : `CAREER · LV ${snap.unlockedMaxLevel}/60`;
@@ -652,7 +660,11 @@ async function boot(): Promise<void> {
     syncCareerButton();
     const rank = careerRepo.getPilotRank();
     const stars = careerRepo.getTotalStars();
-    if (careerRankPill) careerRankPill.textContent = `${rank.name.toUpperCase()} · ${stars}/180 ★`;
+    if (careerRankPill) {
+      careerRankPill.textContent = IS_TEST_UNLOCK_BUILD
+        ? `TEST BUILD · ALL 6 UNLOCKED · ${stars}/180 ★`
+        : `${rank.name.toUpperCase()} · ${stars}/180 ★`;
+    }
     if (!careerStageGrid) return;
     careerStageGrid.innerHTML = '';
     for (const stage of CAREER_STAGES) {

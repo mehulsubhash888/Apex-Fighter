@@ -27,6 +27,19 @@ function assertHtmlCompliance(htmlPath, target) {
   if (target.expectSdk && !html.includes(target.expectSdk)) {
     throw new Error(`${target.mode} build ${htmlPath} is missing expected SDK URL ${target.expectSdk}`);
   }
+  if (html.includes('apex-build') || html.includes('test-unlock')) {
+    throw new Error(`Release/portal build ${htmlPath} leaked test-unlock marker!`);
+  }
+  const assetsDir = path.join(path.dirname(htmlPath), 'assets');
+  if (fs.existsSync(assetsDir)) {
+    for (const f of fs.readdirSync(assetsDir)) {
+      if (!f.endsWith('.js')) continue;
+      const js = fs.readFileSync(path.join(assetsDir, f), 'utf8');
+      if (js.includes('TEST BUILD · ALL 6 UNLOCKED') || js.includes('CAREER · TEST (ALL 60)') || js.includes('apex_fighter_career_test_v1')) {
+        throw new Error(`Release/portal bundle ${f} leaked test-unlock code!`);
+      }
+    }
+  }
 }
 
 function zipDirectoryPosix(srcDir, zipPath) {

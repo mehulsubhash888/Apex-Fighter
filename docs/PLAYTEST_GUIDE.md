@@ -1,101 +1,116 @@
 # Apex-Fighter — Playtest Guide & Volunteer Checklist
 
-Use this guide to run a real playtest with **5–10 volunteer testers** across everyday phones and laptops before submitting to Poki or CrazyGames.
+Use this guide to test **Apex-Fighter** on real phones, tablets, and laptops before submitting to Poki or CrazyGames.
 
-> **Honest status:** Zero volunteer playtests have been collected yet. Do not invent feedback, player counts, or FPS numbers.
+> **Honest status:** Zero physical phone playtests or friend volunteer responses have been collected yet. Edge touch emulation checks layout and button wiring only—it does **not** prove smoothness, heat, battery, audio, or touch comfort on real phones.
 
 ---
 
-## 1. Where the Standalone Test Build Is
+## 1. Where the Builds Are
 
-Run this command anytime to refresh all builds cleanly:
+| Build | Folder / Zip | Career Stages | Portal SDKs / Ads | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| **Release Standalone** | `dist/` · `portal-submission/builds/apex-fighter-standalone.zip` | **Locked normally** (starts at Lv 1/60) | None (zero external calls) | Normal player experience / progression test |
+| **Test-Only (All Unlocked)** | `dist-test-unlock/` · `portal-submission/builds/apex-fighter-test-unlock.zip` | **All 6 stages / 60 levels unlocked** (`TEST BUILD` badge) | None (zero external calls) | Quick testing of all 6 maps, departures & bosses |
+| **Poki Release** | `dist-poki/` · `portal-submission/builds/apex-fighter-poki.zip` | **Locked normally** | Poki SDK v2 | Poki submission only *(no test code)* |
+| **CrazyGames Release** | `dist-crazygames/` · `portal-submission/builds/apex-fighter-crazygames.zip` | **Locked normally** | CrazyGames SDK v3 | CrazyGames submission only *(no test code)* |
+
+Rebuild them anytime:
 
 ```bash
 npm run package:portals
+npm run package:test-unlock
 ```
 
-- **Standalone test zip (zero ads, zero tracking, zero external requests):**
-  `portal-submission/builds/apex-fighter-standalone.zip` (`~568.5 KiB` zip, `10` files)
-- **Unzipped folder ready to host:**
-  `dist/` (exact contents of the standalone zip)
+*Save safety:* The test-only build saves under its own browser key (`apex_fighter_career_test_v1`), so it never overwrites normal Career progress (`apex_fighter_career_v1`).
 
 ---
 
-## 2. Easiest Ways to Share It With 5–10 Friends
+## 2. Opening All 6 Stages on Your Own Phone (Same Wi-Fi, Free, No Upload)
 
-> **Important:** Modern browsers block module scripts and workers when someone double-clicks `index.html` from a folder (`file://`). Always open the game through an `http://` or `https://` link.
+> **Important:** Double-clicking `index.html` from a folder (`file://`) blocks modern browser game scripts. Always open the game through an `http://` or `https://` link.
 
-| Option | Best For | Account Needed? | Simple Steps |
-| :--- | :--- | :---: | :--- |
-| **A. Netlify Drop (easiest link)** | Friends outside your home (phones + laptops) | Optional free account | Drag and drop the **`dist/`** folder onto `app.netlify.com/drop` and share the HTTPS link it gives you. *(Wait to deploy until you approve.)* |
-| **B. Cloudflare Pages / GitHub Pages** | Keeping a stable free test link | Free account | Upload **`dist/`** (or enable Pages on a deploy folder) for a fast HTTPS preview link. *(Nothing has been deployed yet.)* |
-| **C. Same Wi-Fi at home (zero upload)** | Testing on your own phone/tablet | **No** | In `D:\Game`, run `npm run dev -- --host` and open the `http://192.168.x.x:5173/` link shown in the terminal on your phone or another laptop on the same Wi-Fi. |
-| **D. Send the zip to a technical friend** | Offline laptop testers | **No** | Send `portal-submission/builds/apex-fighter-standalone.zip`, unzip it, run `npx serve .` inside the folder, and open the printed `localhost` URL. |
-
-*Privacy note:* The standalone build makes zero external network calls, collects zero personal info, and saves progress only inside each tester's own browser.
-
----
-
-## 3. Simple Instructions for Testers
-
-### On a Phone or Tablet (Android Chrome / iPhone Safari)
-1. Open the test link in **Chrome** (Android) or **Safari** (iPhone/iPad).
-2. **Turn your phone sideways (landscape).** *(If held upright, the game shows a Rotate prompt.)*
-3. Wait for the loading bar to finish, then tap **LAUNCH SORTIE**.
-4. Tap through or **SKIP** the green paused tutorial.
-5. **Left thumbstick** steers the jet · **bottom-right `SPEED +` / `SPEED −`** controls speed · **right buttons** fire `AAM`, `ASM`, and `30mm` · **left button** pops `FLR` flares · **top-left** switches `CAM` or pauses `||`.
-6. Optional: open **Settings** to change volume, **Text Size**, or **Touch Height (`Low / Mid / High`)**.
-
-### On a Laptop or Desktop (Chrome / Edge / Firefox / Safari)
-1. Open the test link in your browser (resize to normal full window or a smaller `800×450` window to check readability).
-2. Click **QUICK PLAY** (M1–M4) or **CAREER · LV 1/60** (6 stages, 60 levels).
-3. Click the green tutorial panel (or press `Enter` / `→`) to step through each tip, or click **SKIP**.
-4. **Controls:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` air missile · `K` strike missile · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
-5. Play **M1: Ocean Strike** (try aiming at the ships and offshore oil rigs!), and if you unlock **M2**, try the sunset canyon gates too.
+1. Keep your laptop and phone on the **same Wi-Fi**.
+2. In `D:\Game`, run:
+   ```bash
+   npx vite preview --outDir dist-test-unlock --host
+   ```
+3. Look at the **Network:** address printed in the terminal (for example `http://192.168.1.24:4173/`).
+4. Open that address in **Chrome** (Android) or **Safari** (iPhone/iPad) and **turn your phone sideways (landscape)**.
+5. Tap **`CAREER · TEST (ALL 60)`** on the title screen. You will see **`TEST BUILD · ALL 6 UNLOCKED`** and can tap any of the 6 stages and any level (`1`–`60`) right away.
+6. When finished, press `Ctrl+C` in the terminal to stop sharing. *(If Windows Firewall asks, allow Node.js on Private networks only.)*
 
 ---
 
-## 4. Volunteer Tester Checklist (5–10 Testers)
+## 3. Sharing With 5–10 Friends Through a Playable Link
 
-Try to include at least **2 regular laptops**, **1 gaming PC**, **2 Android phones**, and **1–2 iPhone/iPad Safari** testers.
+Nothing has been uploaded or deployed externally yet. When you approve a host, upload **`dist-test-unlock/`** (so friends can inspect all 6 maps) or **`dist/`** (to test normal progression from Level 1):
 
-| # | Quick Check | Pass / Issue? |
-| :-: | :--- | :---: |
-| 1 | Loading bar finishes smoothly with no blank screen | ☐ Pass ☐ Issue |
-| 2 | First 30 seconds after **QUICK PLAY** or **CAREER MODE** feel clear | ☐ Pass ☐ Issue |
-| 3 | Paused green tutorial works (`NEXT`, `SKIP`, and keys don't fire while paused) | ☐ Pass ☐ Issue |
-| 4 | Both offshore oil rigs in M1 sit cleanly in open water | ☐ Pass ☐ Issue |
-| 5 | In **Career Mode**, Stage 1 Lv 1 (**Seaside Takeoff**) departure works, and replaying shows **Skip Intro** | ☐ Pass ☐ Issue |
-| 6 | Stage 1 completion unlocks Stage 2 (and Quick Play progress stays separate) | ☐ Pass ☐ Issue |
-| 5 | Flying, shooting, crashing, retry & results screen feel responsive | ☐ Pass ☐ Issue |
-| 6 | **Settings** changes save after refresh (`AUTO-ACCEL` starts **OFF** for new players) | ☐ Pass ☐ Issue |
-| 7 | **Contact Us** shows only `support.apexfighter@gmail.com` and **Copy Email** works | ☐ Pass ☐ Issue |
+| Hosting Option | Cost | Is the Link Public? | Best For |
+| :--- | :--- | :--- | :--- |
+| **Netlify Drop** (`app.netlify.com/drop`) | **$0** (free tier; free account optional/needed to keep link active) | **Unlisted random URL** (not listed in search engines, but anyone with the link can open it) | Fastest drag-and-drop link for 5–10 friends |
+| **Cloudflare Pages** | **$0** (free tier, unlimited static bandwidth) | **Unlisted `*.pages.dev` URL** (anyone with the link can open it) | Fast global CDN and easy updates |
+| **GitHub Pages** | **$0** (free for public repos) | **Public URL** *(note: keep test builds separate so normal players don't confuse it with the real game)* | Long-lived test link if you already use GitHub |
+| **Local Wi-Fi (`vite preview --host`)** | **$0** | **Private home Wi-Fi only** (stops when your laptop sleeps) | Testing on your own phone/tablet |
+| **Send zip directly** | **$0** | **Private** | Technical laptop friends (`unzip` → `npx serve .`) |
+
+*Privacy note:* Neither `dist/` nor `dist-test-unlock/` sends analytics, collects personal info, or makes external network calls. Progress stays strictly inside each tester's own browser.
 
 ---
 
-## 5. Short Feedback Questionnaire (Copy & Send)
+## 4. Controls Quick Reference
 
-1. **Device & browser:** *(e.g., Windows Edge, Android Chrome, iPhone Safari)*
-2. **Smoothness:** Did the game feel smooth the whole time, or did it stutter or freeze? *(When — loading, flying low, turning, explosions, or switching missions?)*
-3. **First 30 seconds:** Did you understand what to do right away?
-4. **Confusing controls:** Did any key or touch button feel confusing, awkward, hard to reach, or stuck?
-5. **Enjoyment:** What was the most fun moment? What felt boring or frustrating?
-6. **Readability:** Was any text, marker, warning, or button hard to read on your screen?
-7. **Would you play again / continue Career?** *(Did Stage 1 make you want to unlock Stage 2 toward Level 60? Yes / Maybe / No — why?)*
-8. **Stopping point:** When did you feel like stopping?
+- **Phone / Tablet (Landscape):** Left thumbstick steers (release to auto-level) · bottom-right `SPEED +` / `SPEED −` changes speed · right buttons fire `AAM`, `ASM`, and hold `30mm` · left button pops `FLR` flares · top-left switches `CAM` or pauses `||`. Open **Settings** to change **Text Size** (`Normal`/`Large`), **Touch Height** (`Low`/`Mid`/`High`), or switch `INPUT: TOUCH / KEYBOARD`.
+- **Laptop / Desktop:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` AAM · `K` ASM · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
 
 ---
 
-## 6. Private Response Tracker (Keep Locally)
+## 5. Edge Emulation vs. Real Physical Phone Checks
+
+| Check Area | Checked in Edge Emulation? | Still Requires Real Phone Testing |
+| :--- | :---: | :--- |
+| Layout fits `800×450` landscape with readable text | Yes (automated) | Check notch / rounded corners / browser URL bar |
+| All 6 maps, departures & boss HUD render | Yes (automated) | Check real GPU smoothness, FPS & thermal throttling |
+| Pointer events fire & release without stuck buttons | Yes (mouse/touch emulation) | Check real thumb reach, multi-touch (steer + shoot + speed) |
+| Sound effects, volume, mute & afterburner audio | **No** (always muted in CI) | Test speaker/headphone volume, harshness & mute toggle |
+| Portrait rotate-to-landscape guard | Checked in desktop resize | Test physical phone auto-rotate & Safari bar behavior |
+
+### Physical Phone Test Checklist (Copy & Fill In)
+
+| # | Check | Pass / Issue? | Notes |
+| :-: | :--- | :---: | :--- |
+| 1 | **Loading:** Loading bar finishes quickly with no blank/black screen | ☐ Pass ☐ Issue | |
+| 2 | **Smoothness:** All 6 stages play smoothly without big freezes or lag | ☐ Pass ☐ Issue | |
+| 3 | **Touch controls:** Easy to steer, boost, and fire **at the same time** with two thumbs | ☐ Pass ☐ Issue | |
+| 4 | **Sound:** Comfortable volume, no popping/distortion, mute works, pauses cleanly when switching apps | ☐ Pass ☐ Issue | |
+| 5 | **Scenery:** All 6 maps look distinct (`Coastal`, `Archipelago`, `Himalayan`, `Carrier`, `Storm`, `Frontier`) and departures feel clear | ☐ Pass ☐ Issue | |
+| 6 | **Readability:** Text, gates, warnings, and boss HP bars are easy to read in bright/small view | ☐ Pass ☐ Issue | |
+| 7 | **Enjoyment:** First 30 s are clear and flying feels fun enough to play another level | ☐ Pass ☐ Issue | |
+
+---
+
+## 6. Short Feedback Questionnaire (5–10 Testers)
+
+1. **Device & browser:** *(e.g., Redmi Note 12 Chrome, iPhone 14 Safari, Windows Edge)*
+2. **Smoothness:** Did it stutter anywhere (loading, flying low, turning, explosions, switching stages)?
+3. **Loading:** How fast did the game open on Wi-Fi or mobile data?
+4. **Touch controls:** Could you steer and shoot comfortably? Did any button feel stuck or out of reach?
+5. **Sound:** Did engine, weapon, and warning sounds feel good or too loud?
+6. **Scenery:** Which stage looked best? Which stage looked plain, dark, or hard to see?
+7. **Enjoyment:** What was most fun? When did you want to stop? Would you play again?
+
+---
+
+## 7. Private Response Tracker (Keep Locally)
 
 Do **not** commit real tester names or emails to GitHub.
 
-| Tester # | Device / Browser | Smooth? | Confusing Control? | Would Play Again? | Top Fix Needed |
-| :-: | :--- | :---: | :--- | :---: | :--- |
-| 1 | | | | | |
-| 2 | | | | | |
-| 3 | | | | | |
-| 4 | | | | | |
-| 5 | | | | | |
+| Tester # | Device / Browser | Smooth? | Multi-Touch OK? | Sound OK? | Favorite Stage | Top Fix Needed |
+| :-: | :--- | :---: | :---: | :---: | :--- | :--- |
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+| 4 | | | | | | |
+| 5 | | | | | | |
 
-Fix the top 2–3 repeated issues before recording preview videos or submitting to Poki and CrazyGames.
+Fix the top 2–3 repeated issues before recording final trailers or submitting to Poki and CrazyGames.

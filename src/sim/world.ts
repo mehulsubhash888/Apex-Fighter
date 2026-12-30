@@ -268,6 +268,9 @@ export class SimulationWorld {
       z: lvl.spawnPos[2],
     };
     this.player.velocity = { x: 0, y: 0, z: this.departureActive ? -92 : -260 };
+    const initSpeed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z);
+    this.player.aglMeters = Math.max(0, this.player.position.y - groundAtSpawn);
+    this.player.vfx.mach = initSpeed / 340.29;
 
     if (lvl.boss) {
       const bossHp = lvl.boss.maxHealth;
@@ -1151,6 +1154,11 @@ export class SimulationWorld {
         this.player.position.z += this.player.velocity.z * clampedDt;
         this.player.throttle = Math.max(0.75, input.throttle);
         this.player.stallActive = false;
+        const depSpeed = vec3Length(this.player.velocity.x, this.player.velocity.y, this.player.velocity.z);
+        this.player.vfx.mach = depSpeed / 340.29;
+        this.player.aglMeters = Math.max(0, this.player.position.y - gnd);
+        this.player.vfx.afterburner = input.afterburner || this.player.throttle >= 0.85;
+        this.player.vfx.shockDiamondIntensity = this.player.vfx.afterburner ? 0.72 : 0.25;
         if (this.departureTimerSec >= this.departureDurationSec) {
           this.departureActive = false;
           this.player.position.y = Math.max(this.player.position.y, gnd + 95);

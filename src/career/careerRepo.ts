@@ -17,6 +17,13 @@ import {
 
 export const CAREER_STORAGE_KEY = 'apex_fighter_career_v1';
 
+export interface CareerRepoOptions {
+  /** Strictly for isolated test-only builds; never enabled in release or portal builds. */
+  readonly unlockAllStages?: boolean | undefined;
+  /** Optional isolated storage key (used only by the test-unlock build and unit tests). */
+  readonly storageKey?: string | undefined;
+}
+
 const VALID_STAGE_IDS = new Set<string>(CAREER_STAGES.map((s) => s.id));
 const VALID_LEVEL_IDS = new Set<string>(CAREER_LEVELS.map((l) => l.id));
 
@@ -131,10 +138,14 @@ export interface CareerStageStats {
  */
 export class CareerProgressRepository {
   private readonly storage: SafeStorage;
+  private readonly storageKey: string;
+  private readonly unlockAllStages: boolean;
   private state: CareerSaveState;
 
-  constructor(primaryStorage?: SafeStorage | null) {
+  constructor(primaryStorage?: SafeStorage | null, options?: CareerRepoOptions) {
     this.storage = createResilientStorage(primaryStorage);
+    this.unlockAllStages = Boolean(options?.unlockAllStages);
+    this.storageKey = options?.storageKey ?? CAREER_STORAGE_KEY;
     this.state = this.load();
   }
 
@@ -151,17 +162,22 @@ export class CareerProgressRepository {
   }
 
   private load(): CareerSaveState {
-    const raw = this.storage.getItem(CAREER_STORAGE_KEY);
-    if (!raw) return createDefaultCareerState();
-    try {
-      return sanitizeCareerState(JSON.parse(raw));
-    } catch {
-      return createDefaultCareerState();
+    const raw = this.storage.getItem(this.storageKey);
+    const loaded = !raw ? createDefaultCareerState() : (() => {
+      try {
+        return sanitizeCareerState(JSON.parse(raw));
+      } catch {
+        return createDefaultCareerState();
+      }
+    })();
+    if (this.unlockAllStages) {
+      return { ...loaded, unlockedMaxLevel: CAREER_TOTAL_LEVELS };
     }
+    return loaded;
   }
 
   private persist(): void {
-    this.storage.setItem(CAREER_STORAGE_KEY, JSON.stringify(this.state));
+    this.storage.setItem(this.storageKey, JSON.stringify(this.state));
   }
 
   public isLevelUnlocked(levelNumber: number): boolean {

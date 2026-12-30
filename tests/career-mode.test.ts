@@ -243,6 +243,23 @@ describe('Career departures, bosses, progression, deduplication, and Quick Play 
     expect(recovered.isStageUnlocked('stage-1')).toBe(true);
     expect(recovered.isStageUnlocked('stage-2')).toBe(false);
   });
+
+  it('isolates test-only all-stage unlock mode from normal Career saves', () => {
+    const store = createMemStorage();
+    const releaseRepo = new CareerProgressRepository(store);
+    expect(releaseRepo.snapshot.unlockedMaxLevel).toBe(1);
+    expect(releaseRepo.isStageUnlocked('stage-2')).toBe(false);
+
+    const testKey = 'apex_fighter_career_test_v1';
+    const testRepo = new CareerProgressRepository(store, { unlockAllStages: true, storageKey: testKey });
+    expect(testRepo.snapshot.unlockedMaxLevel).toBe(60);
+    for (const st of CAREER_STAGES) expect(testRepo.isStageUnlocked(st.id)).toBe(true);
+    for (let n = 1; n <= 60; n++) expect(testRepo.isLevelUnlocked(n)).toBe(true);
+    testRepo.recordLevelCompletion({ levelId: 'c-55', score: 900, elapsedSec: 40, stars: 2 });
+    expect(store.getItem(testKey)).not.toBeNull();
+    expect(store.getItem(CAREER_STORAGE_KEY)).toBeNull();
+    expect(new CareerProgressRepository(store).snapshot.unlockedMaxLevel).toBe(1);
+  });
 });
 
 describe('Distinct stage geography, open-water placement, gate clearances, and departure controls', () => {
@@ -345,6 +362,8 @@ describe('Distinct stage geography, open-water placement, gate clearances, and d
 
       const climb = mk();
       const level = mk();
+      expect(climb.player.vfx.mach).toBeLessThan(0.35);
+      expect(climb.player.aglMeters).toBeLessThan(60);
       for (let i = 0; i < 420; i++) {
         climb.stepFixed({ seq: i + 1, pitch: 0.9, roll: -0.6, yaw: 0.8, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
         level.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 0.65, afterburner: false }, FIXED_DT_SEC);
@@ -352,6 +371,7 @@ describe('Distinct stage geography, open-water placement, gate clearances, and d
       expect(climb.player.position.y).toBeGreaterThan(level.player.position.y + 8);
       expect(Math.abs(climb.player.position.x - level.player.position.x)).toBeGreaterThan(50);
       expect(Math.abs(climb.player.position.z)).toBeGreaterThan(Math.abs(level.player.position.z));
+      expect(climb.player.vfx.mach).toBeGreaterThan(level.player.vfx.mach);
       const q = climb.player.orientation;
       expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 4);
     }
