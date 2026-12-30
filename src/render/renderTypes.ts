@@ -30,6 +30,8 @@ export interface RenderFrameExtra {
   readonly crashTimerSec: number;
   readonly ammoMissiles?: number | undefined;
   readonly ammoAgm?: number | undefined;
+  /** 0 = default Quick Play biome look; 1..6 = distinct Career Stage palette. */
+  readonly stageStyleId?: number | undefined;
 }
 
 export interface ApexRenderer {

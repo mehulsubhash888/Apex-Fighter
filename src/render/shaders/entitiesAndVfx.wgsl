@@ -53,16 +53,23 @@ fn applyAtmosphereFog(color : vec3<f32>, relPos : vec3<f32>, alt : f32) -> vec3<
   let sunDir = normalize(u.sunDir.xyz);
   let dist = length(relPos);
   let dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
+  let styleId = i32(round(u.postParams.z));
   if (u.clipParams.w > 0.0) {
     let fogDist = 1.0 - exp(-max(dist - 680.0, 0.0) * 0.00014);
-    let skyHorizon = vec3<f32>(0.48, 0.72, 1.02) * dayFactor;
+    var skyHorizon = vec3<f32>(0.48, 0.72, 1.02) * dayFactor;
+    if (styleId == 1) { skyHorizon = vec3<f32>(0.64, 0.84, 1.08) * dayFactor; }
+    else if (styleId == 2) { skyHorizon = vec3<f32>(0.42, 0.90, 1.02) * dayFactor; }
+    else if (styleId == 4) { skyHorizon = vec3<f32>(1.04, 0.76, 0.48) * dayFactor; }
     return mix(color, skyHorizon, clamp(fogDist, 0.0, 0.84));
   }
   let goldenFactor = smoothstep(-0.08, 0.14, sunDir.y) * (1.0 - smoothstep(0.28, 0.62, sunDir.y));
   let cosTheta = max(dot(normalize(relPos), sunDir), 0.0);
   let valleyFactor = exp(-max(alt - 80.0, 0.0) * 0.0022);
   let fogDist = 1.0 - exp(-max(dist - 220.0, 0.0) * (0.00014 + 0.00022 * valleyFactor));
-  let mist = mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(1.52, 0.98, 0.42), clamp(goldenFactor * 0.85 + pow(cosTheta, 4.0) * 0.68, 0.0, 1.0)) * dayFactor;
+  var mist = mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(1.52, 0.98, 0.42), clamp(goldenFactor * 0.85 + pow(cosTheta, 4.0) * 0.68, 0.0, 1.0)) * dayFactor;
+  if (styleId == 3) { mist = vec3<f32>(0.74, 0.84, 1.04) * dayFactor; }
+  else if (styleId == 5) { mist = vec3<f32>(0.54, 0.44, 0.36) * dayFactor; }
+  else if (styleId == 6) { mist = vec3<f32>(1.08, 0.44, 0.68) * dayFactor; }
   return mix(color, mist, clamp(fogDist, 0.0, 0.90));
 }
 
@@ -498,10 +505,14 @@ fn fsCloud(in : CloudOut) -> @location(0) vec4<f32> {
   let sunDir = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.18, 0.22, sunDir.y);
   let isOcean = u.clipParams.w > 0.0;
-  let cDark = select(vec3<f32>(0.38, 0.44, 0.56), vec3<f32>(0.68, 0.78, 0.92), isOcean);
-  let cLight = select(vec3<f32>(1.75, 1.18, 0.66), vec3<f32>(1.38, 1.44, 1.52), isOcean);
+  let styleId = i32(round(u.postParams.z));
+  var cDark = select(vec3<f32>(0.38, 0.44, 0.56), vec3<f32>(0.68, 0.78, 0.92), isOcean);
+  var cLight = select(vec3<f32>(1.75, 1.18, 0.66), vec3<f32>(1.38, 1.44, 1.52), isOcean);
+  if (styleId == 5) { cDark = vec3<f32>(0.14, 0.16, 0.21); cLight = vec3<f32>(0.86, 0.66, 0.48); }
+  else if (styleId == 6) { cDark = vec3<f32>(0.22, 0.14, 0.36); cLight = vec3<f32>(1.82, 0.88, 1.16); }
+  else if (styleId == 4) { cDark = vec3<f32>(0.26, 0.34, 0.52); cLight = vec3<f32>(1.76, 1.28, 0.80); }
   let col = mix(cDark, cLight, clamp(in.uv.y * 0.65 + wisp * 0.45, 0.2, 1.0)) * (0.14 + 0.86 * dayFactor);
-  let alphaMul = select(0.58, 0.72, isOcean);
+  let alphaMul = select(select(0.58, 0.72, isOcean), 0.82, styleId == 5);
   let alpha = clamp(density * (1.0 - smoothstep(2800.0, 5800.0, length(u.camWorldPos.xyz - in.worldPos))) * alphaMul, 0.0, 0.78);
   return vec4<f32>(col * alpha, alpha);
 }

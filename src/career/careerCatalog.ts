@@ -27,7 +27,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'COASTAL ACADEMY',
     levelStart: 1,
     levelEnd: 10,
-    biome: 'ocean',
+    biome: 'coast',
     sortie: 'ocean-strike',
     timeOfDayHours: 14.6,
     humidity: 0.48,
@@ -47,7 +47,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'ARCHIPELAGO',
     levelStart: 11,
     levelEnd: 20,
-    biome: 'ocean',
+    biome: 'archipelago',
     sortie: 'ocean-strike',
     timeOfDayHours: 15.15,
     humidity: 0.72,
@@ -67,7 +67,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'HIMALAYAN PASS',
     levelStart: 21,
     levelEnd: 30,
-    biome: 'canyon',
+    biome: 'himalaya',
     sortie: 'sunset-canyon',
     timeOfDayHours: 16.0,
     humidity: 0.42,
@@ -87,7 +87,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'CARRIER ZONE',
     levelStart: 31,
     levelEnd: 40,
-    biome: 'ocean',
+    biome: 'carrier',
     sortie: 'ocean-strike',
     timeOfDayHours: 16.45,
     humidity: 0.68,
@@ -107,7 +107,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'STORM HIGHLANDS',
     levelStart: 41,
     levelEnd: 50,
-    biome: 'canyon',
+    biome: 'storm',
     sortie: 'sunset-canyon',
     timeOfDayHours: 17.28,
     humidity: 0.94,
@@ -127,7 +127,7 @@ export const CAREER_STAGES: readonly CareerStageSpec[] = [
     shortName: 'APEX FRONTIER',
     levelStart: 51,
     levelEnd: 60,
-    biome: 'canyon',
+    biome: 'frontier',
     sortie: 'sunset-canyon',
     timeOfDayHours: 17.28,
     humidity: 0.52,
@@ -335,7 +335,7 @@ function buildAllLevels(): readonly CareerLevelSpec[] {
       const diffIndex = computeDifficultyIndex(sIdx, indexInStage);
       const isBoss = indexInStage === 10;
       const isDeparture = indexInStage === 1;
-      const isOcean = stage.biome === 'ocean';
+      const isOcean = stage.sortie === 'ocean-strike';
       const spawnY = isDeparture ? (isOcean ? 112 : 122) : (isOcean ? 265 : 310);
       const spawnZ = isDeparture ? (isOcean ? 690 : 760) : (isOcean ? 540 : 620);
       const windStrength = stage.number === 5 ? 0.55 + i * 0.045 : stage.number === 6 && i >= 6 ? 0.25 : stage.number === 2 ? 0.14 : 0;

@@ -313,24 +313,102 @@ export class SimulationWorld {
     if (lvl.difficulty.targetCount > 0) this.buildCareerTargets(lvl);
   }
 
+  private findOpenWater(x: number, z: number, radiusMeters = 68, maxSeabedMeters = 81): [number, number] {
+    const isClear = (cx: number, cz: number): boolean => {
+      if (this.terrainHeightAt(cx, cz) >= maxSeabedMeters) return false;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        if (this.terrainHeightAt(cx + Math.cos(ang) * radiusMeters, cz + Math.sin(ang) * radiusMeters) >= maxSeabedMeters) {
+          return false;
+        }
+      }
+      return true;
+    };
+    if (isClear(x, z)) return [x, z];
+    for (let ring = 1; ring <= 8; ring++) {
+      const r = ring * 85;
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const cx = Math.round(x + Math.cos(ang) * r);
+        const cz = Math.round(z + Math.sin(ang) * r);
+        if (isClear(cx, cz)) return [cx, cz];
+      }
+    }
+    return [x, z];
+  }
+
   private buildCareerGateCourse(lvl: CareerLevelSpec): void {
     this.gates.length = 0;
     const count = lvl.difficulty.gateCount;
     const waterY = this.waterLevelMeters ?? -999;
     const isOcean = this.sortie === 'ocean-strike';
-    const swayAmp = isOcean ? 260 + lvl.stageNumber * 35 : 210 + lvl.stageNumber * 25;
     for (let i = 0; i < count; i++) {
       const t = i / Math.max(1, count - 1);
-      const x = Math.sin(t * Math.PI * (lvl.stageNumber % 2 === 0 ? 2.1 : 1.5) + lvl.levelNumber * 0.27) * swayAmp * (i === 0 ? 0.15 : 1);
-      const z = 120 - i * (isOcean ? 245 : 230);
+      let x = 0;
+      let z = 120 - i * 240;
+      let desiredY = isOcean ? 215 : 260;
+      let yawRad = 0;
+
+      switch (lvl.stageNumber) {
+        case 1: {
+          // Coastal Academy: gentle wide arc hugging the eastern bay shoreline, clear of western cliffs.
+          x = 120 + Math.sin(t * Math.PI) * (240 + (lvl.indexInStage % 3) * 45);
+          z = 160 - i * 235;
+          desiredY = 205 + Math.sin(i * 0.9) * 24;
+          yawRad = Math.cos(t * Math.PI) * 0.28;
+          break;
+        }
+        case 2: {
+          // Tropical Archipelago: sweeping lagoon slalom weaving around coral islands & central spire.
+          const amp = 340 + (lvl.indexInStage % 3) * 40;
+          x = Math.sin(t * Math.PI * 2.2 + lvl.indexInStage * 0.25) * amp;
+          z = 140 - i * 230;
+          desiredY = 195 + Math.cos(i * 1.15) * 32;
+          yawRad = Math.cos(t * Math.PI * 2.2) * 0.44;
+          break;
+        }
+        case 3: {
+          // Himalayan Passage: tracks the S-curved glacial valley between towering 1,350 m snow peaks!
+          z = 160 - i * 245;
+          const valleyCx = Math.sin(((z - 600) / 4096) * Math.PI * 2) * 235;
+          x = valleyCx + Math.sin(t * Math.PI * 1.6 + lvl.indexInStage * 0.3) * 95;
+          desiredY = 285 + Math.sin(t * Math.PI) * 58;
+          yawRad = Math.cos(((z - 600) / 4096) * Math.PI * 2) * 0.32;
+          break;
+        }
+        case 4: {
+          // Ocean Carrier Zone: low fleet-overflight corridor sweeping over the carrier & escort ring.
+          x = i === 0 ? 0 : Math.sin(t * Math.PI * 1.5 + lvl.indexInStage * 0.2) * 290;
+          z = 80 - i * 250;
+          desiredY = 190 + (i % 2) * 28;
+          yawRad = Math.cos(t * Math.PI * 1.5) * 0.34;
+          break;
+        }
+        case 5: {
+          // Storm Highlands: sharper crosswind zigzag climbing between stepped mesas & storm crags.
+          x = 140 + ((i % 2 === 0 ? -1 : 1) * (170 + (i * 18))) * (i === 0 ? 0.25 : 1);
+          z = 120 - i * 235;
+          desiredY = 275 + Math.sin(i * 1.3) * 44;
+          yawRad = (i % 2 === 0 ? 0.32 : -0.32);
+          break;
+        }
+        case 6: {
+          // Apex Frontier: symmetrical funnel aimed straight toward the twin-monolith citadel gate!
+          x = Math.sin(t * Math.PI * 2.0) * 210 * (1 - t * 0.65);
+          z = 140 - i * 245;
+          desiredY = 265 + t * 85;
+          yawRad = Math.cos(t * Math.PI * 2.0) * 0.24;
+          break;
+        }
+      }
+
       const gnd = Math.max(waterY, this.terrainHeightAt(x, z));
-      const desiredY = (isOcean ? 215 : 255) + Math.sin(i * 1.1) * 32;
-      const y = Math.max(desiredY, gnd + (isOcean ? 75 : 95));
+      const y = Math.max(desiredY, gnd + (isOcean ? 78 : 96));
       this.gates.push({
         id: `cgate-${i + 1}`,
         position: [Math.round(x), Math.round(y), Math.round(z)],
         radiusMeters: lvl.difficulty.gateRadiusMeters,
-        yawRad: Math.cos(t * Math.PI * 1.6) * 0.35,
+        yawRad,
         cleared: false,
         order: i,
       });
@@ -341,38 +419,70 @@ export class SimulationWorld {
     this.groundTargets.length = 0;
     const count = lvl.difficulty.targetCount;
     if (this.sortie === 'ocean-strike') {
-      // Verified open-water coordinates well clear of island hillsides.
       const sea = 90;
-      const pool: readonly GroundTarget[] = [
-        { id: 'c-rig-1', kind: 'oilrig', position: [-350, sea, -600], headingRad: 0, speedMps: 0, hitRadiusMeters: 62, health: 100, maxHealth: 100, alive: true, burning: true, smokeTimer: 0, aaCooldownSec: 5.8 },
-        { id: 'c-ddg-1', kind: 'destroyer', position: [285, sea, -20], headingRad: 1.15, speedMps: 8.5, hitRadiusMeters: 60, health: 120, maxHealth: 120, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.5 },
-        { id: 'c-rig-2', kind: 'oilrig', position: [460, sea, -820], headingRad: 0.4, speedMps: 0, hitRadiusMeters: 62, health: 115, maxHealth: 115, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 6.2 },
-        { id: 'c-ddg-2', kind: 'destroyer', position: [-250, sea, -125], headingRad: 1.35, speedMps: 8.0, hitRadiusMeters: 60, health: 125, maxHealth: 125, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.8 },
-        { id: 'c-carrier-1', kind: 'carrier', position: [15, sea, -255], headingRad: 1.05, speedMps: 6.5, hitRadiusMeters: 92, health: 220, maxHealth: 220, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 3.8 },
-      ];
+      const stagePools: Readonly<Record<number, readonly GroundTarget[]>> = {
+        1: [
+          { id: 'c1-rig-1', kind: 'oilrig', position: [240, sea, -360], headingRad: 0.2, speedMps: 0, hitRadiusMeters: 62, health: 100, maxHealth: 100, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 6.2 },
+          { id: 'c1-ddg-1', kind: 'destroyer', position: [140, sea, -920], headingRad: 1.05, speedMps: 6.5, hitRadiusMeters: 60, health: 115, maxHealth: 115, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 5.0 },
+          { id: 'c1-rig-2', kind: 'oilrig', position: [860, sea, -620], headingRad: 0.5, speedMps: 0, hitRadiusMeters: 62, health: 115, maxHealth: 115, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 6.4 },
+          { id: 'c1-ddg-2', kind: 'destroyer', position: [380, sea, -200], headingRad: 1.4, speedMps: 7.0, hitRadiusMeters: 60, health: 120, maxHealth: 120, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 5.2 },
+          { id: 'c1-carrier-1', kind: 'carrier', position: [680, sea, -1060], headingRad: 0.95, speedMps: 5.5, hitRadiusMeters: 92, health: 210, maxHealth: 210, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.4 },
+        ],
+        2: [
+          { id: 'c2-rig-1', kind: 'oilrig', position: [40, sea, -360], headingRad: 0.1, speedMps: 0, hitRadiusMeters: 62, health: 110, maxHealth: 110, alive: true, burning: true, smokeTimer: 0, aaCooldownSec: 5.6 },
+          { id: 'c2-ddg-1', kind: 'destroyer', position: [-260, sea, -760], headingRad: 1.2, speedMps: 8.0, hitRadiusMeters: 60, health: 125, maxHealth: 125, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.6 },
+          { id: 'c2-rig-2', kind: 'oilrig', position: [360, sea, -820], headingRad: 0.4, speedMps: 0, hitRadiusMeters: 62, health: 120, maxHealth: 120, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 5.8 },
+          { id: 'c2-ddg-2', kind: 'destroyer', position: [-340, sea, -280], headingRad: -1.1, speedMps: 8.5, hitRadiusMeters: 60, health: 130, maxHealth: 130, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.6 },
+          { id: 'c2-carrier-1', kind: 'carrier', position: [220, sea, -420], headingRad: 1.15, speedMps: 6.2, hitRadiusMeters: 92, health: 225, maxHealth: 225, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 3.9 },
+        ],
+        4: [
+          { id: 'c4-carrier-1', kind: 'carrier', position: [0, sea, -280], headingRad: 0.0, speedMps: 6.5, hitRadiusMeters: 92, health: 245, maxHealth: 245, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 3.6 },
+          { id: 'c4-ddg-1', kind: 'destroyer', position: [-380, sea, -540], headingRad: 0.15, speedMps: 8.5, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.1 },
+          { id: 'c4-ddg-2', kind: 'destroyer', position: [400, sea, -490], headingRad: -0.18, speedMps: 8.5, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.2 },
+          { id: 'c4-ddg-3', kind: 'destroyer', position: [40, sea, -880], headingRad: 0.05, speedMps: 8.0, hitRadiusMeters: 60, health: 140, maxHealth: 140, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 4.0 },
+          { id: 'c4-rig-1', kind: 'oilrig', position: [-620, sea, -920], headingRad: 0.3, speedMps: 0, hitRadiusMeters: 62, health: 130, maxHealth: 130, alive: true, burning: true, smokeTimer: 0, aaCooldownSec: 5.2 },
+        ],
+      };
+      const pool = stagePools[lvl.stageNumber] ?? stagePools[1]!;
       for (let i = 0; i < Math.min(count, pool.length); i++) {
         const p = pool[i]!;
-        this.groundTargets.push({ ...p, position: [...p.position] });
+        const [wx, wz] = this.findOpenWater(p.position[0], p.position[2], p.kind === 'carrier' ? 95 : 68, 82);
+        this.groundTargets.push({ ...p, position: [wx, sea, wz] });
       }
     } else {
-      const spots: readonly [number, number, 'fuel' | 'radar'][] = [
-        [110, -520, 'fuel'],
-        [-120, -430, 'radar'],
-        [240, -760, 'fuel'],
-        [-210, -880, 'radar'],
-      ];
+      const stageSpots: Readonly<Record<number, readonly [number, number, 'fuel' | 'radar'][]>> = {
+        3: [
+          [65, -420, 'radar'],
+          [-110, -760, 'fuel'],
+          [140, -1080, 'radar'],
+          [-160, -1280, 'fuel'],
+        ],
+        5: [
+          [260, -520, 'radar'],
+          [120, -820, 'fuel'],
+          [320, -1060, 'radar'],
+          [60, -1320, 'fuel'],
+        ],
+        6: [
+          [-150, -540, 'radar'],
+          [150, -540, 'radar'],
+          [-120, -1020, 'fuel'],
+          [120, -1020, 'fuel'],
+        ],
+      };
+      const spots = stageSpots[lvl.stageNumber] ?? stageSpots[3]!;
       for (let i = 0; i < Math.min(count, spots.length); i++) {
         const [sx, sz, kind] = spots[i]!;
         const y = this.terrainHeightAt(sx, sz);
         this.groundTargets.push({
-          id: `c-gnd-${i + 1}`,
+          id: `c${lvl.stageNumber}-gnd-${i + 1}`,
           kind,
           position: [sx, y + 6, sz],
           headingRad: 0,
           speedMps: 0,
-          hitRadiusMeters: 40,
-          health: 100,
-          maxHealth: 100,
+          hitRadiusMeters: 42,
+          health: 100 + (lvl.stageNumber - 3) * 15,
+          maxHealth: 100 + (lvl.stageNumber - 3) * 15,
           alive: true,
           burning: false,
           smokeTimer: 0,
@@ -405,7 +515,7 @@ export class SimulationWorld {
     const prompt = p < 0.36
       ? 'ACCELERATING — Hold SHIFT / SPEED + to roll out'
       : p < 0.78
-        ? 'LIFT OFF — Pull UP (W / ↑ or Stick Up) to climb!'
+        ? 'LIFT OFF — Pull UP (W/↑ or Stick Up) & steer (A/D)'
         : 'CLIMBING OUT — Entering mission airspace';
     return { active: true, progress: p, stageLabel: this.careerLevel.startLocationLabel.toUpperCase(), prompt };
   }
@@ -1002,12 +1112,39 @@ export class SimulationWorld {
         const gnd = Math.max(waterY, this.terrainHeightAt(this.player.position.x, this.player.position.z));
         if (p < 0.36) {
           this.player.position.y = Math.max(this.player.position.y, gnd + 12);
+          this.player.velocity.x = 0;
           this.player.velocity.y = 0;
           this.player.velocity.z = -Math.max(92, targetSpd);
+          // Subtle nose-up rotation as rollout approaches rotation speed.
+          const pitchRad = clamp((p / 0.36) * 0.08 + Math.max(0, input.pitch) * 0.04, 0, 0.14);
+          this.player.orientation.x = Math.sin(pitchRad * 0.5);
+          this.player.orientation.y = 0;
+          this.player.orientation.z = 0;
+          this.player.orientation.w = Math.cos(pitchRad * 0.5);
         } else {
           const climb = Math.max(0.2, input.pitch * 0.8 + 0.35);
+          const steer = clamp(input.yaw, -1, 1);
+          this.player.velocity.x = -steer * 48;
           this.player.velocity.y = Math.max(8, climb * 34);
           this.player.velocity.z = -Math.max(150, targetSpd);
+          const pitchRad = clamp(0.10 + input.pitch * 0.20, 0.04, 0.32);
+          const bankRad = steer * 0.26;
+          const cp = Math.cos(pitchRad * 0.5); const sp = Math.sin(pitchRad * 0.5);
+          const cr = Math.cos(bankRad * 0.5); const sr = Math.sin(bankRad * 0.5);
+          this.player.orientation.x = sp * cr;
+          this.player.orientation.y = sp * sr * 0.35;
+          this.player.orientation.z = cp * sr;
+          this.player.orientation.w = cp * cr;
+          const qLen = Math.hypot(
+            this.player.orientation.x,
+            this.player.orientation.y,
+            this.player.orientation.z,
+            this.player.orientation.w,
+          ) || 1;
+          this.player.orientation.x /= qLen;
+          this.player.orientation.y /= qLen;
+          this.player.orientation.z /= qLen;
+          this.player.orientation.w /= qLen;
         }
         this.player.position.x += this.player.velocity.x * clampedDt;
         this.player.position.y += this.player.velocity.y * clampedDt;

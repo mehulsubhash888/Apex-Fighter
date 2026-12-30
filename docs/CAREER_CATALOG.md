@@ -23,7 +23,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 1):** Seaside Runway (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 10):** IRON GULL
-- **Atmosphere:** `ocean` biome · 14.6h · turbidity 2 · humidity 0.48
+- **Atmosphere:** `coast` biome · 14.6h · turbidity 2 · humidity 0.48
 - **Summary:** Clear coastal skies, seaside cliffs, friendly navigation, and your first boss patrol.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |
@@ -43,7 +43,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 11):** Island Airfield (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 20):** REEF VIPER
-- **Atmosphere:** `ocean` biome · 15.15h · turbidity 2.6 · humidity 0.72
+- **Atmosphere:** `archipelago` biome · 15.15h · turbidity 2.6 · humidity 0.72
 - **Summary:** Turquoise lagoons, winding island passages, offshore rigs, and tighter timed loops.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |
@@ -63,7 +63,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 21):** Mountain Runway (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 30):** SUMMIT CONDOR
-- **Atmosphere:** `canyon` biome · 16h · turbidity 2.1 · humidity 0.42
+- **Atmosphere:** `himalaya` biome · 16h · turbidity 2.1 · humidity 0.42
 - **Summary:** Towering snow ridges, high mountain valleys, readable pass gates, and ridge patrol aces.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |
@@ -83,7 +83,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 31):** Carrier Deck Launch (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 40):** AEGIS TITAN
-- **Atmosphere:** `ocean` biome · 16.45h · turbidity 3.2 · humidity 0.68
+- **Atmosphere:** `carrier` biome · 16.45h · turbidity 3.2 · humidity 0.68
 - **Summary:** Open sea fleet formations, dramatic carrier launch, armored escorts, and sea command boss.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |
@@ -103,7 +103,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 41):** Storm Climb Departure (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 50):** TEMPEST SPECTRE
-- **Atmosphere:** `canyon` biome · 17.28h · turbidity 5.4 · humidity 0.94
+- **Atmosphere:** `storm` biome · 17.28h · turbidity 5.4 · humidity 0.94
 - **Summary:** Dramatic cloud cover, shifting highland crosswinds, fair visibility cues, and storm boss.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |
@@ -123,7 +123,7 @@ Generated directly from `src/career/careerCatalog.ts` (**6 stages × 10 levels =
 
 - **Departure (Lv 51):** Advanced Airfield (~11.5 s, Skip Intro on repeat)
 - **Boss (Lv 60):** APEX SOVEREIGN
-- **Atmosphere:** `canyon` biome · 17.28h · turbidity 4.5 · humidity 0.52
+- **Atmosphere:** `frontier` biome · 17.28h · turbidity 4.5 · humidity 0.52
 - **Summary:** Futuristic frontier airfield uniting every navigation, endurance, and boss skill for the finale.
 
 | Lv | ID | Name | Activity | Diff | Objective | What Makes It Different | Bonus Goal | First-Time Reward |

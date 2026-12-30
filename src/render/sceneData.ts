@@ -307,6 +307,8 @@ export function buildForestInstances(
     const wx = rng.range(-1800, 1800);
     const wz = rng.range(-2400, 1500);
     if (Math.abs(wx - airbaseX) < 270 && Math.abs(wz - airbaseZ) < 270) continue;
+    // Keep land-stage departure/approach corridor clear so conifers never clip takeoff cameras or wings.
+    if (waterLevelMeters === null && Math.abs(wx) < 130 && wz > -360 && wz < 960) continue;
     const h = terrainHeightAt(wx, wz);
     if (h < minLandH || h > 390) continue;
     const hx = terrainHeightAt(wx + 8, wz) - h;
@@ -334,6 +336,7 @@ export function buildBoulderInstances(
     const wx = rng.range(-1700, 1700);
     const wz = rng.range(-2200, 1200);
     if (Math.abs(wx - airbaseX) < 260 && Math.abs(wz - airbaseZ) < 260) continue;
+    if (waterLevelMeters === null && Math.abs(wx) < 130 && wz > -360 && wz < 960) continue;
     const h = terrainHeightAt(wx, wz);
     if (h < minH || h > maxH) continue;
     const scale = rng.range(4.5, 14.5);

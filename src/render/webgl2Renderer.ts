@@ -497,6 +497,7 @@ export function tryCreateApexWebGl2Renderer(
         const exposure = terrainMeta.hasWater ? 0.78 : 1.08;
         const waterLevel = terrainMeta.waterLevelMeters ?? -999;
         const interiorParallax = renderer.quality === 'portal-fast' ? 0.0 : 1.0;
+        const stageStyle = extra.stageStyleId ?? 0;
 
         const { carrierCount, ddgCount, rigCount, wakeCount, radarCount, gateCount } =
           packFleetAndGates(extra.groundTargets, extra.gates, snapshot.simTimeSec, fleetBufs);
@@ -549,6 +550,7 @@ export function tryCreateApexWebGl2Renderer(
         glCtx.uniform4f(skyProg.loc('uCamQuat'), renderQT[0], renderQT[1], renderQT[2], renderQT[3]);
         glCtx.uniform4f(skyProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
         glCtx.uniform4f(skyProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
+        glCtx.uniform1f(skyProg.loc('uStageStyle'), stageStyle);
         glCtx.uniform1f(skyProg.loc('uToneMapInline'), inlineToneMap);
         glCtx.bindVertexArray(emptyVao);
         glCtx.drawArrays(glCtx.TRIANGLES, 0, 3);
@@ -566,6 +568,7 @@ export function tryCreateApexWebGl2Renderer(
         glCtx.uniform4f(terrainProg.loc('uTerrainParams'), terrainMeta.bounds.minMeters[0], terrainMeta.bounds.minMeters[2], tExtent, initialSize);
         glCtx.uniform4f(terrainProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
         glCtx.uniform4f(terrainProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
+        glCtx.uniform1f(terrainProg.loc('uStageStyle'), stageStyle);
         glCtx.uniform1f(terrainProg.loc('uToneMapInline'), inlineToneMap);
         glCtx.activeTexture(glCtx.TEXTURE0); glCtx.bindTexture(glCtx.TEXTURE_2D, terrainTex); glCtx.uniform1i(terrainProg.loc('uTerrainField'), 0);
         glCtx.activeTexture(glCtx.TEXTURE1); glCtx.bindTexture(glCtx.TEXTURE_2D, detailTex); glCtx.uniform1i(terrainProg.loc('uDetailTex'), 1);
@@ -584,7 +587,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(bldgProg.loc('uSunDir'), snapshot.atmosphere.sunDirection[0], snapshot.atmosphere.sunDirection[1], snapshot.atmosphere.sunDirection[2], snapshot.atmosphere.timeOfDayHours);
           glCtx.uniform4f(bldgProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
           glCtx.uniform4f(bldgProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
-          glCtx.uniform4f(bldgProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, isOceanScene ? 1 : 0, interiorParallax);
+          glCtx.uniform4f(bldgProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, stageStyle, interiorParallax);
           glCtx.uniform1f(bldgProg.loc('uToneMapInline'), inlineToneMap);
           glCtx.activeTexture(glCtx.TEXTURE0); glCtx.bindTexture(glCtx.TEXTURE_2D, envTex); glCtx.uniform1i(bldgProg.loc('uEnvTex'), 0);
           glCtx.activeTexture(glCtx.TEXTURE1); glCtx.bindTexture(glCtx.TEXTURE_2D, buildingTex); glCtx.uniform1i(bldgProg.loc('uBuildingTex'), 1);
@@ -601,7 +604,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(shipProg.loc('uSunDir'), snapshot.atmosphere.sunDirection[0], snapshot.atmosphere.sunDirection[1], snapshot.atmosphere.sunDirection[2], snapshot.atmosphere.timeOfDayHours);
           glCtx.uniform4f(shipProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
           glCtx.uniform4f(shipProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
-          glCtx.uniform4f(shipProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, isOceanScene ? 1 : 0, interiorParallax);
+          glCtx.uniform4f(shipProg.loc('uPostParams'), qCfg.bloomEnabled ? 1 : 0, 0.44, stageStyle, interiorParallax);
           glCtx.uniform1f(shipProg.loc('uToneMapInline'), inlineToneMap);
           glCtx.activeTexture(glCtx.TEXTURE0); glCtx.bindTexture(glCtx.TEXTURE_2D, envTex); glCtx.uniform1i(shipProg.loc('uEnvTex'), 0);
           glCtx.activeTexture(glCtx.TEXTURE1); glCtx.bindTexture(glCtx.TEXTURE_2D, buildingTex); glCtx.uniform1i(shipProg.loc('uBuildingTex'), 1);
@@ -622,6 +625,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(instSimpleProg.loc('uCamQuat'), renderQT[0], renderQT[1], renderQT[2], renderQT[3]);
           glCtx.uniform4f(instSimpleProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
           glCtx.uniform4f(instSimpleProg.loc('uSunScreen'), sunNdc[0], sunNdc[1], sunNdc[2], exposure);
+          glCtx.uniform1f(instSimpleProg.loc('uStageStyle'), stageStyle);
           glCtx.uniform1f(instSimpleProg.loc('uToneMapInline'), inlineToneMap);
           if (treeDrawCount > 0) {
             glCtx.enable(glCtx.CULL_FACE);
@@ -782,6 +786,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.uniform4f(instSimpleProg.loc('uSunDir'), snapshot.atmosphere.sunDirection[0], snapshot.atmosphere.sunDirection[1], snapshot.atmosphere.sunDirection[2], snapshot.atmosphere.timeOfDayHours);
           glCtx.uniform4f(instSimpleProg.loc('uCamQuat'), renderQT[0], renderQT[1], renderQT[2], renderQT[3]);
           glCtx.uniform4f(instSimpleProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
+          glCtx.uniform1f(instSimpleProg.loc('uStageStyle'), stageStyle);
           if (clouds.count > 0) {
             glCtx.uniform1i(instSimpleProg.loc('uMode'), 2);
             glCtx.bindVertexArray(cloudGpu.vao);

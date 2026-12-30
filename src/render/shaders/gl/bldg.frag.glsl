@@ -31,15 +31,23 @@ vec3 applyFog(vec3 color, vec3 relPos, float alt) {
   vec3 sunDir = normalize(uSunDir.xyz);
   float dist = length(relPos);
   float dayFactor = smoothstep(-0.15, 0.22, sunDir.y);
+  int styleId = int(floor(uPostParams.z + 0.5));
   if (uClipParams.w > 0.0) {
     float fogDist = 1.0 - exp(-max(dist - 680.0, 0.0) * 0.00014);
-    return mix(color, vec3(0.48, 0.72, 1.02) * dayFactor, clamp(fogDist, 0.0, 0.84));
+    vec3 skyHorizon = vec3(0.48, 0.72, 1.02) * dayFactor;
+    if (styleId == 1) skyHorizon = vec3(0.64, 0.84, 1.08) * dayFactor;
+    else if (styleId == 2) skyHorizon = vec3(0.42, 0.90, 1.02) * dayFactor;
+    else if (styleId == 4) skyHorizon = vec3(1.04, 0.76, 0.48) * dayFactor;
+    return mix(color, skyHorizon, clamp(fogDist, 0.0, 0.84));
   }
   float goldenFactor = smoothstep(-0.08, 0.14, sunDir.y) * (1.0 - smoothstep(0.28, 0.62, sunDir.y));
   float cosTheta = max(dot(normalize(relPos), sunDir), 0.0);
   float valleyFactor = exp(-max(alt - 80.0, 0.0) * 0.0022);
   float fogDist = 1.0 - exp(-max(dist - 220.0, 0.0) * (0.00014 + 0.00022 * valleyFactor));
   vec3 mist = mix(vec3(0.36, 0.46, 0.62), vec3(1.52, 0.98, 0.42), clamp(goldenFactor * 0.85 + pow(max(cosTheta, 1e-4), 4.0) * 0.68, 0.0, 1.0)) * dayFactor;
+  if (styleId == 3) mist = vec3(0.74, 0.84, 1.04) * dayFactor;
+  else if (styleId == 5) mist = vec3(0.54, 0.44, 0.36) * dayFactor;
+  else if (styleId == 6) mist = vec3(1.08, 0.44, 0.68) * dayFactor;
   return mix(color, mist, clamp(fogDist, 0.0, 0.90));
 }
 

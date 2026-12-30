@@ -63,17 +63,60 @@ import {
 import { SimulationWorld } from './sim/world';
 import {
   AIRCRAFT_CLASSES,
+  isWaterBiome,
   LIVERY_PRESETS,
   MISSION_PRESETS,
   type ControlScheme,
+  type GroundTarget,
   type HangarProgress,
   type MissionId,
   type MissionSpec,
+  type WorldBiome,
 } from './sim/worldEvents';
-import { WorldBakeClient } from './workers/bakeClient';
+import { WorldBakeClient, type TerrainBakeResult } from './workers/bakeClient';
 
 const WORLD_SEED = 20261228;
 const WORLD_EXTENT_METERS = 4096;
+
+interface StageGeoConfig {
+  readonly baseId: string;
+  readonly baseName: string;
+  readonly airbaseX: number;
+  readonly airbaseZ: number;
+  readonly airbaseH: number;
+  readonly seedOffset: number;
+  readonly erosionIterations: number;
+}
+
+const STAGE_GEO_CONFIG: Readonly<Record<number, StageGeoConfig>> = {
+  1: { baseId: 'base-coast', baseName: 'AF-COAST', airbaseX: -540, airbaseZ: -540, airbaseH: 108, seedOffset: 101, erosionIterations: 14000 },
+  2: { baseId: 'base-atoll', baseName: 'AF-ATOLL', airbaseX: -760, airbaseZ: -860, airbaseH: 108, seedOffset: 202, erosionIterations: 14000 },
+  3: { baseId: 'base-himalaya', baseName: 'AF-SUMMIT', airbaseX: 0, airbaseZ: -460, airbaseH: 114, seedOffset: 303, erosionIterations: 16000 },
+  4: { baseId: 'base-carrier', baseName: 'AF-FLEET', airbaseX: -1520, airbaseZ: -980, airbaseH: 106, seedOffset: 404, erosionIterations: 10000 },
+  5: { baseId: 'base-storm', baseName: 'AF-STORM', airbaseX: 280, airbaseZ: -540, airbaseH: 106, seedOffset: 505, erosionIterations: 16000 },
+  6: { baseId: 'base-frontier', baseName: 'AF-APEX', airbaseX: 0, airbaseZ: -560, airbaseH: 112, seedOffset: 606, erosionIterations: 16000 },
+};
+
+const STAGE_SCENIC_CARRIER_FLEET: readonly GroundTarget[] = [
+  { id: 'scenic-carrier', kind: 'carrier', position: [0, 90, -280], headingRad: 0.0, speedMps: 0, hitRadiusMeters: 92, health: 245, maxHealth: 245, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+  { id: 'scenic-ddg-l', kind: 'destroyer', position: [-380, 90, -540], headingRad: 0.12, speedMps: 0, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+  { id: 'scenic-ddg-r', kind: 'destroyer', position: [400, 90, -490], headingRad: -0.14, speedMps: 0, hitRadiusMeters: 60, health: 135, maxHealth: 135, alive: true, burning: false, smokeTimer: 0, aaCooldownSec: 99 },
+];
+
+/** Bounded in-memory cache (max 2 entries) so advancing Lv 1..10 inside a stage is instant without growing memory. */
+const stageTerrainCache = new Map<string, TerrainBakeResult>();
+function getCachedStageTerrain(key: string): TerrainBakeResult | null {
+  return stageTerrainCache.get(key) ?? null;
+}
+function storeCachedStageTerrain(key: string, terrain: TerrainBakeResult): void {
+  if (stageTerrainCache.has(key)) stageTerrainCache.delete(key);
+  stageTerrainCache.set(key, terrain);
+  while (stageTerrainCache.size > 2) {
+    const oldest = stageTerrainCache.keys().next().value;
+    if (oldest !== undefined) stageTerrainCache.delete(oldest);
+    else break;
+  }
+}
 
 interface LoadedSortie {
   readonly mission: MissionSpec;
@@ -101,30 +144,36 @@ async function buildSortie(
   careerLevel?: CareerLevelSpec | null,
 ): Promise<LoadedSortie> {
   const stage = careerLevel ? getCareerStage(careerLevel.stageId) : null;
-  const activeBiome = stage ? stage.biome : mission.biome;
+  const activeBiome: WorldBiome = stage ? stage.biome : mission.biome;
   const activeSortie = stage ? stage.sortie : mission.sortie;
   const activeTod = stage ? stage.timeOfDayHours : mission.timeOfDayHours;
   const activeHum = stage ? stage.humidity : mission.humidity;
   const activeTurb = stage ? stage.turbidity : mission.turbidity;
-  const isOcean = activeBiome === 'ocean';
-  const airbaseX = isOcean ? -1280 : 0;
-  const airbaseZ = isOcean ? -680 : -480;
-  const airbaseH = isOcean ? 128 : 96;
+  const isOcean = isWaterBiome(activeBiome);
+  const geo = stage ? STAGE_GEO_CONFIG[stage.number] : undefined;
+  const airbaseX = geo ? geo.airbaseX : (isOcean ? -1280 : 0);
+  const airbaseZ = geo ? geo.airbaseZ : (isOcean ? -680 : -480);
+  const airbaseH = geo ? geo.airbaseH : (isOcean ? 128 : 96);
 
-  const terrainSeed = isOcean ? WORLD_SEED + 7 : WORLD_SEED;
+  const terrainSeed = geo ? WORLD_SEED + geo.seedOffset : (isOcean ? WORLD_SEED + 7 : WORLD_SEED);
+  const isQuickPlayPackBiome = activeBiome === 'ocean' || activeBiome === 'canyon';
+  const stageCacheKey = `${activeBiome}-${terrainSeed}`;
+  const cachedStageTerrain = !isQuickPlayPackBiome ? getCachedStageTerrain(stageCacheKey) : null;
   const [bakedTerrain, wfcManifest] = await Promise.all([
-    tryLoadBakedTerrainPack({
-      biome: activeBiome,
+    isQuickPlayPackBiome
+      ? tryLoadBakedTerrainPack({
+          biome: activeBiome,
+          seed: terrainSeed,
+          revision: 1,
+          size: 256,
+          worldExtentMeters: WORLD_EXTENT_METERS,
+        })
+      : Promise.resolve(cachedStageTerrain),
+    baker.bakeWfc({
+      id: geo ? geo.baseId : (isOcean ? 'base-pacific' : 'base-alpha'),
       seed: terrainSeed,
       revision: 1,
-      size: 256,
-      worldExtentMeters: WORLD_EXTENT_METERS,
-    }),
-    baker.bakeWfc({
-      id: isOcean ? 'base-pacific' : 'base-alpha',
-      seed: WORLD_SEED,
-      revision: 1,
-      baseName: isOcean ? 'AF-FLEET' : 'AF-ALPHA',
+      baseName: geo ? geo.baseName : (isOcean ? 'AF-FLEET' : 'AF-ALPHA'),
       gridWidth: 8,
       gridDepth: 8,
       cellSizeMeters: 48,
@@ -132,7 +181,7 @@ async function buildSortie(
     }),
   ]);
   const terrain = bakedTerrain ?? await baker.bakeTerrain({
-    id: `${careerLevel ? careerLevel.id : mission.id}-0-0`,
+    id: `${stage ? stage.id : mission.id}-0-0`,
     seed: terrainSeed,
     revision: 1,
     size: 256,
@@ -141,7 +190,7 @@ async function buildSortie(
     worldExtentMeters: WORLD_EXTENT_METERS,
     biome: activeBiome,
     erosion: {
-      iterations: isOcean ? 26000 : 48000,
+      iterations: geo ? geo.erosionIterations : (isOcean ? 26000 : 48000),
       inertia: 0.08,
       sedimentCapacityFactor: 4.0,
       minSedimentCapacity: 0.01,
@@ -150,7 +199,7 @@ async function buildSortie(
       evaporateSpeed: 0.02,
       gravityMps2: 9.80665,
       dropletRadius: 3,
-      maxLifetimeSteps: 48,
+      maxLifetimeSteps: geo ? 40 : 48,
     },
     airbasePlateau: {
       centerX: airbaseX,
@@ -161,7 +210,14 @@ async function buildSortie(
       heightMeters: airbaseH,
     },
   });
-  const terrainSource: 'PACK' | 'WORKER' | 'SYNC' = bakedTerrain ? 'PACK' : baker.usingWorker ? 'WORKER' : 'SYNC';
+  if (!isQuickPlayPackBiome && !cachedStageTerrain) {
+    storeCachedStageTerrain(stageCacheKey, terrain);
+  }
+  const terrainSource: 'PACK' | 'WORKER' | 'SYNC' = (isQuickPlayPackBiome && bakedTerrain)
+    ? 'PACK'
+    : cachedStageTerrain
+      ? 'PACK'
+      : baker.usingWorker ? 'WORKER' : 'SYNC';
 
   const terrainHeightAt = createTerrainHeightSampler(terrain.heights, terrain.size, terrain.meta);
   const world = new SimulationWorld({
@@ -2184,11 +2240,15 @@ async function boot(): Promise<void> {
     }
 
     if (!loadingSortie && active.renderer) {
+      // Stage 4 Carrier Zone keeps the iconic Carrier Strike Group visible even on low-target/departure levels!
+      const renderTargetsForGpu = activeCareerLevel?.stageNumber === 4 && renderGroundTargets.length === 0
+        ? STAGE_SCENIC_CARRIER_FLEET
+        : renderGroundTargets;
       active.renderer.render(
         snapshot, active.terrain.meta, vortexPools,
         {
           gates: world.gates,
-          groundTargets: renderGroundTargets,
+          groundTargets: renderTargetsForGpu,
           tracers: renderTracers,
           particles,
           cameraMode,
@@ -2201,6 +2261,7 @@ async function boot(): Promise<void> {
           crashTimerSec: world.crashTimerSec,
           ammoMissiles: world.ammoMissiles,
           ammoAgm: world.ammoAgm,
+          stageStyleId: activeCareerLevel ? activeCareerLevel.stageNumber : 0,
         },
         activeGpuCanvas.width, activeGpuCanvas.height,
       );

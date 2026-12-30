@@ -11,6 +11,7 @@ uniform vec4 uAtmoParams;
 uniform vec4 uCamQuat;
 uniform vec4 uClipParams;
 uniform vec4 uSunScreen;
+uniform float uStageStyle;
 uniform float uToneMapInline;
 
 vec3 rotateByQuat(vec4 q, vec3 v) {
@@ -68,8 +69,45 @@ void main() {
   float hum = clamp(uAtmoParams.y, 0.0, 1.0);
   float mieStrength = clamp(0.055 * turb * (0.55 + 0.45 * hum), 0.02, 0.65);
 
+  int styleId = int(floor(uStageStyle + 0.5));
   vec3 zenithCol = isOcean ? vec3(0.03, 0.20, 0.78) : vec3(0.18, 0.30, 0.56);
   vec3 horizonCol = isOcean ? vec3(0.50, 0.76, 1.06) : vec3(1.45, 0.98, 0.52);
+  float cloudThresh = isOcean ? 0.44 : 0.46;
+  float cloudOpacity = isOcean ? 0.64 : 0.48;
+  vec3 cShad = isOcean ? vec3(0.38, 0.54, 0.76) : vec3(0.36, 0.40, 0.48);
+  vec3 cLit = isOcean ? vec3(1.45, 1.50, 1.56) : vec3(1.95, 1.38, 0.78);
+  if (styleId == 1) {
+    zenithCol = vec3(0.04, 0.26, 0.84);
+    horizonCol = vec3(0.64, 0.84, 1.08);
+    cloudOpacity = 0.46;
+  } else if (styleId == 2) {
+    zenithCol = vec3(0.02, 0.32, 0.80);
+    horizonCol = vec3(0.42, 0.90, 1.02);
+    cLit = vec3(1.52, 1.58, 1.60);
+    cloudOpacity = 0.56;
+  } else if (styleId == 3) {
+    zenithCol = vec3(0.07, 0.20, 0.58);
+    horizonCol = vec3(0.76, 0.86, 1.05);
+    cShad = vec3(0.48, 0.56, 0.70);
+    cLit = vec3(1.65, 1.72, 1.85);
+  } else if (styleId == 4) {
+    zenithCol = vec3(0.02, 0.11, 0.44);
+    horizonCol = vec3(1.08, 0.78, 0.50);
+    cShad = vec3(0.24, 0.30, 0.46);
+    cLit = vec3(1.78, 1.30, 0.82);
+  } else if (styleId == 5) {
+    zenithCol = vec3(0.10, 0.14, 0.21);
+    horizonCol = vec3(0.68, 0.52, 0.38);
+    cloudThresh = 0.26;
+    cloudOpacity = 0.84;
+    cShad = vec3(0.14, 0.16, 0.21);
+    cLit = vec3(0.92, 0.70, 0.48);
+  } else if (styleId == 6) {
+    zenithCol = vec3(0.11, 0.08, 0.36);
+    horizonCol = vec3(1.28, 0.50, 0.72);
+    cShad = vec3(0.20, 0.14, 0.36);
+    cLit = vec3(1.85, 0.92, 1.18);
+  }
   vec3 rayScatter = (vec3(betaR.x * 2.1, betaR.y * 1.45, betaR.z * 0.95) * sunTrans + zenithCol) * (0.55 + rayleighPhase * 2.6);
   float hBlend = clamp(horizonOpt * 0.82 * (0.75 + 0.25 * scatterDepth), 0.0, 0.90);
   vec3 sky = mix(rayScatter, horizonCol, hBlend) * dayFactor;
@@ -85,11 +123,9 @@ void main() {
   if (elev > 0.02) {
     vec2 cloudUv = ray.xz / max(elev + 0.16, 0.16) * 1.15 + vec2(uCamWorldPos.w * 0.003, 0.0);
     float c = cloudNoise(cloudUv) * 0.62 + cloudNoise(cloudUv * 2.3 + vec2(4.1, 1.7)) * 0.38;
-    float density = smoothstep(isOcean ? 0.44 : 0.46, 0.78, c) * smoothstep(0.02, 0.18, elev) * (1.0 - smoothstep(0.65, 0.98, elev));
-    vec3 cShad = isOcean ? vec3(0.38, 0.54, 0.76) : vec3(0.36, 0.40, 0.48);
-    vec3 cLit = isOcean ? vec3(1.45, 1.50, 1.56) : vec3(1.95, 1.38, 0.78);
+    float density = smoothstep(cloudThresh, 0.78, c) * smoothstep(0.02, 0.18, elev) * (1.0 - smoothstep(0.65, 0.98, elev));
     vec3 cloudCol = mix(cShad, cLit, clamp(pow(max(cosTheta, 1e-4), 2.2) + 0.34, 0.0, 1.0)) * dayFactor;
-    sky = mix(sky, cloudCol, density * (isOcean ? 0.64 : 0.48));
+    sky = mix(sky, cloudCol, density * cloudOpacity);
   }
 
   float groundMask = smoothstep(0.02, -0.05, elev);

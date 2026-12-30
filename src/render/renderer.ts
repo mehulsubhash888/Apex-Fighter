@@ -611,7 +611,7 @@ export async function tryCreateApexWebGpuRenderer(
         sceneData[48] = terrainMeta.bounds.minMeters[0]; sceneData[49] = terrainMeta.bounds.minMeters[2]; sceneData[50] = tExtent; sceneData[51] = initialSize;
         sceneData[52] = sunNdc[0]; sceneData[53] = sunNdc[1]; sceneData[54] = sunNdc[2]; sceneData[55] = terrainMeta.hasWater ? 0.78 : 1.08;
         sceneData[56] = qCfg.ringCount; sceneData[57] = clipMesh.gridN; sceneData[58] = 26; sceneData[59] = terrainMeta.waterLevelMeters ?? -999;
-        sceneData[60] = qCfg.bloomEnabled ? 1 : 0; sceneData[61] = 0.44; sceneData[62] = isOceanScene ? 1 : 0; sceneData[63] = renderer.quality === 'portal-fast' ? 0 : 1;
+        sceneData[60] = qCfg.bloomEnabled ? 1 : 0; sceneData[61] = 0.44; sceneData[62] = extra.stageStyleId ?? 0; sceneData[63] = renderer.quality === 'portal-fast' ? 0 : 1;
         device.queue.writeBuffer(sceneUniformBuf, 0, sceneData);
 
         const packedFleet = packFleetAndGates(extra.groundTargets, extra.gates, snapshot.simTimeSec, fleetBufs);

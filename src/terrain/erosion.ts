@@ -8,6 +8,7 @@ import {
 } from '../../shared/TerrainChunkMeta';
 import { createSeededRng, hashFloat32Array } from '../math/prng';
 import { clamp, smoothstep } from '../math/quat';
+import { isWaterBiome, type WorldBiome } from '../sim/worldEvents';
 
 export const DEFAULT_EROSION_PARAMS: HydraulicErosionParams = {
   iterations: 6000,
@@ -138,6 +139,142 @@ function fbmAlpineValley(nx: number, nz: number, seed: number): number {
   return clamp(h, 15, 1250);
 }
 
+function ridgeFbmPeriodic(nx: number, nz: number, seed: number, basePeriod = 4, octaves = 5): number {
+  let amp = 0.52;
+  let period = basePeriod;
+  let weight = 1.0;
+  let sum = 0;
+  let norm = 0;
+  for (let oct = 0; oct < octaves; oct++) {
+    const n = periodicValueNoise2D(nx, nz, period, seed + oct * 137);
+    let signal = 1.0 - Math.abs(2.0 * n - 1.0);
+    signal *= signal * weight;
+    weight = clamp(signal * 1.75, 0.28, 1.0);
+    sum += signal * amp;
+    norm += amp;
+    amp *= 0.52;
+    period *= 2;
+  }
+  return sum / Math.max(norm, 1e-5);
+}
+
+function smoothBump(px: number, pz: number, cx: number, cz: number, rad: number, height: number, power = 1.8): number {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const d = Math.sqrt(dx * dx + dz * dz) / Math.max(rad, 1);
+  if (d >= 1.0) return 0;
+  return Math.pow(1 - d * d, power) * height;
+}
+
+/** Stage 1 — Coastal Flight Academy: western cliff mainland + sweeping sandy bay + breakwater islets. */
+function fbmCoastalAcademy(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const f = ridgeFbmPeriodic(nx, nz, seed, 3, 5);
+  const shorelineWave = Math.sin(nz * Math.PI * 2) * 145 + (periodicValueNoise2D(nx, nz, 4, seed + 401) - 0.5) * 180;
+  // Mainland rises smoothly along the west side (px < -240) and wraps gently at far edges.
+  const coastDist = -220 + shorelineWave - px;
+  const mainland = smoothstep(-40, 260, coastDist) * (1 - smoothstep(1450, 1980, Math.abs(px + 980)));
+  const cliffs = mainland * (145 + f * 185);
+  const hills = smoothBump(px, pz, -940, -520, 620, 130, 1.5) + smoothBump(px, pz, -1080, 460, 560, 165, 1.5);
+  const breakwaterA = smoothBump(px, pz, 560, -680, 260, 118, 2.0);
+  const breakwaterB = smoothBump(px, pz, 420, -1420, 340, 165, 1.9);
+  const seaStack = smoothBump(px, pz, 760, 120, 195, 92, 2.1);
+  const seaFloor = 52 + f * 26;
+  return clamp(seaFloor + Math.max(cliffs + hills, breakwaterA, breakwaterB, seaStack) * (0.72 + 0.42 * f), 32, 460);
+}
+
+/** Stage 2 — Tropical Archipelago: ring of 7 lush islands wrapping a shallow turquoise lagoon + central sea spire. */
+function fbmTropicalArchipelago(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const f = ridgeFbmPeriodic(nx, nz, seed, 4, 5);
+  const lagoonDx = px - 40;
+  const lagoonDz = pz + 460;
+  const lagoonDist = Math.sqrt(lagoonDx * lagoonDx + lagoonDz * lagoonDz);
+  // Shallow coral lagoon inside the atoll ring gives vivid aquamarine Beer-Lambert color!
+  const reefFloor = 46 + f * 18 + (1 - smoothstep(420, 1180, lagoonDist)) * 28;
+  const ring = Math.max(
+    smoothBump(px, pz, -760, -860, 440, 185, 1.7),
+    smoothBump(px, pz, -820, 110, 380, 165, 1.8),
+    smoothBump(px, pz, 790, -480, 420, 205, 1.7),
+    smoothBump(px, pz, 690, -1240, 390, 225, 1.8),
+    smoothBump(px, pz, 860, 340, 340, 145, 1.9),
+    smoothBump(px, pz, -660, -1500, 380, 190, 1.8),
+    smoothBump(px, pz, 140, -1260, 290, 315, 2.3), // Iconic central lagoon sea spire!
+  );
+  return clamp(reefFloor + ring * (0.68 + 0.52 * f), 34, 490);
+}
+
+/** Stage 3 — Himalayan Passage: towering 1,350 m knife-edge snow peaks & winding S-curved glacial valley. */
+function fbmHimalayanPassage(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const ridge = ridgeFbmPeriodic(nx, nz, seed, 4, 6);
+  const floorNoise = periodicValueNoise2D(nx, nz, 6, seed + 811) * 0.65 + periodicValueNoise2D(nx, nz, 14, seed + 977) * 0.35;
+  // Winding valley center curving gently past the mountain airfield and towering cols.
+  const valleyCx = Math.sin(((pz - 600) / 4096) * Math.PI * 2) * 235;
+  const d = Math.abs(Math.sin(((px - valleyCx) / 4096) * Math.PI));
+  const wallMask = smoothstep(0.09, 0.44, d);
+  const knifeEdge = Math.pow(ridge, 0.85) * 1080 * (0.28 + 0.96 * wallMask) + wallMask * 340;
+  const glacierFloor = 96 + floorNoise * 42;
+  const backCols = smoothstep(0.35, 0.50, Math.abs(Math.sin((nz - 0.06) * Math.PI))) * ridge * 260;
+  return clamp(glacierFloor * (1 - wallMask) + knifeEdge * wallMask + backCols, 45, 1380);
+}
+
+/** Stage 4 — Ocean Carrier Zone: vast deep sapphire open sea with distant outer-edge islands only. */
+function fbmCarrierOcean(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const f = ridgeFbmPeriodic(nx, nz, seed, 3, 4);
+  const deepBasin = 34 + f * 24;
+  // Outer horizon islands ONLY beyond 1,400 m so carrier strike group owns massive open water!
+  const edgeIslands = Math.max(
+    smoothBump(px, pz, -1520, -980, 420, 170, 1.8),
+    smoothBump(px, pz, 1520, -1240, 380, 195, 1.9),
+    smoothBump(px, pz, 280, -1720, 460, 150, 1.9),
+  );
+  return clamp(deepBasin + edgeIslands * (0.72 + 0.44 * f), 26, 360);
+}
+
+/** Stage 5 — Storm Highlands: stepped flat-topped basalt mesas, ravines, and twin storm crags. */
+function fbmStormHighlands(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const r = ridgeFbmPeriodic(nx, nz, seed, 4, 5);
+  const n = periodicValueNoise2D(nx, nz, 5, seed + 613);
+  // Quantized soft-stepped plateau shelves give dramatic Scottish/Icelandic highland mesas!
+  const rawSteps = r * 5.2;
+  const stepFrac = rawSteps - Math.floor(rawSteps);
+  const terraced = (Math.floor(rawSteps) + smoothstep(0.18, 0.82, stepFrac)) / 5.2;
+  const passDist = Math.abs(Math.sin(((px - 140) / 4096) * Math.PI));
+  const wallMask = smoothstep(0.13, 0.48, passDist);
+  const cragL = smoothBump(px, pz, -760, -680, 480, 560, 1.5);
+  const cragR = smoothBump(px, pz, 880, -760, 460, 520, 1.5);
+  const floorH = 82 + n * 48;
+  const mesaH = 120 + terraced * 620 * (0.35 + 0.85 * wallMask) + Math.max(cragL, cragR) * (0.75 + 0.35 * r);
+  return clamp(floorH * (1 - wallMask) + mesaH * wallMask, 40, 1180);
+}
+
+/** Stage 6 — Apex Frontier: sculpted symmetrical basalt caldera & twin monolith citadel spires. */
+function fbmApexFrontier(nx: number, nz: number, seed: number): number {
+  const px = (nx - 0.5) * 4096;
+  const pz = (nz - 0.5) * 4096;
+  const symNx = 0.5 + Math.abs(nx - 0.5);
+  const r = ridgeFbmPeriodic(symNx, nz, seed, 4, 5);
+  const steps = Math.floor(r * 6) + smoothstep(0.1, 0.9, (r * 6) % 1);
+  const terraced = steps / 6;
+  const corridor = Math.abs(Math.sin((nx - 0.5) * Math.PI));
+  const wallMask = smoothstep(0.12, 0.42, corridor);
+  const citadelWall = smoothstep(0.32, 0.50, Math.abs(Math.sin((nz - 0.08) * Math.PI))) * (180 + terraced * 420);
+  // Dramatic twin monolith spires flanking the northern citadel gateway!
+  const monoL = smoothBump(px, pz, -360, -1280, 220, 720, 1.35);
+  const monoR = smoothBump(px, pz, 360, -1280, 220, 720, 1.35);
+  const hFloor = 98 + terraced * 34;
+  const hWalls = 140 + terraced * 720 * (0.35 + 0.9 * wallMask) + wallMask * 220;
+  return clamp(hFloor * (1 - wallMask) + hWalls * wallMask + Math.max(monoL, monoR) + citadelWall * 0.45, 50, 1320);
+}
+
 function sampleHeightAndGradient(
   heights: Float32Array,
   size: number,
@@ -217,7 +354,7 @@ export function generateErodedTerrainChunk(options: {
   readonly chunkX: number;
   readonly chunkZ: number;
   readonly worldExtentMeters: number;
-  readonly biome?: 'ocean' | 'canyon' | undefined;
+  readonly biome?: WorldBiome | undefined;
   readonly erosion?: HydraulicErosionParams | undefined;
   readonly airbasePlateau?: {
     readonly centerX: number;
@@ -238,9 +375,18 @@ export function generateErodedTerrainChunk(options: {
     for (let x = 0; x < size; x++) {
       const nx = x / Math.max(1, size - 1) + options.chunkX;
       const nz = z / Math.max(1, size - 1) + options.chunkZ;
-      heights[z * size + x] = biome === 'ocean'
-        ? fbmOceanArchipelago(nx, nz, options.seed)
-        : fbmAlpineValley(nx, nz, options.seed);
+      let val: number;
+      switch (biome) {
+        case 'ocean': val = fbmOceanArchipelago(nx, nz, options.seed); break;
+        case 'coast': val = fbmCoastalAcademy(nx, nz, options.seed); break;
+        case 'archipelago': val = fbmTropicalArchipelago(nx, nz, options.seed); break;
+        case 'himalaya': val = fbmHimalayanPassage(nx, nz, options.seed); break;
+        case 'carrier': val = fbmCarrierOcean(nx, nz, options.seed); break;
+        case 'storm': val = fbmStormHighlands(nx, nz, options.seed); break;
+        case 'frontier': val = fbmApexFrontier(nx, nz, options.seed); break;
+        default: val = fbmAlpineValley(nx, nz, options.seed); break;
+      }
+      heights[z * size + x] = val;
     }
   }
 
@@ -373,8 +519,8 @@ export function generateErodedTerrainChunk(options: {
     heightMinMeters: hMin,
     heightMaxMeters: hMax,
     heightfieldHash: hashFloat32Array(heights),
-    hasWater: biome === 'ocean',
-    waterLevelMeters: biome === 'ocean' ? 90 : null,
+    hasWater: isWaterBiome(biome),
+    waterLevelMeters: isWaterBiome(biome) ? 90 : null,
   };
 
   return {

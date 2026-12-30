@@ -94,9 +94,14 @@ void main() {
     }
   }
   float dist = length(relPos);
+  int styleId = int(floor(uPostParams.z + 0.5));
   if (uClipParams.w > 0.0) {
     float fogDist = 1.0 - exp(-max(dist - 680.0, 0.0) * 0.00014);
-    lit = mix(lit, vec3(0.48, 0.72, 1.02) * dayFactor, clamp(fogDist, 0.0, 0.84));
+    vec3 skyHorizon = vec3(0.48, 0.72, 1.02) * dayFactor;
+    if (styleId == 1) skyHorizon = vec3(0.64, 0.84, 1.08) * dayFactor;
+    else if (styleId == 2) skyHorizon = vec3(0.42, 0.90, 1.02) * dayFactor;
+    else if (styleId == 4) skyHorizon = vec3(1.04, 0.76, 0.48) * dayFactor;
+    lit = mix(lit, skyHorizon, clamp(fogDist, 0.0, 0.84));
   }
   fragColor = vec4(finish(lit), 1.0);
 }

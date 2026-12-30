@@ -2,7 +2,19 @@ import type { Vec3Tuple } from '../../shared/StateSnapshot';
 
 export type SortieId = 'ocean-strike' | 'sunset-canyon';
 export type MissionId = 'm1-ocean-strike' | 'm2-valley-intercept' | 'm3-iron-armada' | 'm4-canyon-showdown';
-export type WorldBiome = 'ocean' | 'canyon';
+export type WorldBiome =
+  | 'ocean'
+  | 'canyon'
+  | 'coast'
+  | 'archipelago'
+  | 'himalaya'
+  | 'carrier'
+  | 'storm'
+  | 'frontier';
+
+export function isWaterBiome(biome: WorldBiome): boolean {
+  return biome === 'ocean' || biome === 'coast' || biome === 'archipelago' || biome === 'carrier';
+}
 export type ControlScheme = 'arcade' | 'sim-inverted';
 
 export type CrashReason =

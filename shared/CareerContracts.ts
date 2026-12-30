@@ -66,6 +66,16 @@ export interface CareerBossSpec {
   readonly isFinalBoss: boolean;
 }
 
+export type CareerBiome =
+  | 'ocean'
+  | 'canyon'
+  | 'coast'
+  | 'archipelago'
+  | 'himalaya'
+  | 'carrier'
+  | 'storm'
+  | 'frontier';
+
 export interface CareerStageSpec {
   readonly id: StageId;
   readonly number: 1 | 2 | 3 | 4 | 5 | 6;
@@ -73,7 +83,7 @@ export interface CareerStageSpec {
   readonly shortName: string;
   readonly levelStart: number;
   readonly levelEnd: number;
-  readonly biome: 'ocean' | 'canyon';
+  readonly biome: CareerBiome;
   readonly sortie: 'ocean-strike' | 'sunset-canyon';
   readonly timeOfDayHours: number;
   readonly humidity: number;

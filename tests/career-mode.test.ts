@@ -16,8 +16,12 @@ import {
 } from '../src/career/careerRepo';
 import { MetaProfileRepository } from '../src/meta/storageRepo';
 import { createSafeStorage } from '../src/platform/types';
+import { createTerrainHeightSampler } from '../src/render/clipmapMesh';
+import { buildBoulderInstances, buildForestInstances } from '../src/render/sceneData';
 import { FIXED_DT_SEC } from '../src/sim/constants';
 import { SimulationWorld } from '../src/sim/world';
+import { isWaterBiome } from '../src/sim/worldEvents';
+import { generateErodedTerrainChunk } from '../src/terrain/erosion';
 
 function createMemStorage() {
   const map = new Map<string, string>();
@@ -238,5 +242,164 @@ describe('Career departures, bosses, progression, deduplication, and Quick Play 
     expect(recovered.snapshot.unlockedMaxLevel).toBe(1);
     expect(recovered.isStageUnlocked('stage-1')).toBe(true);
     expect(recovered.isStageUnlocked('stage-2')).toBe(false);
+  });
+});
+
+describe('Distinct stage geography, open-water placement, gate clearances, and departure controls', () => {
+  const WORLD_SEED = 20261228;
+  const STAGE_OFFSETS = [101, 202, 303, 404, 505, 606] as const;
+
+  it('generates 6 distinct biomes and unique eroded heightfield hashes', () => {
+    const biomes = new Set(CAREER_STAGES.map((s) => s.biome));
+    expect(biomes.size).toBe(6);
+
+    const hashes = new Set<string>();
+    const samplers = new Map<string, (x: number, z: number) => number>();
+    const metas = new Map<string, ReturnType<typeof generateErodedTerrainChunk>['meta']>();
+
+    for (let i = 0; i < CAREER_STAGES.length; i++) {
+      const st = CAREER_STAGES[i]!;
+      const chunk = generateErodedTerrainChunk({
+        id: `test-${st.id}`,
+        seed: WORLD_SEED + STAGE_OFFSETS[i]!,
+        revision: 1,
+        size: 128,
+        chunkX: 0,
+        chunkZ: 0,
+        worldExtentMeters: 4096,
+        biome: st.biome,
+        erosion: {
+          iterations: 4000,
+          inertia: 0.08,
+          sedimentCapacityFactor: 4.0,
+          minSedimentCapacity: 0.01,
+          erodeSpeed: 0.3,
+          depositSpeed: 0.3,
+          evaporateSpeed: 0.02,
+          gravityMps2: 9.80665,
+          dropletRadius: 3,
+          maxLifetimeSteps: 36,
+        },
+      });
+      expect(chunk.meta.hasWater).toBe(isWaterBiome(st.biome));
+      expect(hashes.has(chunk.meta.heightfieldHash)).toBe(false);
+      hashes.add(chunk.meta.heightfieldHash);
+      samplers.set(st.id, createTerrainHeightSampler(chunk.heights, chunk.size, chunk.meta));
+      metas.set(st.id, chunk.meta);
+    }
+
+    expect(hashes.size).toBe(6);
+    // Stage 3 Himalayan Passage towers above 1,000 m; Stage 4 Carrier Zone stays deep open ocean at center.
+    expect(metas.get('stage-3')!.heightMaxMeters).toBeGreaterThan(1000);
+    expect(samplers.get('stage-4')!(0, -280)).toBeLessThan(70);
+    expect(samplers.get('stage-4')!(-380, -540)).toBeLessThan(70);
+    expect(samplers.get('stage-4')!(400, -490)).toBeLessThan(70);
+
+    // Every single level 1..60 keeps water targets strictly offshore & gates safely above terrain!
+    for (const lvl of CAREER_LEVELS) {
+      const st = CAREER_STAGES[lvl.stageNumber - 1]!;
+      const hAt = samplers.get(st.id)!;
+      const world = new SimulationWorld({
+        id: `geo-${lvl.id}`,
+        seed: WORLD_SEED,
+        sortie: st.sortie,
+        mode: 'solo-offline',
+        shardId: null,
+        terrainRevision: 1,
+        wfcRevision: 1,
+        timeOfDayHours: st.timeOfDayHours,
+        humidity: st.humidity,
+        turbidity: st.turbidity,
+        terrainHeightAt: hAt,
+        careerLevel: lvl,
+      });
+      if (isWaterBiome(st.biome)) {
+        for (const gt of world.groundTargets) {
+          expect(hAt(gt.position[0], gt.position[2])).toBeLessThan(83);
+        }
+      }
+      for (const g of world.gates) {
+        const floor = Math.max(isWaterBiome(st.biome) ? 90 : -999, hAt(g.position[0], g.position[2]));
+        expect(g.position[1]).toBeGreaterThanOrEqual(floor + 70);
+      }
+    }
+  });
+
+  it('responds to throttle, pitch, and left/right steering during every stage departure', () => {
+    for (const stage of CAREER_STAGES) {
+      const depLvl = getStageLevels(stage.id)[0]!;
+      const mk = () => new SimulationWorld({
+        id: `ctl-${depLvl.id}`,
+        seed: 7,
+        sortie: stage.sortie,
+        mode: 'solo-offline',
+        shardId: null,
+        terrainRevision: 1,
+        wfcRevision: 1,
+        timeOfDayHours: stage.timeOfDayHours,
+        humidity: stage.humidity,
+        turbidity: stage.turbidity,
+        terrainHeightAt: () => (isWaterBiome(stage.biome) ? 60 : 80),
+        careerLevel: depLvl,
+      });
+
+      const climb = mk();
+      const level = mk();
+      for (let i = 0; i < 420; i++) {
+        climb.stepFixed({ seq: i + 1, pitch: 0.9, roll: -0.6, yaw: 0.8, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
+        level.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 0.65, afterburner: false }, FIXED_DT_SEC);
+      }
+      expect(climb.player.position.y).toBeGreaterThan(level.player.position.y + 8);
+      expect(Math.abs(climb.player.position.x - level.player.position.x)).toBeGreaterThan(50);
+      expect(Math.abs(climb.player.position.z)).toBeGreaterThan(Math.abs(level.player.position.z));
+      const q = climb.player.orientation;
+      expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 4);
+    }
+  });
+
+  it('grants checkpoint hull and ammo recovery when passing a marked checkpoint gate', () => {
+    const lvl = getCareerLevelByNumber(1);
+    const world = new SimulationWorld({
+      id: 'ckpt-test',
+      seed: 11,
+      sortie: 'ocean-strike',
+      mode: 'solo-offline',
+      shardId: null,
+      terrainRevision: 1,
+      wfcRevision: 1,
+      timeOfDayHours: 14.6,
+      humidity: 0.5,
+      turbidity: 2.0,
+      terrainHeightAt: () => 60,
+      careerLevel: lvl,
+    });
+    world.skipDeparture();
+    world.player.health = 50;
+    world.ammoCannon = 40;
+    const ckGate = world.gates.find((g) => lvl.difficulty.checkpointGates.includes(g.order + 1))!;
+    world.player.position.x = ckGate.position[0];
+    world.player.position.y = ckGate.position[1];
+    world.player.position.z = ckGate.position[2];
+    world.stepFixed({ seq: 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false }, FIXED_DT_SEC);
+    expect(world.player.health).toBe(70);
+    expect(world.ammoCannon).toBeGreaterThanOrEqual(70);
+    expect(world.ammoCannon).toBeLessThan(72);
+    expect(world.checkpointBannerTimerSec).toBeGreaterThan(0);
+  });
+
+  it('keeps land-stage departure corridors clear of trees and boulders', () => {
+    const flatLand = () => 110;
+    const forest = buildForestInstances(20261228 + 303, 0, -460, null, flatLand);
+    const boulders = buildBoulderInstances(20261228 + 303, 0, -460, null, flatLand);
+    for (let i = 0; i < forest.count; i++) {
+      const wx = forest.data[i * 8]!;
+      const wz = forest.data[i * 8 + 2]!;
+      expect(Math.abs(wx) < 130 && wz > -360 && wz < 960).toBe(false);
+    }
+    for (let i = 0; i < boulders.count; i++) {
+      const wx = boulders.data[i * 8]!;
+      const wz = boulders.data[i * 8 + 2]!;
+      expect(Math.abs(wx) < 130 && wz > -360 && wz < 960).toBe(false);
+    }
   });
 });
