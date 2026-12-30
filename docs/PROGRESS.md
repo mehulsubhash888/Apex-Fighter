@@ -224,3 +224,24 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
   - Updated `window` keydown guard so pressing `Enter`/`Space` on any focused home button (including locked Multiplayer) activates that button instead of bypassing into Quick Play.
 - **Bugs caught & fixed during visual QA:** Removed duplicate legacy `#career-open-btn` pill CSS rules that made Career oval instead of matching Multiplayer's rounded card; removed `aria-disabled="true"` on `#multiplayer-locked-btn` so touch taps and assistive tools treat it as interactive; updated `tests/e2e/smoke.mjs` to wait for `#boot-loader` fade and open Quick Play from Career when tutorial is already complete.
 - **Verification:** `npx tsc --noEmit` (`0`), `npx vitest run` (`25/25` files, `106/106` tests), `npm run package:portals` (`standalone/poki/crazygames 595.7 KiB`, `10` files, zero test leaks), `npm run package:test-unlock` (`596.3 KiB`), `home_redesign_qa.mjs` (`0` errors, desktop `1280×720` WebGPU + mobile `800×450` WebGL2 touch, exact 4 choices, zero overlap/clipping, keyboard + tap + auto-dismiss verified, Contact email verified, compulsory tutorial verified), and all four `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames` all `0`, `0` errors/warnings).
+
+---
+
+## Home Background Jet Showcase Loop & Strict Home/Gameplay Separation
+- **Root causes fixed:**
+  1. While on Home (`!isPlaying`), `frame()` previously stepped real combat physics with blind sinusoidal input, causing AA flak, fuel drain, enemy fire, or terrain collision to crash the background jet and open `#crash-modal` (`Retry / Hangar / Home Page`).
+  2. `boot()` auto-launched `startPlay()` for fresh profiles before visitors clicked a mission, popping the tutorial overlay immediately on website open.
+  3. Returning Home from Career skipped reloading the clean Quick Play showcase, `closeHangar()` could re-show crash/victory modals when `!isPlaying`, and `Enter`/`Space` on Home could bypass into gameplay.
+- **Changes (`src/sim/world.ts`, `src/render/sceneData.ts`, `src/main.ts`, `tests/owner-fixes.test.ts`, `tests/e2e/smoke.mjs`):**
+  - Added dedicated `showcaseMode` closed-loop cruise in `SimulationWorld.stepFixed()`: smooth elliptical right-bank loop anchored at Quick Play spawn (`(0, 272, 540)` Ocean / `(0, 312, 620)` Canyon), ≥ `125 m` above `sampleObstacleFloor()`, constant `health = 100`, `fuel = 100`, `alive = true`, unit-length quaternion attitude, zero stall/warnings/damage/missiles/tracers/events/score, gentle ambient ship wakes clamped inside open water away from islands, and high-altitude non-firing AI jets.
+  - Updated `SharedCameraRig` `'orbit'` mode to rotate its rear-quarter offset (`(-8.5, 2.4, 25)`) by the jet's unit quaternion so the jet stays continuously framed cleanly around 360° loops without flipping nose-on.
+  - Kept `boot()` on the 4-choice Home screen (`showcaseMode = true`) even for fresh profiles; compulsory first-time tutorial starts only after deliberately launching Quick Play or Career Lv 1.
+  - Gated `scoreTracker`, `world.drainEvents()`, `crashModal`, `victoryModal`, `closeHangar()` debrief reopen, `KeyC`, and `Enter`/`Space` launch behind `isPlaying`; updated `goHome()` to silence engine audio, close open modals, restore `showcaseMode = true`, and reload the Quick Play ocean showcase when returning from Career.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (`25/25` files, `107/107` tests — includes new `20,000`-tick / `333 s` `showcaseMode` regression test for both Ocean & Canyon under full-dive zero-throttle pilot input).
+  - `npm run package:portals` (`standalone/poki/crazygames 596.6 KiB`, `10` files, zero test leaks) and `npm run package:test-unlock` (`597.2 KiB`).
+  - `tests/e2e/smoke.mjs` (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): all `0` (`0` GL warnings, `0` console errors, `0` page errors; verifies clean Home load with no auto-tutorial/crash popup, deliberate launch through Career → Quick Play, compulsory tutorial, crash/retry, and expected SDK logs).
+  - **5+ minute Microsoft Edge Home soak tests (`home_soak_qa.mjs`, muted, real GPU):**
+    - Desktop `1280×720` WebGPU: **`307 s`**, **`41,192` frames** (`~129.8–145.7 FPS`), mid-soak Settings/Career/Hangar/Multiplayer modals opened & closed cleanly, returning Home from **Quick Play M1** (`+15 s`) and **Career Lv 1** (`+20 s`) both restored the clean Home showcase, `0` console errors, `0` page errors, `0` popups.
+    - Mobile landscape `800×450` WebGL2 + touch emulation: **`306 s`**, **`41,573` frames** (`~128.8–143.4 FPS`), mid-soak modal taps clean, returning Home from **Quick Play M1** (`+15 s`) restored clean Home showcase, `0` console errors, `0` page errors, `0` popups.
+    - Note: Edge touch emulation on the development laptop does not replace physical phone/tablet testing.

@@ -360,4 +360,69 @@ describe('Owner-reported regression fixes', () => {
     expect(endPack.carrierCount).toBe(0);
     expect(world.score).toBe(scoreAfterKill);
   });
+
+  it('keeps Home showcaseMode loop safe, airborne, and popup-free for over 5.5 minutes', () => {
+    const { sampler: oceanSampler } = makeStageTerrain(3);
+    const { sampler: canyonSampler } = makeStageTerrain(2);
+    for (const [missionId, sortie, sampler] of [
+      ['m1-ocean-strike', 'ocean-strike', oceanSampler],
+      ['m2-valley-intercept', 'sunset-canyon', canyonSampler],
+    ] as const) {
+      const world = new SimulationWorld({
+        id: `showcase-${missionId}`,
+        seed: TEST_SEED,
+        sortie,
+        missionId,
+        mode: 'solo-offline',
+        shardId: null,
+        terrainRevision: 1,
+        wfcRevision: 1,
+        timeOfDayHours: 16.5,
+        humidity: 0.6,
+        turbidity: 2.2,
+        terrainHeightAt: sampler,
+        spawnAiCount: 4,
+      });
+      world.syncGroundTargetsFromManifest(TEST_WFC_MANIFEST);
+      world.showcaseMode = true;
+      // Inject extreme pilot input (full dive + zero throttle) to prove Home background ignores player input.
+      for (let t = 0; t < 20000; t++) {
+        world.stepFixed({ seq: t + 1, pitch: -1, roll: 1, yaw: 1, throttle: 0, afterburner: false }, FIXED_DT_SEC);
+        if (t % 250 === 0) {
+          expect(world.player.alive).toBe(true);
+          expect(world.player.health).toBe(100);
+          expect(world.player.fuel).toBe(100);
+          expect(world.player.stallActive).toBe(false);
+          expect(world.missionComplete).toBe(false);
+          expect(world.crashReason).toBeNull();
+          expect(world.activeWarnings).toHaveLength(0);
+          expect(world.missiles).toHaveLength(0);
+          expect(world.tracers).toHaveLength(0);
+          expect(world.drainEvents()).toHaveLength(0);
+          expect(world.drainScoreEvents()).toHaveLength(0);
+          const p = world.player.position;
+          expect(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)).toBe(true);
+          const floor = world.sampleObstacleFloor(p.x, p.z);
+          expect(p.y).toBeGreaterThanOrEqual(floor + 120);
+          const q = world.player.orientation;
+          expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 3);
+          for (const a of world.aiAgents) {
+            if (!a.entity.alive) continue;
+            const af = world.sampleObstacleFloor(a.entity.position.x, a.entity.position.z);
+            expect(a.entity.position.y).toBeGreaterThanOrEqual(af + 140);
+          }
+          if (sortie === 'ocean-strike') {
+            for (const gt of world.groundTargets) {
+              if (gt.kind === 'carrier' || gt.kind === 'destroyer') {
+                expect(Math.abs(gt.position[0])).toBeLessThanOrEqual(1105);
+                expect(gt.position[2]).toBeGreaterThanOrEqual(-1305);
+                expect(gt.position[2]).toBeLessThanOrEqual(405);
+              }
+            }
+          }
+        }
+      }
+      expect(world.simTimeSec).toBeGreaterThan(330);
+    }
+  });
 });

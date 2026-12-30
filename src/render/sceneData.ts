@@ -153,12 +153,25 @@ export class SharedCameraRig {
       desiredFovDeg = 58;
       this.initialized = false;
     } else if (cameraMode === 'orbit') {
-      camWorldPos = [player.positionMeters[0] - 8.5, player.positionMeters[1] + 2.4, player.positionMeters[2] + 25];
+      // Frame the jet's sleek rear-quarter silhouette continuously as it loops safely in Home showcase mode.
+      const pq: [number, number, number, number] = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
+      quatRotateVec3Into(pq, -8.5, 2.4, 25, this.tmpBack);
+      camWorldPos = [
+        player.positionMeters[0] + this.tmpBack.x,
+        player.positionMeters[1] + this.tmpBack.y,
+        player.positionMeters[2] + this.tmpBack.z,
+      ];
       const yaw = Math.atan2(-8.5, 25) * 0.5;
       const pitch = -0.10;
       const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
       const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
-      renderQT = [cy * sp, sy * cp, -sy * sp, cy * cp];
+      this.camTargetQuat.x = cy * sp;
+      this.camTargetQuat.y = sy * cp;
+      this.camTargetQuat.z = -sy * sp;
+      this.camTargetQuat.w = cy * cp;
+      this.camQuat.x = pq[0]; this.camQuat.y = pq[1]; this.camQuat.z = pq[2]; this.camQuat.w = pq[3];
+      quatMultiplyInto(this.camQuat, this.camTargetQuat, this.camRenderQuat);
+      renderQT = [this.camRenderQuat.x, this.camRenderQuat.y, this.camRenderQuat.z, this.camRenderQuat.w];
       desiredFovDeg = 60;
       this.initialized = false;
     } else if (cameraMode === 'cockpit') {

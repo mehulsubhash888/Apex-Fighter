@@ -722,7 +722,6 @@ async function boot(): Promise<void> {
   let seq = 0;
 
   const isTutorialPaused = (): boolean => (
-    !activeCareerLevel &&
     isPlaying &&
     !isPaused &&
     !adPaused &&
@@ -853,6 +852,7 @@ async function boot(): Promise<void> {
     old.renderer?.dispose();
     old.loopback.dispose();
     active = await buildSortie(getMissionSpec(activeMissionId), baker, activeGpuCanvas, hangar, quality, lvl);
+    active.world.showcaseMode = false;
     active.world.controlScheme = controlScheme;
     crashModalShown = false;
     victoryModalShown = false;
@@ -1375,8 +1375,8 @@ async function boot(): Promise<void> {
     hangarPreview?.stop();
     hangarModal?.classList.add('hidden');
     if (isPaused) pauseModal?.classList.remove('hidden');
-    else if (!active.world.player.alive) crashModal?.classList.remove('hidden');
-    else if (active.world.missionComplete) victoryModal?.classList.remove('hidden');
+    else if (isPlaying && !active.world.player.alive) crashModal?.classList.remove('hidden');
+    else if (isPlaying && active.world.missionComplete) victoryModal?.classList.remove('hidden');
   };
 
   const switchMission = async (missionId: MissionId, bypassLock = false) => {
@@ -1398,6 +1398,7 @@ async function boot(): Promise<void> {
     old.loopback.dispose();
     activeMissionId = missionId;
     active = await buildSortie(getMissionSpec(missionId), baker, activeGpuCanvas, hangar, quality);
+    active.world.showcaseMode = !isPlaying;
     active.world.controlScheme = controlScheme;
     crashModalShown = false;
     victoryModalShown = false;
@@ -1441,6 +1442,7 @@ async function boot(): Promise<void> {
     isPlaying = false;
     isPaused = false;
     firstInputFired = false;
+    const wasCareer = Boolean(active.world.careerLevel);
     activeCareerLevel = null;
     cameraMode = 'orbit';
     tutToastText = '';
@@ -1448,18 +1450,14 @@ async function boot(): Promise<void> {
     keys.clear();
     releaseAllTouchControls();
     platform.gameplayStop();
-    active.world.resetPlayer();
-    active.world.controlScheme = controlScheme;
-    active.world.applyHangarProgress(hangar);
-    sortieCounter += 1;
-    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
-    seedVisuals(active);
-    resetAfterburnerControl(abControl, active.world.player.throttle, active.world.departureActive);
-    crashModalShown = false;
-    victoryModalShown = false;
+    audio.update(0, false, 0, null, 0.016, false);
+    closeMpDevNotice();
     hudChrome?.classList.add('hidden');
     skipDepartureBtn?.classList.add('hidden');
     pauseModal?.classList.add('hidden');
+    settingsModal?.classList.add('hidden');
+    contactModal?.classList.add('hidden');
+    modeModal?.classList.add('hidden');
     hangarModal?.classList.add('hidden');
     dailyModal?.classList.add('hidden');
     careerStagesModal?.classList.add('hidden');
@@ -1470,7 +1468,32 @@ async function boot(): Promise<void> {
     victoryModal?.classList.add('hidden');
     hangarPreview?.stop();
     titleOverlay?.classList.remove('hidden');
+    crashModalShown = false;
+    victoryModalShown = false;
     active.predictor.clear();
+    if (wasCareer) {
+      void switchMission(activeMissionId, true).then(() => {
+        active.world.showcaseMode = true;
+        active.world.resetPlayer();
+        seedVisuals(active);
+        resetAfterburnerControl(abControl, 0.72, true);
+        abControl.afterburner = true;
+        syncHangarFromRepo();
+        syncCareerButton();
+        syncTutorialUi();
+        updateSortieUi();
+      });
+      return;
+    }
+    active.world.showcaseMode = true;
+    active.world.resetPlayer();
+    active.world.controlScheme = controlScheme;
+    active.world.applyHangarProgress(hangar);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
+    seedVisuals(active);
+    resetAfterburnerControl(abControl, 0.72, true);
+    abControl.afterburner = true;
     syncHangarFromRepo();
     syncCareerButton();
     syncTutorialUi();
@@ -1485,9 +1508,16 @@ async function boot(): Promise<void> {
     careerLevelsModal?.classList.add('hidden');
     if (active.world.careerLevel) {
       void switchMission(activeMissionId, true).then(() => {
+        active.world.showcaseMode = false;
+        active.world.resetPlayer();
+        active.world.controlScheme = controlScheme;
+        active.world.applyHangarProgress(hangar);
+        seedVisuals(active);
         audio.playUiConfirm();
         isPlaying = true;
         isPaused = false;
+        crashModalShown = false;
+        victoryModalShown = false;
         resetAfterburnerControl(abControl, active.world.player.throttle);
         cameraMode = preferredCam;
         titleOverlay?.classList.add('hidden');
@@ -1496,9 +1526,18 @@ async function boot(): Promise<void> {
       });
       return;
     }
+    active.world.showcaseMode = false;
+    active.world.resetPlayer();
+    active.world.controlScheme = controlScheme;
+    active.world.applyHangarProgress(hangar);
+    sortieCounter += 1;
+    scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
+    seedVisuals(active);
     audio.playUiConfirm();
     isPlaying = true;
     isPaused = false;
+    crashModalShown = false;
+    victoryModalShown = false;
     resetAfterburnerControl(abControl, active.world.player.throttle);
     cameraMode = preferredCam;
     titleOverlay?.classList.add('hidden');
@@ -1927,10 +1966,7 @@ async function boot(): Promise<void> {
       return;
     }
     if (!isPlaying && (e.code === 'Enter' || e.code === 'Space')) {
-      if (e.target instanceof HTMLElement && e.target.closest('button, a, input')) return;
-      const anyModalOpen = [settingsModal, contactModal, modeModal, hangarModal, dailyModal, careerStagesModal, careerLevelsModal, mpDevModal]
-        .some((m) => m && !m.classList.contains('hidden'));
-      if (!anyModalOpen) startPlay();
+      // Actual gameplay starts only when the player deliberately launches a mission.
       return;
     }
     if (isPlaying && !isPaused && active.world.departureActive && activeCareerLevel && careerRepo.hasSeenDeparture(activeCareerLevel.stageId) && e.code === 'Enter' && !e.repeat) {
@@ -1960,7 +1996,7 @@ async function boot(): Promise<void> {
     }
     if (e.code === 'KeyM' && !e.repeat) { audio.muted = !audio.muted; saveGameSetting(platform.storage, 'muted', audio.muted); updateSortieUi(); }
     if (e.code === 'F3' && !e.repeat) { e.preventDefault(); showDebug = !showDebug; }
-    if (e.code === 'KeyC' && !e.repeat) cycleCamera();
+    if (e.code === 'KeyC' && !e.repeat && isPlaying) cycleCamera();
     if (e.code === 'KeyV' && !e.repeat && isPlaying && active.world.player.alive) {
       preferredCam = preferredCam === 'target' ? 'chase' : 'target';
       cameraMode = preferredCam;
@@ -2124,10 +2160,11 @@ async function boot(): Promise<void> {
       }
 
       for (const sev of world.drainScoreEvents()) {
-        scoreTracker.recordEvent(sev);
+        if (isPlaying) scoreTracker.recordEvent(sev);
       }
 
       for (const ev of world.drainEvents()) {
+        if (!isPlaying) continue;
         switch (ev.kind) {
           case 'explosion': particles.spawnExplosion(ev.position, ev.intensity); audio.playExplosion(); break;
           case 'ship-explosion':
@@ -2174,7 +2211,7 @@ async function boot(): Promise<void> {
       }
       particles.update(simDt);
 
-      if (!world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
+      if (isPlaying && !world.player.alive && !crashModalShown && world.crashTimerSec >= 1.6) {
         crashModalShown = true;
         sortiesEndedCount += 1;
         scoreTracker.recordShotStats(world.shotsFiredCount, world.shotsHitCount);
@@ -2209,7 +2246,7 @@ async function boot(): Promise<void> {
         crashModal?.classList.remove('hidden');
       }
 
-      if (world.missionComplete && !victoryModalShown) {
+      if (isPlaying && world.missionComplete && !victoryModalShown) {
         victoryModalShown = true;
         sortiesEndedCount += 1;
         hudChrome?.classList.add('hidden');
@@ -2533,9 +2570,8 @@ async function boot(): Promise<void> {
     });
     requestAnimationFrame(frame);
   };
-  if (tutorial.compulsory && tutorial.isActive) {
-    startPlay();
-  }
+  // Keep the Home background jet flying safely in a continuous loop until the player launches a mission.
+  active.world.showcaseMode = true;
   requestAnimationFrame(frame);
 }
 

@@ -122,9 +122,27 @@ try {
   await page.waitForTimeout(400);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
-  // First-time players auto-enter the compulsory paused/dimmed tutorial (SKIP hidden).
+  // Opening the website must always stay on the clean 4-choice Home screen (no auto tutorial or crash popup).
+  await page.waitForSelector('#title-overlay:not(.hidden)', { state: 'visible', timeout: 10000 });
+  const homeLeak = await page.evaluate(() => ({
+    tutVisible: !(document.getElementById('tutorial-next-btn')?.closest('.hidden')),
+    crashVisible: !(document.getElementById('crash-modal')?.classList.contains('hidden')),
+    victoryVisible: !(document.getElementById('victory-modal')?.classList.contains('hidden')),
+  }));
+  if (homeLeak.crashVisible || homeLeak.victoryVisible) {
+    throw new Error(`Unexpected gameplay popup on Home screen: ${JSON.stringify(homeLeak)}`);
+  }
   const tutNext = page.locator('#tutorial-next-btn');
   const tutSkip = page.locator('#tutorial-skip-btn');
+  if (await tutNext.isVisible()) {
+    throw new Error('Tutorial must not auto-open while browsing Home screen');
+  }
+
+  // Launch Quick Play deliberately via Career screen, then complete compulsory first-time tutorial.
+  await page.click('#career-open-btn');
+  await page.waitForSelector('#play-btn', { state: 'visible', timeout: 10000 });
+  await page.click('#play-btn');
+  await page.waitForTimeout(300);
   if (await tutNext.isVisible()) {
     if (await tutSkip.isVisible()) {
       throw new Error('Compulsory first-time tutorial must hide #tutorial-skip-btn');
@@ -134,16 +152,9 @@ try {
       await page.waitForTimeout(140);
     }
     await page.waitForTimeout(200);
-  } else {
-    // Quick Play lives inside the dedicated Career screen on the 4-choice home hub.
-    await page.click('#career-open-btn');
-    await page.waitForSelector('#play-btn', { state: 'visible', timeout: 10000 });
-    await page.click('#play-btn');
-    await page.waitForTimeout(300);
-    if (await tutSkip.isVisible()) {
-      await tutSkip.click();
-      await page.waitForTimeout(200);
-    }
+  } else if (await tutSkip.isVisible()) {
+    await tutSkip.click();
+    await page.waitForTimeout(200);
   }
   await page.waitForTimeout(300);
   await page.keyboard.press('F3');
