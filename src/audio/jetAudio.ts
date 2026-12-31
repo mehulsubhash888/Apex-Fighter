@@ -16,7 +16,6 @@ export class JetAudioEngine {
   private jetGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private warnTimer = 0;
-  private stallTimer = 0;
   private voiceCooldowns = new Map<WarningCode, number>();
 
   public get isEffectivelyMuted(): boolean {
@@ -116,7 +115,6 @@ export class JetAudioEngine {
     mach: number,
     activeWarningCode: WarningCode | null = null,
     dtSec = 1 / 60,
-    stallBuffet = false,
   ): void {
     // Decrement per-callout cooldowns.
     for (const [k, v] of this.voiceCooldowns) {
@@ -139,17 +137,6 @@ export class JetAudioEngine {
     this.jetFilter.frequency.setTargetAtTime(280 + throttle * 880 + (afterburner ? 1350 : 0), now, 0.1);
     this.jetGain.gain.setTargetAtTime(0.025 + throttle * 0.055 + (afterburner ? 0.095 : 0), now, 0.08);
 
-    // Authentic stick-shaker buffet pulse during aerodynamic stall!
-    if (stallBuffet) {
-      this.stallTimer -= dtSec;
-      if (this.stallTimer <= 0) {
-        this.stallTimer = 0.14;
-        this.playBeep(110, 0.06, 0.055);
-      }
-    } else {
-      this.stallTimer = 0;
-    }
-
     if (activeWarningCode) {
       this.warnTimer -= dtSec;
       if (this.warnTimer <= 0) {
@@ -159,11 +146,6 @@ export class JetAudioEngine {
             this.warnTimer = 0.55;
             this.playPullUpWhoop();
             this.speakWarning(activeWarningCode, activeWarningCode === 'PULL_UP' ? 'Pull up! Pull up!' : 'Terrain! Pull up!');
-            break;
-          case 'STALL':
-            this.warnTimer = 0.52;
-            this.playBeep(1120, 0.08, 0.055);
-            this.speakWarning(activeWarningCode, 'Stall warning');
             break;
           case 'OVER_G':
             this.warnTimer = 0.45;

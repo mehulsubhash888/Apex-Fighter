@@ -19,7 +19,6 @@ export interface CockpitTelemetry {
   readonly healthPct: number;
   readonly locked: boolean;
   readonly incomingMissile: boolean;
-  readonly stallActive: boolean;
   readonly warningCodes: readonly WarningCode[];
 }
 
@@ -27,7 +26,6 @@ export interface CockpitRenderMeta {
   readonly aglMeters: number;
   readonly gLoad: number;
   readonly fuel: number;
-  readonly stallActive: boolean;
   readonly incomingMissile: boolean;
   readonly lockedTargetId: string | null;
   readonly activeWarnings: readonly ActiveWarning[];
@@ -54,7 +52,7 @@ export function buildCockpitTelemetry(snapshot: StateSnapshot, meta: CockpitRend
       speedKph: 0, mach: 0, altMeters: 0, aglMeters: 0, headingDeg: 0,
       pitchDeg: 0, rollDeg: 0, inverted: false, gLoad: 1, aoaDeg: 0,
       fuelPct: 100, healthPct: 100, locked: false, incomingMissile: false,
-      stallActive: false, warningCodes: [],
+      warningCodes: [],
     };
   }
   quatRotateVec3Into(e.orientationQuat, 0, 0, -1, _fwd);
@@ -80,7 +78,6 @@ export function buildCockpitTelemetry(snapshot: StateSnapshot, meta: CockpitRend
     healthPct: Math.round(clamp(e.health, 0, 100)),
     locked: Boolean(meta.lockedTargetId),
     incomingMissile: meta.incomingMissile,
-    stallActive: meta.stallActive,
     warningCodes: meta.activeWarnings.map((w) => w.code),
   };
 }
@@ -94,7 +91,7 @@ interface AnnunciatorDef {
 const ANNUNCIATOR_LAMPS: readonly AnnunciatorDef[] = [
   { code: 'PULL_UP', short: 'PULL UP', urgent: true },
   { code: 'TERRAIN', short: 'TERRAIN', urgent: true },
-  { code: 'STALL', short: 'STALL', urgent: true },
+  { code: 'RWR_LOCK', short: 'TGT LCK', urgent: false },
   { code: 'OVER_G', short: 'OVER-G', urgent: true },
   { code: 'CRITICAL_HP', short: 'CRIT HP', urgent: true },
   { code: 'MISSILE', short: 'MISSILE', urgent: false },
@@ -511,7 +508,7 @@ export function drawCockpitOverlay(
     const row = Math.floor(i / cols);
     const lx = barX + col * (cellW + cellGap);
     const ly = gridY + row * (cellH + cellGap);
-    const lit = warnSet.has(lamp.code);
+    const lit = warnSet.has(lamp.code) || (lamp.code === 'RWR_LOCK' && tel.locked);
     if (lit) {
       const bright = !lamp.urgent || pulseOn;
       ctx.fillStyle = lamp.urgent

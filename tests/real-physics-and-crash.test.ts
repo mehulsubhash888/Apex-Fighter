@@ -3,7 +3,7 @@ import { FIXED_DT_SEC } from '../src/sim/constants';
 import { createInitialFighter, stepFighter6Dof } from '../src/sim/flight';
 import { SimulationWorld } from '../src/sim/world';
 
-describe('Real 6-DOF aerodynamics, stall, G-load, GPWS warnings, and crash physics', () => {
+describe('Arcade 6-DOF flight, G-load, GPWS warnings, and crash physics (stall removed)', () => {
   it('accelerates in a dive and bleeds energy/speed in a steep climb (gravity & induced drag)', () => {
     const climber = createInitialFighter('climb', 'local');
     const diver = createInitialFighter('dive', 'local');
@@ -25,12 +25,14 @@ describe('Real 6-DOF aerodynamics, stall, G-load, GPWS warnings, and crash physi
     expect(diveSpd).toBeGreaterThan(climbSpd + 45);
   });
 
-  it('triggers aerodynamic stall at low airspeed and Over-G/blackout during extreme pull', () => {
+  it('never stalls at low airspeed or steep climbs while preserving Over-G/blackout telemetry', () => {
     const slowJet = createInitialFighter('slow', 'local');
     slowJet.position.y = 900;
-    slowJet.velocity = { x: 0, y: 0, z: -60 }; // Below 78 m/s stall speed
-    stepFighter6Dof(slowJet, { seq: 1, pitch: 0.2, roll: 0, yaw: 0, throttle: 0.1, afterburner: false }, FIXED_DT_SEC, 0.6, () => 0);
-    expect(slowJet.stallActive).toBe(true);
+    slowJet.velocity = { x: 0, y: 0, z: -45 };
+    for (let i = 0; i < 60; i++) {
+      stepFighter6Dof(slowJet, { seq: i + 1, pitch: 0.85, roll: 0, yaw: 0, throttle: 0.1, afterburner: false }, FIXED_DT_SEC, 0.6, () => 0);
+      expect(slowJet.stallActive).toBe(false);
+    }
 
     const gJet = createInitialFighter('g', 'local');
     gJet.position.y = 1200;

@@ -179,7 +179,7 @@ export class SharedCameraRig {
       // Exact pilot-head attachment to aircraft unit quaternion: zero lag, 360° roll/inverted with no flips.
       renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
       quatRotateVec3Into(renderQT, 0, 1.56, -1.65, this.tmpUp);
-      const vib = extra.stallActive && extra.screenShake > 0 ? 0.08 : 0;
+      const vib = extra.screenShake > 0.35 ? 0.06 : 0;
       const sx = vib > 0 ? Math.sin(snapshot.simTimeSec * 52.7) * vib : 0;
       const sy = vib > 0 ? Math.cos(snapshot.simTimeSec * 61.1) * vib : 0;
       camWorldPos = [
@@ -252,7 +252,7 @@ export class SharedCameraRig {
         );
       }
       const abShake = player.vfx.afterburner && speedMps > 240 ? 0.055 : 0;
-      const buffet = extra.stallActive ? 0.24 : extra.screenShake > 0.45 ? 0.18 : abShake;
+      const buffet = extra.screenShake > 0.45 ? 0.18 : abShake;
       const bx = buffet > 0 ? Math.sin(snapshot.simTimeSec * 61.3) * buffet : 0;
       const by = buffet > 0 ? Math.cos(snapshot.simTimeSec * 73.7) * buffet : 0;
       camWorldPos = [desiredEye[0] + bx, desiredEye[1] + by, desiredEye[2]];

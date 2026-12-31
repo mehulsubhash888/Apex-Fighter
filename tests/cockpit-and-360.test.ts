@@ -11,7 +11,28 @@ import { FIXED_DT_SEC } from '../src/sim/constants';
 import { createInitialFighter, stepFighter6Dof } from '../src/sim/flight';
 import { SimulationWorld } from '../src/sim/world';
 
-describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings', () => {
+function headingDeg(q: { x: number; y: number; z: number; w: number }): number {
+  const fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
+  quatRotateVec3Into(q, 0, 0, -1, fwd);
+  return ((Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI + 360) % 360;
+}
+
+function bankDeg(q: { x: number; y: number; z: number; w: number }): number {
+  const right: MutableVec3 = { x: 1, y: 0, z: 0 };
+  const up: MutableVec3 = { x: 0, y: 1, z: 0 };
+  quatRotateVec3Into(q, 1, 0, 0, right);
+  quatRotateVec3Into(q, 0, 1, 0, up);
+  return (Math.atan2(-right.y, up.y) * 180) / Math.PI;
+}
+
+function signedHeadingDelta(from: number, to: number): number {
+  let d = (to - from) % 360;
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  return d;
+}
+
+describe('Arcade default controls, wing leveling, stall removal, cockpit, and optional manual 360°', () => {
   it('cycles Chase -> Cockpit -> Front -> Lock -> Chase cleanly and preserves labels', () => {
     expect(nextGameplayCameraMode('chase')).toBe('cockpit');
     expect(nextGameplayCameraMode('cockpit')).toBe('front');
@@ -23,7 +44,7 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
     expect(getCameraModeLabel('target')).toBe('LOCK');
   });
 
-  it('defaults flightAssist to manual, persists auto-level toggle, and ignores unwanted auto-leveling', () => {
+  it('defaults flightAssist to auto-level, migrates old v1 manual saves, and persists v2 manual choice', () => {
     const mem = new Map<string, string>();
     const storage = createSafeStorage({
       get length() { return mem.size; },
@@ -33,69 +54,52 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
       setItem: (k, v) => { mem.set(k, v); },
       removeItem: (k) => { mem.delete(k); },
     });
-    expect(loadGameSettings(storage, 'desktop', 'cinema', false).flightAssist).toBe('manual');
-    saveGameSetting(storage, 'flightAssist', 'auto-level');
-    expect(mem.get(SETTINGS_KEYS.flightAssist)).toBe('auto-level');
+    // Simulate legacy v1 save from the temporary manual-default builds:
+    mem.set('apex_flight_assist_v1', 'manual');
+    expect(SETTINGS_KEYS.flightAssist).toBe('apex_flight_assist_v2');
     expect(loadGameSettings(storage, 'desktop', 'cinema', false).flightAssist).toBe('auto-level');
 
-    // Manual pitch climb retention: pitch up, then release — jet must hold climb angle instead of leveling.
-    const pitchJet = createInitialFighter('manual-pitch', 'local');
-    const fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
-    for (let i = 0; i < 24; i++) {
-      stepFighter6Dof(pitchJet, { seq: i + 1, pitch: 0.7, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
-    }
-    quatRotateVec3Into(pitchJet.orientation, 0, 0, -1, fwd);
-    const pitchAtReleaseDeg = (Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI;
-    expect(pitchAtReleaseDeg).toBeGreaterThan(18);
-
-    // Release input (simulate releasing keyboard or floating touch stick): pitch retained!
-    const stick = new VirtualFlightStick(0.12);
-    stick.begin(1, 100, 300, 100, 300, 50);
-    stick.move(1, 100, 260);
-    expect(stick.y).toBeLessThan(-0.5);
-    stick.end(1);
-    expect(stick.x).toBe(0);
-    expect(stick.y).toBe(0);
-
-    // Wait 0.45s for angular damping to settle pitch momentum, then snapshot retained climb attitude!
-    for (let i = 0; i < 27; i++) {
-      stepFighter6Dof(pitchJet, { seq: 30 + i, pitch: stick.y, roll: stick.x, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
-    }
-    quatRotateVec3Into(pitchJet.orientation, 0, 0, -1, fwd);
-    const pitchSettledDeg = (Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI;
-    expect(pitchSettledDeg).toBeGreaterThan(20);
-
-    // Hold zero input for another full second: jet MUST retain its climb attitude without leveling toward 0°!
-    for (let i = 0; i < 60; i++) {
-      stepFighter6Dof(pitchJet, { seq: 60 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
-    }
-    quatRotateVec3Into(pitchJet.orientation, 0, 0, -1, fwd);
-    const pitchAfterReleaseDeg = (Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI;
-    expect(Math.abs(pitchAfterReleaseDeg - pitchSettledDeg)).toBeLessThan(2.0);
-
-    // Manual bank retention: roll right past 45°, release — wings MUST stay banked, never auto-level!
-    const bankJet = createInitialFighter('manual-bank', 'local');
-    const right: MutableVec3 = { x: 1, y: 0, z: 0 };
-    const up: MutableVec3 = { x: 0, y: 1, z: 0 };
-    for (let i = 0; i < 28; i++) {
-      stepFighter6Dof(bankJet, { seq: i + 1, pitch: 0, roll: 0.85, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
-    }
-    quatRotateVec3Into(bankJet.orientation, 1, 0, 0, right);
-    quatRotateVec3Into(bankJet.orientation, 0, 1, 0, up);
-    const bankAtReleaseDeg = (Math.atan2(-right.y, up.y) * 180) / Math.PI;
-    expect(Math.abs(bankAtReleaseDeg)).toBeGreaterThan(42);
-
-    for (let i = 0; i < 75; i++) {
-      stepFighter6Dof(bankJet, { seq: 40 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
-    }
-    quatRotateVec3Into(bankJet.orientation, 1, 0, 0, right);
-    quatRotateVec3Into(bankJet.orientation, 0, 1, 0, up);
-    const bankAfterReleaseDeg = (Math.atan2(-right.y, up.y) * 180) / Math.PI;
-    expect(Math.abs(bankAfterReleaseDeg)).toBeGreaterThan(36);
+    // Explicitly toggling to optional manual under v2 persists properly.
+    saveGameSetting(storage, 'flightAssist', 'manual');
+    expect(mem.get(SETTINGS_KEYS.flightAssist)).toBe('manual');
+    expect(loadGameSettings(storage, 'desktop', 'cinema', false).flightAssist).toBe('manual');
   });
 
-  it('completes unrestricted 360° vertical loops, full rolls, and inverted flight with unit quaternions', () => {
-    // Full vertical loop (pitch crosses +90°, reaches inverted up.y < -0.8, returns upright!)
+  it('banks gently on default arcade turns, levels wings on release, and holds new heading with zero residual turn', () => {
+    const testArcadeDir = (sideDir: number) => {
+      const jet = createInitialFighter(`arc-${sideDir}`, 'local');
+      jet.position.y = 500;
+      const startHdg = headingDeg(jet.orientation);
+      // Turn right (sideDir=-1) or left (sideDir=+1) for 1.0 s (no Q/E!)
+      for (let i = 0; i < 60; i++) {
+        stepFighter6Dof(jet, { seq: i + 1, pitch: 0, roll: -sideDir, yaw: sideDir, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
+      }
+      const turnBank = bankDeg(jet.orientation);
+      const turnHdg = headingDeg(jet.orientation);
+      expect(Math.abs(turnBank)).toBeGreaterThan(25);
+      expect(Math.abs(turnBank)).toBeLessThanOrEqual(41); // Gentle bank cap, NEVER rolls upside down!
+      expect(sideDir > 0 ? signedHeadingDelta(startHdg, turnHdg) : -signedHeadingDelta(startHdg, turnHdg)).toBeLessThan(-40);
+
+      // Release steering (also simulate virtual stick release): wings level smoothly to ~0° and heading STAYS put!
+      const stick = new VirtualFlightStick(0.12);
+      stick.begin(1, 100, 300, 100, 300, 50);
+      stick.move(1, 100 + (sideDir > 0 ? -40 : 40), 300);
+      stick.end(1);
+      expect(stick.x).toBe(0);
+      for (let i = 0; i < 120; i++) {
+        stepFighter6Dof(jet, { seq: 100 + i, pitch: 0, roll: stick.x, yaw: stick.x, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
+      }
+      const postBank = bankDeg(jet.orientation);
+      const postHdg = headingDeg(jet.orientation);
+      expect(Math.abs(postBank)).toBeLessThan(1.5);
+      expect(Math.abs(signedHeadingDelta(turnHdg, postHdg))).toBeLessThan(1.5); // Zero residual turn or drift back!
+      expect(jet.stallActive).toBe(false);
+    };
+    testArcadeDir(-1); // Right
+    testArcadeDir(1);  // Left
+  });
+
+  it('keeps optional manual 360° loops, full rolls, and zero-dive alternating turns working when explicitly enabled', () => {
     const loopJet = createInitialFighter('loop-360', 'local');
     loopJet.position.y = 1400;
     loopJet.velocity = { x: 0, y: 0, z: -320 };
@@ -103,109 +107,42 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
     let returnedUpright = false;
     const up: MutableVec3 = { x: 0, y: 1, z: 0 };
     for (let i = 0; i < 360; i++) {
-      stepFighter6Dof(loopJet, { seq: i + 1, pitch: 1, roll: 0, yaw: 0, throttle: 1, afterburner: true }, FIXED_DT_SEC, 0.4, () => 0);
-      const q = loopJet.orientation;
-      expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 3);
-      quatRotateVec3Into(q, 0, 1, 0, up);
+      stepFighter6Dof(loopJet, { seq: i + 1, pitch: 1, roll: 0, yaw: 0, throttle: 1, afterburner: true }, FIXED_DT_SEC, 0.4, () => 0, undefined, { autoLevelRoll: false });
+      expect(Math.hypot(loopJet.orientation.x, loopJet.orientation.y, loopJet.orientation.z, loopJet.orientation.w)).toBeCloseTo(1, 3);
+      quatRotateVec3Into(loopJet.orientation, 0, 1, 0, up);
       if (up.y < -0.8) sawInverted = true;
       if (sawInverted && up.y > 0.85) { returnedUpright = true; break; }
     }
     expect(sawInverted).toBe(true);
     expect(returnedUpright).toBe(true);
 
-    // Full 360° aileron roll
     const rollJet = createInitialFighter('roll-360', 'local');
     rollJet.position.y = 1200;
     let rollInverted = false;
     let rollRecovered = false;
     for (let i = 0; i < 240; i++) {
-      stepFighter6Dof(rollJet, { seq: i + 1, pitch: 0, roll: 1, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC, 0.4, () => 0);
-      const q = rollJet.orientation;
-      expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 3);
-      quatRotateVec3Into(q, 0, 1, 0, up);
+      stepFighter6Dof(rollJet, { seq: i + 1, pitch: 0, roll: 1, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC, 0.4, () => 0, undefined, { autoLevelRoll: false });
+      quatRotateVec3Into(rollJet.orientation, 0, 1, 0, up);
       if (up.y < -0.85) rollInverted = true;
       if (rollInverted && up.y > 0.85) { rollRecovered = true; break; }
     }
     expect(rollInverted).toBe(true);
     expect(rollRecovered).toBe(true);
-  });
 
-  it('turns heading and flight path cleanly on left/right input without requiring Q/E in manual mode', () => {
-    const runTurn = (sideDir: number) => {
-      const jet = createInitialFighter(`turn-${sideDir}`, 'local');
-      jet.position.y = 500;
-      const fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
-      const right: MutableVec3 = { x: 1, y: 0, z: 0 };
-      const up: MutableVec3 = { x: 0, y: 1, z: 0 };
-      const samples: Array<{ t: number; hdg: number; roll: number; x: number; y: number; vx: number }> = [];
-      for (let i = 0; i < 120; i++) {
-        // Matches exact arcade mapping restored in src/main.ts (yawCmd = sideDir, rollCmd = -sideDir, no Q/E!)
-        stepFighter6Dof(
-          jet,
-          { seq: i + 1, pitch: 0, roll: -sideDir, yaw: sideDir, throttle: 0.85, afterburner: true },
-          FIXED_DT_SEC,
-          0.4,
-          () => 0,
-        );
-        if (i === 17 || i === 35 || i === 59 || i === 89 || i === 119) {
-          quatRotateVec3Into(jet.orientation, 0, 0, -1, fwd);
-          quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
-          quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
-          samples.push({
-            t: Math.round(((i + 1) / 60) * 100) / 100,
-            hdg: Math.round((((Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI) + 360) % 360 * 10) / 10,
-            roll: Math.round(((Math.atan2(-right.y, up.y) * 180) / Math.PI) * 10) / 10,
-            x: Math.round(jet.position.x),
-            y: Math.round(jet.position.y),
-            vx: Math.round(jet.velocity.x),
-          });
-        }
-      }
-      return { jet, samples };
-    };
-
-    const leftTurn = runTurn(1);
-    const rightTurn = runTurn(-1);
-    // Left turn turns heading monotonically CCW (360° -> 250°), moves X strictly negative, VX negative, while rolling full 360°.
-    expect(leftTurn.samples[0]!.vx).toBeLessThan(-20);
-    expect(leftTurn.samples[1]!.x).toBeLessThan(-20);
-    expect(leftTurn.samples[2]!.x).toBeLessThan(leftTurn.samples[1]!.x - 40);
-    expect(leftTurn.samples[4]!.x).toBeLessThan(-250);
-    expect(leftTurn.samples[4]!.hdg).toBeLessThan(leftTurn.samples[3]!.hdg);
-    expect(leftTurn.samples[3]!.hdg).toBeLessThan(leftTurn.samples[2]!.hdg);
-    expect(leftTurn.samples[2]!.hdg).toBeLessThan(leftTurn.samples[1]!.hdg);
-    expect(leftTurn.samples[1]!.hdg).toBeLessThan(leftTurn.samples[0]!.hdg);
-    // Right turn is the exact symmetric CW mirror (0° -> 109°), moves X strictly positive, VX positive, while rolling full 360°.
-    expect(rightTurn.samples[0]!.vx).toBeGreaterThan(20);
-    expect(rightTurn.samples[1]!.x).toBeGreaterThan(20);
-    expect(rightTurn.samples[2]!.x).toBeGreaterThan(rightTurn.samples[1]!.x + 40);
-    expect(rightTurn.samples[4]!.x).toBeGreaterThan(250);
-    expect(rightTurn.samples[4]!.hdg).toBeGreaterThan(rightTurn.samples[3]!.hdg);
-    expect(rightTurn.samples[3]!.hdg).toBeGreaterThan(rightTurn.samples[2]!.hdg);
-    expect(rightTurn.samples[2]!.hdg).toBeGreaterThan(rightTurn.samples[1]!.hdg);
-    expect(rightTurn.samples[1]!.hdg).toBeGreaterThan(rightTurn.samples[0]!.hdg);
-
-    // Alternating left -> right -> left -> right reversals must NOT accumulate nose-down pitch kicks or dive!
+    // Alternating left -> right -> left -> right reversals stay level without diving!
     const altJet = createInitialFighter('turn-alt', 'local');
     altJet.position.y = 300;
     const altFwd: MutableVec3 = { x: 0, y: 0, z: -1 };
     for (let i = 0; i < 160; i++) {
-      const side = (Math.floor(i / 40) % 2 === 0) ? 1 : -1;
-      stepFighter6Dof(
-        altJet,
-        { seq: i + 1, pitch: 0, roll: -side, yaw: side, throttle: 0.85, afterburner: true },
-        FIXED_DT_SEC,
-        0.4,
-        () => 0,
-      );
+      const side = Math.floor(i / 40) % 2 === 0 ? 1 : -1;
+      stepFighter6Dof(altJet, { seq: i + 1, pitch: 0, roll: -side, yaw: side, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.4, () => 0, undefined, { autoLevelRoll: false });
     }
     quatRotateVec3Into(altJet.orientation, 0, 0, -1, altFwd);
-    const altPitchDeg = (Math.asin(Math.max(-1, Math.min(1, altFwd.y))) * 180) / Math.PI;
-    expect(Math.abs(altPitchDeg)).toBeLessThan(2.0);
+    expect(Math.abs((Math.asin(Math.max(-1, Math.min(1, altFwd.y))) * 180) / Math.PI)).toBeLessThan(2.0);
     expect(altJet.position.y).toBeGreaterThan(260);
   });
 
-  it('synchronizes live cockpit telemetry & warnings and clears warnings on reset/recovery', () => {
+  it('synchronizes live cockpit telemetry & warnings with zero stall warnings and clears warnings on reset', () => {
     const world = new SimulationWorld({
       id: 'cockpit-sync',
       seed: 101,
@@ -220,24 +157,24 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
       turbidity: 2.0,
       terrainHeightAt: () => 50,
     });
-    expect(world.flightAssist).toBe('manual');
+    expect(world.flightAssist).toBe('auto-level');
 
-    // Trigger stall, low fuel, critical damage, over-G, overspeed, incoming missile.
     world.player.health = 18;
     world.player.fuel = 12;
-    world.player.stallActive = true;
+    world.player.velocity = { x: 0, y: 0, z: -40 }; // Very low speed — must NOT stall!
     world.player.overGActive = true;
     world.player.gLoad = 9.5;
     world.player.overspeedActive = true;
     world.incomingWarning = true;
-    // Run one fixed step to populate activeWarnings from live state.
-    world.stepFixed({ seq: 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.9, afterburner: true }, FIXED_DT_SEC);
+    world.stepFixed({ seq: 1, pitch: 0.8, roll: 0, yaw: 0, throttle: 0.1, afterburner: false }, FIXED_DT_SEC);
+    expect(world.player.stallActive).toBe(false);
+    expect(world.activeWarnings.some((w) => (w.code as string) === 'STALL')).toBe(false);
+
     const snap = world.createSnapshot();
     const tel = buildCockpitTelemetry(snap, {
       aglMeters: world.player.aglMeters,
       gLoad: world.player.gLoad,
       fuel: world.player.fuel,
-      stallActive: world.player.stallActive,
       incomingMissile: world.incomingWarning,
       lockedTargetId: 'carrier-1',
       activeWarnings: world.activeWarnings,
@@ -252,21 +189,19 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
     expect(tel.warningCodes).toContain('CRITICAL_HP');
     expect(tel.warningCodes).toContain('BINGO_FUEL');
 
-    // Cockpit & Front cameras match exact player orientation quaternion with zero flip.
     const rig = new SharedCameraRig();
     const particles = new ParticlePool();
     const cockpitCam = rig.update(snap.entities[0]!, snap, 'cockpit', {
       gates: [], groundTargets: [], tracers: [], particles, cameraMode: 'cockpit',
-      screenShake: 0, liveryIndex: 0, lockedTargetPos: null, stallActive: false, crashPos: null, crashTimerSec: 0,
+      screenShake: 0, liveryIndex: 0, lockedTargetPos: null, crashPos: null, crashTimerSec: 0,
     });
     const frontCam = rig.update(snap.entities[0]!, snap, 'front', {
       gates: [], groundTargets: [], tracers: [], particles, cameraMode: 'front',
-      screenShake: 0, liveryIndex: 0, lockedTargetPos: null, stallActive: false, crashPos: null, crashTimerSec: 0,
+      screenShake: 0, liveryIndex: 0, lockedTargetPos: null, crashPos: null, crashTimerSec: 0,
     });
     expect(cockpitCam.renderQuat).toEqual(snap.entities[0]!.orientationQuat);
     expect(frontCam.renderQuat).toEqual(snap.entities[0]!.orientationQuat);
 
-    // Resetting player clears stale warnings immediately.
     world.resetPlayer();
     expect(world.activeWarnings).toHaveLength(0);
     expect(world.incomingWarning).toBe(false);

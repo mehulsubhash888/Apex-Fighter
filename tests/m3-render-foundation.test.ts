@@ -101,7 +101,6 @@ describe('M3.1 shared render foundation, GL clip-space matrices, and texture cac
         screenShake: 0,
         liveryIndex: 0,
         lockedTargetPos: [0, 90, -200],
-        stallActive: false,
         crashPos: [0, 90, 0],
         crashTimerSec: 1.0,
       });

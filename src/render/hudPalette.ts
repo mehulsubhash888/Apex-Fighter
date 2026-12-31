@@ -53,19 +53,12 @@ export const HUD_RING_PALETTE = {
     pattern: 'double-ring-bracketed',
     meaning: 'Aircraft gun aim reticle (target locked)',
   } satisfies RingStyleToken,
-  /** Velocity vector / Flight Path Marker (normal): solid Purple winged circle (-o-). */
+  /** Velocity vector / Flight Path Marker: solid Purple winged circle (-o-). */
   fpmNormal: {
     hex: '#c084fc',
     rgbLinear: [0.72, 0.44, 0.98],
     pattern: 'winged-circle-solid',
     meaning: 'True velocity / flight path vector',
-  } satisfies RingStyleToken,
-  /** Velocity vector / Flight Path Marker (stall): Red dashed winged circle with inner X. */
-  fpmStall: {
-    hex: '#ff3b30',
-    rgbLinear: [1.0, 0.18, 0.14],
-    pattern: 'winged-circle-dashed-x',
-    meaning: 'Stall warning flight path vector',
   } satisfies RingStyleToken,
   /** Hostile unlocked target marker: Signal Red 4-corner brackets. */
   targetHostile: {

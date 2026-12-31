@@ -350,3 +350,23 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
   - `hud_rings_qa.mjs` (muted Edge, visually inspected across coastal runway, snow mountains, storm highlands, sunlit water, bright sky/sun stall, Cockpit/Chase/Front): **WebGPU `1280×720` `cinema`** (`errors: 0, pageErrors: 0`) & **WebGL2 `800×450` `portal-fast` touch** (`errors: 0, pageErrors: 0`).
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware testing remains pending.
+
+---
+
+## Restore Original Arcade Controls & Remove Airflow/Stall Gameplay System
+- **Restored comfortable arcade defaults (`src/sim/flight.ts`, `src/sim/world.ts`, `src/meta/settings.ts`, `index.html`, `src/main.ts`):**
+  - Switched default `flightAssist` back to `'auto-level'` (`autoLevelRoll: true` default in `stepFighter6Dof`) and bumped `SETTINGS_KEYS.flightAssist` from `'apex_flight_assist_v1'` → `'apex_flight_assist_v2'` so legacy `v1` `'manual'` saves migrate cleanly back to comfortable arcade controls without losing any other saved preference.
+  - Restored gentle `±38°` arcade bank cap, smooth automatic wing leveling on release, exact world-`+Y` heading integration via quaternion left-multiply (zero residual turning during wing leveling, zero drift back or circling), and consistent steering responsiveness across playable speeds.
+  - Kept `A`/`D`, Arrow keys, horizontal floating/fixed mobile joystick steering, `W`/`S` climb/dive, optional `Q`/`E` rudder trim, and optional **Settings → `FLIGHT ASSIST: MANUAL`** 360° mode working.
+- **Removed player-facing airflow/stall system (`src/sim/flight.ts`, `src/sim/world.ts`, `src/sim/worldEvents.ts`, `src/sim/careerCatalog.ts`, `src/audio/jetAudio.ts`, `src/render/hudPalette.ts`, `src/render/cockpitOverlay.ts`, `src/render/fallbackHud.ts`, `src/render/renderTypes.ts`, `src/render/sceneData.ts`, `src/main.ts`):**
+  - Disabled stall triggering (`stallActive = false` always), stall nose/wing drops, post-stall lift collapse, stall separation drag, loose velocity alignment, stick-shaker/voice/beep `'STALL'` warnings, camera stall buffet, red dashed stall FPM, `'STALL'` `WarningCode`, and career catalog `"stall awareness"` text.
+  - Replaced Cockpit's `'STALL'` annunciator lamp with live amber **`TGT LCK`** target-lock lamp while keeping cosmetic engine/wing trails, vapor cone, clouds, terrain collisions, altitude limits, GPWS `PULL UP`/`TERRAIN`, `OVER-G`, and mission logic intact.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (**`28/28` files, `122/122` tests**; updated `tests/real-physics-and-crash.test.ts`, `tests/cockpit-and-360.test.ts`, `tests/hud-palette.test.ts`, `tests/m3-render-foundation.test.ts`).
+  - `npm run package:portals` (`standalone/poki/crazygames` `604.4–604.5 KiB` zip, `82` modules, `0` leaks) & `npm run package:test-unlock` (`605.5 KiB` zip).
+  - `arcade_controls_qa.mjs` (muted Edge, 3 continuous `.mp4` videos + stall-free Cockpit screenshot visually inspected, **`0` console/page errors**):
+    - Legacy `apex_flight_assist_v1 = 'manual'` migrated cleanly to `'auto-level'`.
+    - Desktop WebGPU (`1280×720`): `KeyD` `+58.9° / +39° → 60.2° / 0°`, `KeyA` `-58.9° / -39° → 301.1° / 0.1°`, `ArrowRight` `+44.9° / +40.3° → 44.8° / -0.1°`, `ArrowLeft` `-43.6° / -40.3° → 316.5° / 0.1°`, alternating `A→D→A→D` level at `277–287 m` (`pitch 0.0°`), `86.1°` slow climb `sawStallFlag: false` (+`23.8°` turn works immediately), pause+blur+resume `0°` drift.
+    - Mobile WebGL2 (`800×450` touch): floating gentle right `+8.9° / +8.3° → 9.2° / 0°`, floating right/left `+37.9° / -35.9° → 0°`, fixed right/left `+48.7° / -47.4° → 0°` — **`0.0°` heading drift after settle across all 9 turn tests!**
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware testing remains pending.

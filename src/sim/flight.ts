@@ -108,9 +108,9 @@ export function stepAfterburnerControl(
 }
 
 export interface FlightStepOptions {
-  /** Enable real aerodynamic stall, gravity bleed, and G-load simulation (default true). */
+  /** Enable real aerodynamic energy bleed and G-load telemetry (default true). */
   readonly realAero?: boolean | undefined;
-  /** When true, aircraft keeps optional fly-by-wire auto-level assist; default false = pure manual 360° attitude. */
+  /** When true (default), arcade fly-by-wire banks gently and auto-levels wings cleanly on release. */
   readonly autoLevelRoll?: boolean | undefined;
   /** Optional ocean surface level used to calculate true radar altitude (AGL). */
   readonly waterLevelMeters?: number | null | undefined;
@@ -215,7 +215,7 @@ export function stepFighter6Dof(
 ): void {
   if (!state.alive) return;
   const dt = clamp(dtRaw, 1e-5, MAX_FIXED_DT_SEC);
-  const autoLevel = options?.autoLevelRoll ?? false;
+  const autoLevel = options?.autoLevelRoll ?? true;
   const engineMult = options?.engineMult ?? 1.0;
   const turnMult = options?.turnMult ?? 1.0;
 
@@ -232,10 +232,10 @@ export function stepFighter6Dof(
     state.fuel = clamp(state.fuel - burnRate * dt, 0, 100);
   }
 
-  // Attitude control authority scales smoothly with dynamic airspeed (mushy near stall, G-limited supersonic!).
+  // Consistent, predictable arcade steering responsiveness across normal playable speeds (no low-speed lockout).
   const speedPre = Math.max(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 1);
-  const controlAuthority = clamp(speedPre / 135, 0.30, 1.05) * turnMult;
-  const cornerLimiter = clamp(250 / Math.max(speedPre, 1), 0.50, 1.0);
+  const controlAuthority = (autoLevel ? 0.96 : clamp(speedPre / 110, 0.80, 1.02)) * turnMult;
+  const cornerLimiter = autoLevel ? 0.92 : clamp(250 / Math.max(speedPre, 1), 0.72, 1.0);
 
   quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
   quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);
@@ -247,42 +247,33 @@ export function stepFighter6Dof(
   let worldYawRateRadPerSec = 0;
 
   if (autoLevel) {
-    // Arcade mode:
-    // 1. Bank ONLY up to ±38° while steering left/right — NEVER barrel roll upside down!
-    // 2. Smoothly snap wings straight back to 0° level the moment steering is released!
-    // 3. Apply turn yaw around WORLD +Y so turning stays crisp & level instead of nosing down!
+    // Original comfortable arcade mode:
+    // 1. Bank smoothly up to ±38° while steering left/right — NEVER barrel roll upside down!
+    // 2. Smoothly level wings straight back to 0° when steering is released!
+    // 3. Apply turn yaw directly around WORLD +Y via quaternion left-multiply so heading holds exact
+    //    direction after release with zero residual turning during the wing-leveling animation.
     const currentBankRad = Math.atan2(-_rightWorld.y, Math.max(0.05, _upWorld.y));
     const desiredBankRad = rollCmd * ARCADE_MAX_BANK_RAD;
     const bankErr = desiredBankRad - currentBankRad;
     targetWz = clamp(-bankErr * 7.2, -2.9, 2.9);
 
-    // Gently return nose toward level flight when pitch controls are released (if not stalling).
-    if (Math.abs(pitchCmd) < 0.02 && !state.stallActive && Math.abs(_forwardWorld.y) < 0.55) {
+    // Gently return nose toward level flight when pitch controls are released.
+    if (Math.abs(pitchCmd) < 0.02 && Math.abs(_forwardWorld.y) < 0.55) {
       const pitchAngle = Math.asin(clamp(_forwardWorld.y, -1, 1));
       targetWx += clamp(-pitchAngle * 0.85, -0.35, 0.35);
     }
 
-    const turnRateRadPerSec = (yawCmd * 1.15 - rollCmd * 0.25) * controlAuthority;
-    quatRotateVec3InverseInto(state.orientation, 0, 1, 0, _worldUpBody);
-    targetWx += _worldUpBody.x * turnRateRadPerSec;
-    targetWy = _worldUpBody.y * turnRateRadPerSec;
-    targetWz += _worldUpBody.z * turnRateRadPerSec;
+    worldYawRateRadPerSec = (yawCmd * 1.15 - rollCmd * 0.25) * controlAuthority;
   } else {
-    // Manual 360° attitude control: direct body pitch & full-360° roll (no bank clamp, no auto-leveling).
-    // Apply world +Y heading turn via exact quaternion left-multiplication (not damped body Wx/Wy/Wz) so
-    // alternating left/right turns never accumulate lagged nose-down pitch kicks or bogus negative-G spikes!
+    // Optional advanced/manual 360° attitude mode (selectable in Settings).
     targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
     const uprightFactor = clamp(_upWorld.y, 0, 1);
     const bankYaw = Math.abs(yawCmd) < 0.02 ? clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor : 0;
     worldYawRateRadPerSec = yawCmd * 1.15 * controlAuthority + bankYaw;
   }
 
-  // Post-stall nose-drop & slight wing-drop when airflow separates!
-  if (state.stallActive) {
-    const dropDir = _rightWorld.y >= 0 ? 1 : -1;
-    targetWx -= 0.78;
-    targetWz += dropDir * (autoLevel ? 0.32 : 0.62);
-  }
+  // Airflow/stall gameplay removed: zero stall-induced nose drops, wing drops, or lockouts.
+  state.stallActive = false;
 
   const blend = 1 - Math.exp(-(spec.angularDamping + 2.8) * dt);
   state.angularVelocity.x += (targetWx - state.angularVelocity.x) * blend;
@@ -345,34 +336,20 @@ export function stepFighter6Dof(
   const aoaRad = clamp(Math.atan2(-_velBody.y, fwdSpeed), -0.85, 0.85);
   const absAoa = Math.abs(aoaRad);
 
-  // Real dynamic pressure & wing lift/drag coefficients.
+  // Dynamic pressure & smooth arcade lift/drag (airflow/stall system removed for predictable arcade flight!).
   const qDyn = 0.5 * atmo.densityKgPerM3 * speed * speed;
-  const speedRatio = Math.sqrt(Math.max(0.1, atmo.densityKgPerM3 / SEA_LEVEL_AIR_DENSITY));
-  const eas = speed * speedRatio; // Equivalent Airspeed (m/s)
+  state.stallActive = false;
 
-  // Stall occurs if AoA exceeds critical angle OR airspeed drops below turn-G adjusted stall speed.
-  const loadFactorAbs = Math.max(1, Math.abs(state.gLoad));
-  const turnStallSpeed = spec.stallSpeedSeaLevelMps * Math.sqrt(clamp(loadFactorAbs, 1, 5));
-  const isStalling = state.kind === 'jet' && (absAoa > spec.criticalAoaRad || eas < turnStallSpeed);
-  state.stallActive = isStalling;
-
-  // Lift coefficient C_L: linear rise up to critical AoA, then smooth post-stall collapse!
-  let cL = spec.liftSlopePerRad * aoaRad;
-  if (absAoa > spec.criticalAoaRad) {
-    const excess = clamp((absAoa - spec.criticalAoaRad) / 0.35, 0, 1);
-    cL = Math.sign(aoaRad) * (spec.liftSlopePerRad * spec.criticalAoaRad * (1 - 0.62 * excess));
-  }
-  // Baseline trim lift resists gravity gently when upright so manual pitch holds straight without unwanted drift.
-  // Scales down smoothly near vertical/inverted so full 360° loops & inverted flight stay clean and predictable.
+  const cL = clamp(spec.liftSlopePerRad * aoaRad, -1.6, 1.6);
+  // Baseline trim lift resists gravity gently when upright so cruising feels silky straight.
   const trimCl = clamp((spec.massKg * GRAVITY_MPS2) / Math.max(qDyn * spec.wingAreaM2, 1), 0, 1.35);
-  const totalCl = clamp(cL + (isStalling ? trimCl * 0.35 : trimCl * Math.max(0, _upWorld.y)), -1.8, 2.2);
+  const totalCl = clamp(cL + trimCl * Math.max(0, _upWorld.y), -1.8, 2.2);
 
-  // Induced Drag (Oswald efficiency!) + Parasitic Drag + Transonic Wave Drag + Stall Separation Drag!
+  // Induced Drag + Parasitic Drag + subtle Transonic Wave Drag (no stall separation drag spike!).
   const cDi = (totalCl * totalCl) / Math.max(Math.PI * spec.aspectRatio * spec.oswaldEfficiency, 0.5);
   const waveBand = smoothstep(0.88, 1.02, mach) * (1 - smoothstep(1.06, 1.45, mach));
   const cDWave = waveBand * 0.045;
-  const cDStall = isStalling ? 0.16 : 0;
-  const cD = spec.baseDragCoeff + cDi + cDWave + cDStall;
+  const cD = spec.baseDragCoeff + cDi + cDWave;
 
   // True aerodynamic forces (Newtons) in world frame.
   const liftMag = qDyn * spec.wingAreaM2 * totalCl;
@@ -417,21 +394,19 @@ export function stepFighter6Dof(
     _liftDirWorld.x = _upWorld.x; _liftDirWorld.y = _upWorld.y; _liftDirWorld.z = _upWorld.z;
   }
 
-  // World net force = Thrust + Lift + Drag + Gravity!
-  const effectiveLift = isStalling ? liftMag * 0.42 : liftMag;
-  _forceWorld.x = _forwardWorld.x * thrustN + _liftDirWorld.x * effectiveLift - vxN * dragMag;
-  _forceWorld.y = _forwardWorld.y * thrustN + _liftDirWorld.y * effectiveLift - vyN * dragMag - spec.massKg * GRAVITY_MPS2;
-  _forceWorld.z = _forwardWorld.z * thrustN + _liftDirWorld.z * effectiveLift - vzN * dragMag;
+  // World net force = Thrust + Lift + Drag + Gravity (no stall lift collapse!).
+  _forceWorld.x = _forwardWorld.x * thrustN + _liftDirWorld.x * liftMag - vxN * dragMag;
+  _forceWorld.y = _forwardWorld.y * thrustN + _liftDirWorld.y * liftMag - vyN * dragMag - spec.massKg * GRAVITY_MPS2;
+  _forceWorld.z = _forwardWorld.z * thrustN + _liftDirWorld.z * liftMag - vzN * dragMag;
 
   const invMass = 1 / Math.max(spec.massKg, 1);
   state.velocity.x += _forceWorld.x * invMass * dt;
   state.velocity.y += _forceWorld.y * invMass * dt;
   state.velocity.z += _forceWorld.z * invMass * dt;
 
-  // Responsive FBW velocity alignment (normal turns hold realistic 6-16 deg AoA; loose during stall!).
+  // Responsive predictable velocity alignment at all playable speeds (never drifts loose!).
   const curSpeed = clamp(vec3Length(state.velocity.x, state.velocity.y, state.velocity.z), 12, spec.maxSpeedMps);
-  const alignRate = isStalling ? 0.65 : 6.2;
-  const align = 1 - Math.exp(-alignRate * dt);
+  const align = 1 - Math.exp(-7.4 * dt);
   state.velocity.x += (_forwardWorld.x * curSpeed - state.velocity.x) * align;
   state.velocity.y += (_forwardWorld.y * curSpeed - state.velocity.y) * align;
   state.velocity.z += (_forwardWorld.z * curSpeed - state.velocity.z) * align;

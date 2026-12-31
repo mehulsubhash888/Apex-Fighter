@@ -149,7 +149,7 @@ export class SimulationWorld {
   public mode: SimulationMode;
   public shardId: string | null;
   public controlScheme: ControlScheme = 'arcade';
-  public flightAssist: FlightAssistMode = 'manual';
+  public flightAssist: FlightAssistMode = 'auto-level';
   public readonly terrainRevision: number;
   public readonly wfcRevision: number;
   public readonly player: MutableEntityState;
@@ -2063,7 +2063,6 @@ export class SimulationWorld {
     const warnings: ActiveWarning[] = [];
     if (this.pullUpWarning) warnings.push({ code: 'PULL_UP', label: 'PULL UP', priority: 1 });
     if (forwardTerrainHit && !this.pullUpWarning) warnings.push({ code: 'TERRAIN', label: 'TERRAIN', priority: 1 });
-    if (this.player.stallActive) warnings.push({ code: 'STALL', label: 'STALL', priority: 1 });
     if (this.player.overGActive) warnings.push({ code: 'OVER_G', label: `OVER-G (${this.player.gLoad.toFixed(1)}G)`, priority: 1 });
     if (this.player.health <= 25) warnings.push({ code: 'CRITICAL_HP', label: 'CRITICAL DAMAGE', priority: 1 });
     if (this.incomingWarning) warnings.push({ code: 'MISSILE', label: 'MISSILE — FLARES [X]', priority: 2 });

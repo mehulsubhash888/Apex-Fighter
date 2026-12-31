@@ -41,7 +41,6 @@ export interface RenderFrameExtra {
   readonly liveryIndex: number;
   readonly aircraftIndex?: number | undefined;
   readonly lockedTargetPos: Vec3Tuple | null;
-  readonly stallActive: boolean;
   readonly crashPos: Vec3Tuple | null;
   readonly crashTimerSec: number;
   readonly ammoMissiles?: number | undefined;

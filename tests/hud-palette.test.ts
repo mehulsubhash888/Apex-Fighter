@@ -30,17 +30,15 @@ describe('Colorblind-safe HUD and 3D gate ring palette', () => {
       HUD_RING_PALETTE.gunPipIdle.pattern,
       HUD_RING_PALETTE.gunPipLocked.pattern,
       HUD_RING_PALETTE.fpmNormal.pattern,
-      HUD_RING_PALETTE.fpmStall.pattern,
       HUD_RING_PALETTE.targetHostile.pattern,
       HUD_RING_PALETTE.targetLocked.pattern,
     ]);
-    expect(patterns.size).toBe(9);
+    expect(patterns.size).toBe(8);
   });
 
-  it('distinguishes Gun Aim Pip, Flight Path Marker, and Stall states sharply', () => {
+  it('distinguishes Gun Aim Pip and Flight Path Marker sharply', () => {
     expect(rgbDist(HUD_RING_PALETTE.gunPipIdle.rgbLinear, HUD_RING_PALETTE.fpmNormal.rgbLinear)).toBeGreaterThan(0.65);
     expect(rgbDist(HUD_RING_PALETTE.gunPipIdle.rgbLinear, HUD_RING_PALETTE.gunPipLocked.rgbLinear)).toBeGreaterThan(1.0);
-    expect(rgbDist(HUD_RING_PALETTE.fpmNormal.rgbLinear, HUD_RING_PALETTE.fpmStall.rgbLinear)).toBeGreaterThan(0.85);
   });
 
   it('packs exact Amber (next), Cyan (upcoming), and Purple (cleared) RGBs in packFleetAndGates', () => {

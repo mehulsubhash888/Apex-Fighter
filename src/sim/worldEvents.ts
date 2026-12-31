@@ -29,7 +29,6 @@ export type CrashReason =
 export type WarningCode =
   | 'PULL_UP'
   | 'TERRAIN'
-  | 'STALL'
   | 'OVER_G'
   | 'CRITICAL_HP'
   | 'MISSILE'

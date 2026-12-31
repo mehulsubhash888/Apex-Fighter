@@ -766,18 +766,16 @@ async function boot(): Promise<void> {
         active.world.flightAssist = mode;
         updateSortieUi();
       },
-      setTestWarningState: (opts: { health?: number; fuel?: number; stall?: boolean; overG?: boolean; incoming?: boolean; pullUp?: boolean; overspeed?: boolean }) => {
+      setTestWarningState: (opts: { health?: number; fuel?: number; overG?: boolean; incoming?: boolean; pullUp?: boolean; overspeed?: boolean }) => {
         const w = active.world;
         if (opts.health !== undefined) w.player.health = opts.health;
         if (opts.fuel !== undefined) w.player.fuel = opts.fuel;
-        if (opts.stall !== undefined) w.player.stallActive = opts.stall;
         if (opts.overG !== undefined) { w.player.overGActive = opts.overG; w.player.gLoad = opts.overG ? 9.6 : 1.0; }
         if (opts.incoming !== undefined) w.incomingWarning = opts.incoming;
         if (opts.pullUp !== undefined) w.pullUpWarning = opts.pullUp;
         if (opts.overspeed !== undefined) w.player.overspeedActive = opts.overspeed;
         const built: typeof w.activeWarnings = [];
         if (w.pullUpWarning) built.push({ code: 'PULL_UP', label: 'PULL UP', priority: 1 });
-        if (w.player.stallActive) built.push({ code: 'STALL', label: 'STALL', priority: 1 });
         if (w.player.overGActive) built.push({ code: 'OVER_G', label: `OVER-G (${w.player.gLoad.toFixed(1)}G)`, priority: 1 });
         if (w.player.health <= 25) built.push({ code: 'CRITICAL_HP', label: 'CRITICAL DAMAGE', priority: 1 });
         if (w.incomingWarning) built.push({ code: 'MISSILE', label: 'MISSILE — FLARES [X]', priority: 2 });
@@ -829,7 +827,6 @@ async function boot(): Promise<void> {
           warnings: {
             pullUp: w.pullUpWarning,
             terrain: w.player.aglMeters < 160 && w.player.position.y > 0,
-            stall: w.player.stallActive,
             overG: w.player.overGActive,
             criticalHp: w.player.health <= 25,
             incoming: w.incomingWarning,
@@ -1055,7 +1052,7 @@ async function boot(): Promise<void> {
       titleCtrlBtn.classList.toggle('active', isSim);
     }
     if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM' : 'CONTROLS: ARCADE';
-    if (flightAssistBtn) flightAssistBtn.textContent = flightAssist === 'auto-level' ? 'FLIGHT ASSIST: AUTO-LEVEL' : 'FLIGHT ASSIST: MANUAL';
+    if (flightAssistBtn) flightAssistBtn.textContent = flightAssist === 'manual' ? 'FLIGHT ASSIST: MANUAL' : 'FLIGHT ASSIST: AUTO-LEVEL';
     if (titleAutoAccelBtn) {
       titleAutoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
       titleAutoAccelBtn.classList.toggle('active', autoAccel);
@@ -1655,7 +1652,7 @@ async function boot(): Promise<void> {
     keys.clear();
     releaseAllTouchControls();
     platform.gameplayStop();
-    audio.update(0, false, 0, null, 0.016, false);
+    audio.update(0, false, 0, null, 0.016);
     closeMpDevNotice();
     hudChrome?.classList.add('hidden');
     skipDepartureBtn?.classList.add('hidden');
@@ -2709,7 +2706,6 @@ async function boot(): Promise<void> {
         playerSnap.vfx.mach,
         world.player.alive && !world.missionComplete ? topWarn : null,
         clampedFrameDt,
-        world.player.alive && !world.missionComplete && world.player.stallActive,
       );
     }
 
@@ -2779,7 +2775,6 @@ async function boot(): Promise<void> {
           liveryIndex: hangar.liveryIndex,
           aircraftIndex: hangar.aircraftIndex,
           lockedTargetPos,
-          stallActive: world.player.alive && world.player.stallActive,
           crashPos: effCrashPos,
           crashTimerSec: effCrashTimer,
           ammoMissiles: world.ammoMissiles,
@@ -2834,7 +2829,6 @@ async function boot(): Promise<void> {
       gLoad: world.player.gLoad,
       fuel: world.player.fuel,
       aglMeters: world.player.aglMeters,
-      stallActive: world.player.stallActive,
       blackoutFactor: world.player.blackoutFactor,
       redoutFactor: world.player.redoutFactor,
       activeWarnings: world.activeWarnings,

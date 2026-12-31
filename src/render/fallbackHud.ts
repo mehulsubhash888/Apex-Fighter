@@ -49,7 +49,6 @@ export interface HudRenderMeta {
   readonly gLoad: number;
   readonly fuel: number;
   readonly aglMeters: number;
-  readonly stallActive: boolean;
   readonly blackoutFactor: number;
   readonly redoutFactor: number;
   readonly activeWarnings: readonly ActiveWarning[];
@@ -396,7 +395,6 @@ export function renderHudOverlay(
         aglMeters: meta.aglMeters,
         gLoad: meta.gLoad,
         fuel: meta.fuel,
-        stallActive: meta.stallActive,
         incomingMissile: meta.incomingMissile,
         lockedTargetId: meta.lockedTargetId,
         activeWarnings: meta.activeWarnings,
@@ -539,7 +537,7 @@ export function renderHudOverlay(
   }
 
   // Real Flight Path Marker (Velocity Vector `-o-`):
-  // Purple solid winged circle (normal) vs Red dashed winged circle + X (stall), with dark halo!
+  // Solid Purple winged circle with dark halo (stall dashed mode removed).
   const vMag = Math.max(speedMps, 1);
   const fpmWorld: Vec3Tuple = [
     entity.positionMeters[0] + (entity.velocityMps[0] / vMag) * 2000,
@@ -550,7 +548,6 @@ export function renderHudOverlay(
   if (fpmPt.visible) {
     ctx.save();
     const fr = 8 * dprScale;
-    const fpmCol = meta.stallActive ? HUD_RING_PALETTE.fpmStall.hex : hudPurple;
     const traceFpm = () => {
       ctx.beginPath();
       ctx.arc(fpmPt.x, fpmPt.y, fr, 0, Math.PI * 2);
@@ -559,11 +556,6 @@ export function renderHudOverlay(
       ctx.moveTo(fpmPt.x - fr * 2.25, fpmPt.y); ctx.lineTo(fpmPt.x - fr, fpmPt.y);
       ctx.moveTo(fpmPt.x + fr, fpmPt.y); ctx.lineTo(fpmPt.x + fr * 2.25, fpmPt.y);
       ctx.moveTo(fpmPt.x, fpmPt.y - fr); ctx.lineTo(fpmPt.x, fpmPt.y - fr * 1.95);
-      if (meta.stallActive) {
-        const xr = fr * 0.55;
-        ctx.moveTo(fpmPt.x - xr, fpmPt.y - xr); ctx.lineTo(fpmPt.x + xr, fpmPt.y + xr);
-        ctx.moveTo(fpmPt.x + xr, fpmPt.y - xr); ctx.lineTo(fpmPt.x - xr, fpmPt.y + xr);
-      }
       ctx.stroke();
     };
     ctx.lineCap = 'round';
@@ -571,11 +563,9 @@ export function renderHudOverlay(
     ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
     ctx.lineWidth = 4.0 * dprScale;
     traceFpm();
-    if (meta.stallActive) ctx.setLineDash([4 * dprScale, 3 * dprScale]);
-    ctx.strokeStyle = fpmCol;
+    ctx.strokeStyle = hudPurple;
     ctx.lineWidth = 2.0 * dprScale;
     traceFpm();
-    ctx.setLineDash([]);
     ctx.restore();
   }
 
