@@ -11,6 +11,8 @@ export interface TutorialOverlayInput {
   readonly stepId: TutorialStepId;
   readonly controls: Readonly<Record<string, TutorialControlRect>>;
   readonly inputMode?: 'keyboard' | 'touch' | undefined;
+  readonly touchStickMode?: 'floating' | 'fixed' | undefined;
+  readonly touchHandedness?: 'right' | 'left' | undefined;
   readonly dimmed?: boolean | undefined;
 }
 
@@ -217,7 +219,10 @@ function drawTutorialDimScrim(
       holes.push({ x: geom.speedPillX - 58, y: geom.speedPillY - 26, w: 116, h: 68, r: 10 });
       break;
     case 'steer':
-      if (overlay.inputMode === 'touch') pushRect(c['touch-stick'], 10, 99);
+      if (overlay.inputMode === 'touch') {
+        const isFloating = overlay.touchStickMode !== 'fixed';
+        pushRect(isFloating ? c['touch-stick-zone'] : c['touch-stick'], isFloating ? 4 : 10, isFloating ? 16 : 99);
+      }
       holes.push({ x: geom.cx - 165 * geom.dprScale, y: geom.cy - 44 * geom.dprScale, w: 330 * geom.dprScale, h: 162 * geom.dprScale, r: 22 });
       holes.push({ x: geom.altPillX - 56, y: geom.altPillY - 26, w: 112, h: 64, r: 10 });
       break;
@@ -281,6 +286,7 @@ export function drawTutorialCallouts(
     case 'throttle': {
       const boost = c['btn-boost'];
       const brake = c['btn-brake'];
+      const isLeftHand = overlay.touchHandedness === 'left';
       const boostLbl = isTouch ? 'HOLD · SPEED UP' : 'SPEED UP [SHIFT/+]';
       const brakeLbl = isTouch ? 'HOLD · SLOW DOWN' : 'SLOW DOWN [CTRL/−]';
       const rowMode = Boolean(boost && brake && Math.abs(rectCenterY(boost) - rectCenterY(brake)) < 18);
@@ -288,14 +294,16 @@ export function drawTutorialCallouts(
         drawCallout(
           ctx, placed,
           rectCenterX(boost), boost.top + 3,
-          boost.right - (compact ? 4 : 34), boost.top - (compact ? 78 : 50),
-          boostLbl, 'right', fontPx, geom,
+          isLeftHand ? boost.left + (compact ? 4 : 18) : boost.right - (compact ? 4 : 34),
+          boost.top - (compact ? 78 : 50),
+          boostLbl, isLeftHand ? 'left' : 'right', fontPx, geom,
         );
         drawCallout(
           ctx, placed,
           rectCenterX(brake), brake.top + 3,
-          brake.right - (compact ? 4 : 18), brake.top - (compact ? 44 : 22),
-          brakeLbl, 'right', fontPx, geom,
+          isLeftHand ? brake.left + (compact ? 4 : 34) : brake.right - (compact ? 4 : 18),
+          brake.top - (compact ? 44 : 22),
+          brakeLbl, isLeftHand ? 'left' : 'right', fontPx, geom,
         );
       } else {
         if (boost) {
@@ -325,14 +333,30 @@ export function drawTutorialCallouts(
     }
 
     case 'steer': {
-      const stick = c['touch-stick'];
+      const isFloating = overlay.touchStickMode !== 'fixed';
+      const isLeftHand = overlay.touchHandedness === 'left';
+      const stick = isFloating ? c['touch-stick-zone'] : c['touch-stick'];
       if (isTouch && stick) {
-        drawCallout(
-          ctx, placed,
-          rectCenterX(stick) + (stick.right - stick.left) * 0.25, stick.top + 10,
-          stick.right + (compact ? 12 : 24), stick.top - (compact ? 22 : 34),
-          'DRAG · STEER JET', 'left', fontPx, geom,
-        );
+        if (isFloating) {
+          const anchorX = isLeftHand ? stick.left + (stick.right - stick.left) * 0.42 : stick.right - (stick.right - stick.left) * 0.42;
+          const anchorY = stick.top + Math.min(54, (stick.bottom - stick.top) * 0.34);
+          drawCallout(
+            ctx, placed,
+            anchorX, anchorY,
+            isLeftHand ? stick.left - (compact ? 14 : 24) : stick.right + (compact ? 14 : 24),
+            Math.max(geom.height * 0.44, stick.top - (compact ? 14 : 26)),
+            'TOUCH & DRAG · STEER', isLeftHand ? 'right' : 'left', fontPx, geom,
+          );
+        } else {
+          drawCallout(
+            ctx, placed,
+            isLeftHand ? stick.left + (stick.right - stick.left) * 0.25 : rectCenterX(stick) + (stick.right - stick.left) * 0.25,
+            stick.top + 10,
+            isLeftHand ? stick.left - (compact ? 12 : 24) : stick.right + (compact ? 12 : 24),
+            stick.top - (compact ? 22 : 34),
+            'DRAG · STEER JET', isLeftHand ? 'right' : 'left', fontPx, geom,
+          );
+        }
       } else {
         drawCallout(
           ctx, placed,
@@ -358,12 +382,15 @@ export function drawTutorialCallouts(
 
     case 'cannon': {
       const cannon = c['slot-cannon'];
+      const isLeftHand = overlay.touchHandedness === 'left';
       if (cannon) {
+        const ax = isLeftHand ? cannon.right - 2 : cannon.left + 2;
+        const ex = isLeftHand ? cannon.right + 34 * geom.dprScale : cannon.left - 34 * geom.dprScale;
         drawCallout(
           ctx, placed,
-          cannon.left + 2, rectCenterY(cannon),
-          cannon.left - 34 * geom.dprScale, rectCenterY(cannon) - 6,
-          isTouch ? 'HOLD · 30MM CANNON' : '30MM CANNON [SPACE]', 'right', fontPx, geom,
+          ax, rectCenterY(cannon),
+          ex, rectCenterY(cannon) - 6,
+          isTouch ? 'HOLD · 30MM CANNON' : '30MM CANNON [SPACE]', isLeftHand ? 'left' : 'right', fontPx, geom,
         );
       }
       drawCallout(
@@ -390,28 +417,31 @@ export function drawTutorialCallouts(
       const aim = c['slot-aim'];
       const agm = c['slot-agm'];
       const flare = c['slot-flare'];
+      const isLeftHand = overlay.touchHandedness === 'left';
       if (aim) {
         drawCallout(
           ctx, placed,
-          aim.left + 2, rectCenterY(aim),
-          aim.left - (compact ? 26 : 38), rectCenterY(aim) - 8,
-          isTouch ? 'TAP · AIR MISSILE' : 'AIR MISSILE [J]', 'right', fontPx, geom,
+          isLeftHand ? aim.right - 2 : aim.left + 2, rectCenterY(aim),
+          isLeftHand ? aim.right + (compact ? 26 : 38) : aim.left - (compact ? 26 : 38),
+          rectCenterY(aim) - 8,
+          isTouch ? 'TAP · AIR MISSILE' : 'AIR MISSILE [J]', isLeftHand ? 'left' : 'right', fontPx, geom,
         );
       }
       if (agm) {
         drawCallout(
           ctx, placed,
-          agm.left + 2, rectCenterY(agm),
-          agm.left - (compact ? 26 : 38), rectCenterY(agm) + (compact ? 26 : 12),
-          isTouch ? 'TAP · STRIKE MISSILE' : 'STRIKE MISSILE [K]', 'right', fontPx, geom,
+          isLeftHand ? agm.right - 2 : agm.left + 2, rectCenterY(agm),
+          isLeftHand ? agm.right + (compact ? 26 : 38) : agm.left - (compact ? 26 : 38),
+          rectCenterY(agm) + (compact ? 26 : 12),
+          isTouch ? 'TAP · STRIKE MISSILE' : 'STRIKE MISSILE [K]', isLeftHand ? 'left' : 'right', fontPx, geom,
         );
       }
       if (flare) {
         drawCallout(
           ctx, placed,
           rectCenterX(flare), flare.bottom + 2,
-          flare.left + 4, flare.bottom + (compact ? 28 : 34),
-          isTouch ? 'TAP · FLARES' : 'FLARES [X] · decoy', 'left', fontPx, geom,
+          isLeftHand ? flare.right - 4 : flare.left + 4, flare.bottom + (compact ? 28 : 34),
+          isTouch ? 'TAP · FLARES' : 'FLARES [X] · decoy', isLeftHand ? 'right' : 'left', fontPx, geom,
         );
       }
       if (geom.targetHint) {

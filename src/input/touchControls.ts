@@ -1,8 +1,12 @@
 /**
  * Lightweight, pointer-safe virtual flight stick and hold-button state tracker.
- * Tracks individual pointerIds so multi-touch (steering + firing simultaneously)
- * and cancelled/interrupted touches never leave any control stuck on.
+ * Supports both floating (spawns at initial thumb touch) and fixed modes,
+ * plus configurable handedness, deadzone, radius clamping, and strict pointerId
+ * ownership so multi-touch and interrupted touches never stick controls on.
  */
+export type TouchStickMode = 'floating' | 'fixed';
+export type TouchHandedness = 'right' | 'left';
+
 export interface StickAxes {
   /** -1 = left, +1 = right */
   readonly x: number;
@@ -11,29 +15,112 @@ export interface StickAxes {
   readonly active: boolean;
 }
 
+export interface SteeringZoneBounds {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+export interface SteeringZoneOptions {
+  readonly safeLeft?: number;
+  readonly safeRight?: number;
+  readonly safeTop?: number;
+  readonly safeBottom?: number;
+  /** Fraction of playable viewport width reserved for steering (default 0.38). */
+  readonly widthRatio?: number;
+  /** Starting top edge as a fraction of viewport height (default 0.48). */
+  readonly topRatio?: number;
+  /** Hard upper boundary in CSS px so the zone clears side buttons (e.g. Flare slot). */
+  readonly minTopPx?: number;
+  /** Hard inner boundary clearance in CSS px so the zone never overlaps Throttle/HUD controls. */
+  readonly oppositeReservePx?: number;
+}
+
+export const DEFAULT_STICK_DEADZONE = 0.12;
+
 export function mapStickDisplacement(
   dx: number,
   dy: number,
   maxRadius: number,
-  deadzone = 0.12,
+  deadzone = DEFAULT_STICK_DEADZONE,
 ): { readonly x: number; readonly y: number; readonly knobX: number; readonly knobY: number } {
   const safeMax = Math.max(1, maxRadius);
+  const safeDead = Math.max(0, Math.min(0.45, deadzone));
   const dist = Math.hypot(dx, dy);
   if (!Number.isFinite(dist) || dist < 1e-4) {
     return { x: 0, y: 0, knobX: 0, knobY: 0 };
   }
   const clampedDist = Math.min(dist, safeMax);
-  const nx = (dx / dist) * (clampedDist / safeMax);
-  const ny = (dy / dist) * (clampedDist / safeMax);
-  const knobX = (dx / dist) * clampedDist;
-  const knobY = (dy / dist) * clampedDist;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const knobX = ux * clampedDist;
+  const knobY = uy * clampedDist;
   const mag = clampedDist / safeMax;
-  if (mag <= deadzone) {
+  if (mag <= safeDead) {
     return { x: 0, y: 0, knobX, knobY };
   }
-  const rescaled = Math.min(1, (mag - deadzone) / Math.max(1e-4, 1 - deadzone));
-  const scale = rescaled / mag;
-  return { x: nx * scale, y: ny * scale, knobX, knobY };
+  const rescaled = Math.min(1, (mag - safeDead) / Math.max(1e-4, 1 - safeDead));
+  // Normalize direction so diagonal drags never exceed unit magnitude.
+  const outX = ux * rescaled;
+  const outY = uy * rescaled;
+  const outMag = Math.hypot(outX, outY);
+  if (outMag > 1) {
+    return { x: outX / outMag, y: outY / outMag, knobX, knobY };
+  }
+  return { x: outX, y: outY, knobX, knobY };
+}
+
+export function computeFloatingStickRadius(viewportW: number, viewportH: number): number {
+  const shortSide = Math.max(240, Math.min(viewportW, viewportH));
+  return Math.round(Math.max(42, Math.min(62, shortSide * 0.135)));
+}
+
+export function computeDefaultSteeringZone(
+  viewportW: number,
+  viewportH: number,
+  handedness: TouchHandedness = 'right',
+  options?: SteeringZoneOptions,
+): SteeringZoneBounds {
+  const safeLeft = Math.max(0, options?.safeLeft ?? 0);
+  const safeRight = Math.max(0, options?.safeRight ?? 0);
+  const safeTop = Math.max(0, options?.safeTop ?? 0);
+  const safeBottom = Math.max(0, options?.safeBottom ?? 0);
+  const widthRatio = Math.max(0.22, Math.min(0.46, options?.widthRatio ?? 0.38));
+  const topRatio = Math.max(0.36, Math.min(0.72, options?.topRatio ?? 0.48));
+  const oppReserve = Math.max(0, options?.oppositeReservePx ?? 0);
+
+  const playableW = Math.max(120, viewportW - safeLeft - safeRight);
+  const maxWidthByReserve = Math.max(108, playableW - oppReserve);
+  const zoneW = Math.round(Math.min(playableW * widthRatio, 380, maxWidthByReserve));
+  const desiredTop = Math.max(safeTop + 60, viewportH * topRatio, options?.minTopPx ?? 0);
+  const maxTop = Math.max(safeTop + 60, viewportH - safeBottom - 110);
+  const top = Math.round(Math.min(desiredTop, maxTop));
+  const bottom = Math.round(Math.max(top + 88, viewportH - safeBottom));
+
+  if (handedness === 'left') {
+    const right = Math.round(viewportW - safeRight);
+    return { left: Math.round(Math.max(safeLeft, right - zoneW)), top, right, bottom };
+  }
+  const left = Math.round(safeLeft);
+  return { left, top, right: Math.round(Math.min(viewportW - safeRight, left + zoneW)), bottom };
+}
+
+export function isPointInZone(x: number, y: number, zone: SteeringZoneBounds): boolean {
+  return x >= zone.left && x <= zone.right && y >= zone.top && y <= zone.bottom;
+}
+
+export function isSignificantViewportResize(
+  prevW: number,
+  prevH: number,
+  nextW: number,
+  nextH: number,
+  thresholdPx = 40,
+): boolean {
+  const prevPortrait = prevH > prevW;
+  const nextPortrait = nextH > nextW;
+  if (prevPortrait !== nextPortrait) return true;
+  return Math.abs(nextW - prevW) >= thresholdPx || Math.abs(nextH - prevH) >= thresholdPx;
 }
 
 export class MultiPointerHoldSet {
@@ -63,13 +150,13 @@ export class VirtualFlightStick {
   public y = 0;
   public knobX = 0;
   public knobY = 0;
+  public originX = 0;
+  public originY = 0;
+  public maxRadius = 40;
   public activePointerId: number | null = null;
-  private centerX = 0;
-  private centerY = 0;
-  private maxRadius = 40;
   private readonly deadzone: number;
 
-  constructor(deadzone = 0.12) {
+  constructor(deadzone = DEFAULT_STICK_DEADZONE) {
     this.deadzone = deadzone;
   }
 
@@ -91,8 +178,8 @@ export class VirtualFlightStick {
   ): boolean {
     if (this.activePointerId !== null) return false;
     this.activePointerId = pointerId;
-    this.centerX = centerX;
-    this.centerY = centerY;
+    this.originX = centerX;
+    this.originY = centerY;
     this.maxRadius = Math.max(16, maxRadius);
     this.apply(clientX, clientY);
     return true;
@@ -120,8 +207,8 @@ export class VirtualFlightStick {
 
   private apply(clientX: number, clientY: number): void {
     const mapped = mapStickDisplacement(
-      clientX - this.centerX,
-      clientY - this.centerY,
+      clientX - this.originX,
+      clientY - this.originY,
       this.maxRadius,
       this.deadzone,
     );

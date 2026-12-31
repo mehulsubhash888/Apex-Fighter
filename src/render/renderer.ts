@@ -84,6 +84,7 @@ export async function tryCreateApexWebGpuRenderer(
     if (!adapter) return null;
     const device = await adapter.requestDevice();
     let isDeviceLost = false;
+    let isDisposed = false;
     (device as unknown as { lost?: Promise<unknown> }).lost?.then(() => {
       isDeviceLost = true;
     }).catch(() => {
@@ -569,7 +570,7 @@ export async function tryCreateApexWebGpuRenderer(
         );
       },
       render(snapshot, terrainMeta, vortexPools, extra, width, height) {
-        if (isDeviceLost) return;
+        if (isDeviceLost || isDisposed) return;
         const player = snapshot.entities[0];
         if (!player) return;
 
@@ -847,6 +848,8 @@ export async function tryCreateApexWebGpuRenderer(
         device.queue.submit([encoder.finish()]);
       },
       dispose() {
+        if (isDisposed) return;
+        isDisposed = true;
         hdrTex?.destroy(); depthTex?.destroy(); shadowTex.destroy(); terrainTex.destroy(); envTex.destroy(); brdfTex.destroy();
         detailTex.destroy(); terrainNormalTex.destroy(); jetSkinTex.destroy(); buildingTex.destroy(); runwayTex.destroy();
         clipVB.destroy(); clipIB.destroy();

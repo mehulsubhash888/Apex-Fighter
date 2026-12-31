@@ -62,7 +62,7 @@ Nothing has been uploaded or deployed externally yet. When you approve a host, u
 
 - **First Launch Tutorial:** New players start straight in the paused, dimmed 5-step green tutorial (`SKIP` is hidden until completed once; tap `KB → TOUCH` inside the banner anytime on hybrid devices). Returning players go straight to the Title screen and can replay (skippable) via **Settings → Replay Tutorial**.
 - **Stage Departures (Lv 1, 11, 21, 31, 41, 51):** Every stage starts completely stationary (`0 kph`) on a grounded runway or the Stage 4 carrier deck. Hold `SPEED +` / `Shift` to accelerate, then pull up at `V1` to lift off (`Skip Intro` appears on repeat attempts after completing that departure once).
-- **Phone / Tablet (Landscape):** Left thumbstick steers (release to auto-level) · bottom-right `SPEED +` / `SPEED −` changes speed · right buttons fire `AAM`, `ASM`, and hold `30mm` · left button pops `FLR` flares · top-left switches `CAM` or pauses `||`. Open **Settings** to change **Text Size** (`Normal`/`Large`), **Touch Height** (`Low`/`Mid`/`High`), or switch `INPUT: TOUCH / KEYBOARD`.
+- **Phone / Tablet (Landscape):** Touch and drag anywhere in the lower-left **`STEER`** zone — the **Floating Joystick** spawns right under your thumb and vanishes when you lift (release to auto-level straight). Bottom-right `SPEED +` / `SPEED −` changes speed · right buttons fire `AAM`, `ASM`, and hold `30mm` · left button pops `FLR` flares · top-left switches `CAM` or pauses `||`. Open **Settings** to switch **Steering** (`FLOATING` / `FIXED`), **Layout** (`RIGHT-HAND` / `LEFT-HAND` mirror), **Text Size** (`NORMAL` / `LARGE`), **Touch Height** (`LOW` / `MID` / `HIGH`), **Steering Sensitivity**, or `INPUT: TOUCH / KEYBOARD`.
 - **Laptop / Desktop:** `W`/`↑` climb · `S`/`↓` dive · `A`/`D`/`←`/`→` turn · `Shift`/`+` faster · `Ctrl`/`−` slower · `F` afterburner toggle · `Space` 30 mm cannon · `J` AAM · `K` ASM · `X` flares · `C` camera · `P`/`Esc` pause · `R` retry.
 
 ---
@@ -79,15 +79,22 @@ Nothing has been uploaded or deployed externally yet. When you approve a host, u
 
 ### Physical Phone Test Checklist (Copy & Fill In)
 
+> Edge touch emulation cannot prove real thumb comfort, multitouch reliability, browser bar shifts, heat, or battery drain. Check every row below on at least one real Android phone (Chrome) and one iPhone/iPad (Safari) if available.
+
 | # | Check | Pass / Issue? | Notes |
 | :-: | :--- | :---: | :--- |
 | 1 | **Loading:** Loading bar finishes quickly with no blank/black screen | ☐ Pass ☐ Issue | |
-| 2 | **Smoothness:** All 6 stages play smoothly without big freezes or lag | ☐ Pass ☐ Issue | |
-| 3 | **Touch controls:** Easy to steer, boost, and fire **at the same time** with two thumbs | ☐ Pass ☐ Issue | |
-| 4 | **Sound:** Comfortable volume, no popping/distortion, mute works, pauses cleanly when switching apps | ☐ Pass ☐ Issue | |
-| 5 | **Scenery:** All 6 maps look distinct (`Coastal`, `Archipelago`, `Himalayan`, `Carrier`, `Storm`, `Frontier`) and departures feel clear | ☐ Pass ☐ Issue | |
-| 6 | **Readability:** Text, gates, warnings, and boss HP bars are easy to read in bright/small view | ☐ Pass ☐ Issue | |
-| 7 | **Enjoyment:** First 30 s are clear and flying feels fun enough to play another level | ☐ Pass ☐ Issue | |
+| 2 | **Thumb reach:** Floating `STEER` zone, `SPEED +/−`, `AAM`, `ASM`, `30mm`, and `FLR` sit comfortably under both thumbs without stretching | ☐ Pass ☐ Issue | |
+| 3 | **Steering precision:** Small drags make gentle turns; large drags turn hard; diagonals feel natural; lifting immediately levels straight | ☐ Pass ☐ Issue | |
+| 4 | **Accidental taps:** Tapping weapons or `FLR` never spawns the joystick; dragging the joystick never triggers buttons or pulls to refresh | ☐ Pass ☐ Issue | |
+| 5 | **Multitouch comfort:** Steer with one thumb while holding `SPEED +` or `30mm` or tapping `AAM`/`FLR` with the other thumb — no stuck inputs | ☐ Pass ☐ Issue | |
+| 6 | **Notches & browser bars:** No button, HUD counter, or joystick hint is hidden behind camera cutouts, home indicator bars, or collapsing URL bars | ☐ Pass ☐ Issue | |
+| 7 | **Smoothness after several minutes:** Play 5+ continuous minutes across maps and check for stuttering or dropped frames | ☐ Pass ☐ Issue | |
+| 8 | **Battery & heat:** Note whether the phone stays comfortably warm vs hot and if brightness/FPS drops after 5–10 minutes | ☐ Pass ☐ Issue | |
+| 9 | **Clarity without help:** Can a first-time player understand where to touch, how to fly, and how to use `Floating` vs `Fixed` / `Left-Hand` without verbal coaching? | ☐ Pass ☐ Issue | |
+| 10 | **Sound & interruptions:** Comfortable volume, mute works, incoming calls / app switch / screen lock pause cleanly with zero stuck touch controls | ☐ Pass ☐ Issue | |
+| 11 | **Scenery & departures:** All 6 maps look distinct (`Coastal`, `Archipelago`, `Himalayan`, `Carrier`, `Storm`, `Frontier`) and departures feel clear | ☐ Pass ☐ Issue | |
+| 12 | **Enjoyment:** First 30 s are clear and flying feels fun enough to play another level | ☐ Pass ☐ Issue | |
 
 ---
 

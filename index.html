@@ -584,9 +584,13 @@
         position: fixed;
         inset: 0;
         pointer-events: none;
+        overflow: hidden;
+        touch-action: none;
+        overscroll-behavior: none;
         z-index: 4;
       }
       #hud-chrome.hidden { display: none; }
+      #pause-btn, #cam-chip, .hud-slot, #throttle-stack { z-index: 10; }
 
       /* Top-Left Chamfered Pause Button */
       #pause-btn {
@@ -749,6 +753,7 @@
         align-items: center;
         justify-content: center;
         overflow-y: auto;
+        touch-action: pan-y;
         padding: 12px;
         background: rgba(4, 14, 28, 0.68);
         backdrop-filter: blur(8px);
@@ -758,7 +763,9 @@
       .modal-card {
         width: min(92vw, 480px);
         max-height: calc(100vh - 24px);
+        max-height: calc(100dvh - 24px);
         overflow-y: auto;
+        touch-action: pan-y;
         background: linear-gradient(160deg, rgba(10, 34, 56, 0.94), rgba(6, 18, 34, 0.96));
         border: 1px solid rgba(125, 246, 255, 0.45);
         border-radius: 18px;
@@ -949,7 +956,7 @@
         .settings-grid .setting-slider-box { grid-column: span 2; padding: 5px 10px; }
         #settings-modal .setting-slider-box input[type='range'] { min-height: 22px; }
         #settings-modal .menu-btn { padding: 5px 8px; font-size: 11px; line-height: 1.15; }
-        .settings-grid #settings-contact-btn { grid-column: span 2 !important; }
+        .settings-grid #settings-contact-btn { grid-column: 1 / -1 !important; }
         .setting-slider-box { padding: 6px 10px; }
         #hangar-modal .modal-card { display: flex; flex-direction: column; overflow: hidden; }
         #hangar-preview-canvas { height: 96px; margin-bottom: 8px; }
@@ -1218,6 +1225,50 @@
       }
 
       /* -------- Touch Controls (active only when body.input-touch is set) -------- */
+      #touch-stick-zone {
+        display: none;
+        pointer-events: auto;
+        touch-action: none;
+        position: fixed;
+        left: var(--zone-left, 0px);
+        top: var(--zone-top, 48vh);
+        width: var(--zone-width, 38vw);
+        height: var(--zone-height, 52vh);
+        z-index: 3;
+      }
+      .touch-stick-hint {
+        position: absolute;
+        left: calc(18px + env(safe-area-inset-left, 0px));
+        bottom: calc(18px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px dashed rgba(110, 248, 255, 0.56);
+        background: rgba(4, 18, 30, 0.42);
+        color: rgba(215, 252, 255, 0.88);
+        font-family: ui-monospace, monospace;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+        pointer-events: none;
+        transition: opacity 0.14s ease;
+      }
+      .touch-stick-hint svg { width: 16px; height: 16px; stroke: #52ff7a; flex: 0 0 auto; }
+      #touch-stick-zone.is-steering .touch-stick-hint { opacity: 0.14; }
+      body.input-touch.touch-left-handed .touch-stick-hint {
+        left: auto;
+        right: calc(18px + env(safe-area-inset-right, 0px));
+      }
+      body.input-touch.stick-floating #touch-stick-zone { display: block; }
+      body.input-touch.stick-floating #touch-stick-zone.tut-spotlight {
+        border: 1.5px dashed rgba(82, 255, 122, 0.9);
+        border-radius: 16px;
+        background: rgba(16, 80, 48, 0.12);
+      }
+
       #touch-stick {
         display: none;
         pointer-events: auto;
@@ -1228,34 +1279,51 @@
         width: 124px;
         height: 124px;
         border-radius: 50%;
-        border: 1.5px solid rgba(125, 246, 255, 0.5);
-        background: radial-gradient(circle, rgba(10, 44, 70, 0.26) 0%, rgba(6, 22, 38, 0.52) 100%);
-        backdrop-filter: blur(4px);
-        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32), inset 0 0 18px rgba(125, 246, 255, 0.14);
+        border: 1.5px solid rgba(110, 248, 255, 0.72);
+        background: radial-gradient(circle, rgba(10, 44, 70, 0.16) 0%, rgba(4, 18, 30, 0.36) 100%);
+        box-shadow: 0 0 0 1px rgba(2, 12, 22, 0.62), inset 0 0 12px rgba(82, 255, 122, 0.14);
         align-items: center;
         justify-content: center;
+        z-index: 8;
+        will-change: transform;
       }
       #touch-stick::before, #touch-stick::after {
         content: '';
         position: absolute;
-        background: rgba(125, 246, 255, 0.24);
+        background: rgba(110, 248, 255, 0.28);
         pointer-events: none;
       }
-      #touch-stick::before { width: 1px; height: 68%; }
-      #touch-stick::after { height: 1px; width: 68%; }
+      #touch-stick::before { width: 1px; height: 64%; }
+      #touch-stick::after { height: 1px; width: 64%; }
       #touch-stick-knob {
         position: relative;
         width: 48px;
         height: 48px;
         border-radius: 50%;
-        border: 1.5px solid rgba(125, 246, 255, 0.88);
-        background: radial-gradient(circle at 35% 35%, rgba(125, 246, 255, 0.52), rgba(14, 116, 144, 0.62));
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+        border: 2px solid rgba(205, 255, 255, 0.94);
+        background: radial-gradient(circle at 35% 35%, rgba(125, 246, 255, 0.74), rgba(14, 116, 144, 0.78));
+        box-shadow: 0 0 0 1px rgba(2, 12, 22, 0.72), 0 3px 10px rgba(0, 0, 0, 0.44);
         pointer-events: none;
         transform: translate3d(0, 0, 0);
+        will-change: transform;
       }
-      #touch-stick.active { border-color: #7df6ff; box-shadow: 0 0 18px rgba(125, 246, 255, 0.42), inset 0 0 18px rgba(125, 246, 255, 0.22); }
-      body.input-touch #touch-stick { display: flex; }
+      #touch-stick.active {
+        border-color: #52ff7a;
+        box-shadow: 0 0 0 1px rgba(2, 14, 10, 0.72), inset 0 0 14px rgba(82, 255, 122, 0.24);
+      }
+      /* Fixed mode: stick stays permanently visible in the corner */
+      body.input-touch.stick-fixed #touch-stick { display: flex; }
+      /* Floating mode: hidden until thumb touches steering zone, anchored exactly at touch origin */
+      body.input-touch.stick-floating #touch-stick {
+        display: none;
+        pointer-events: none;
+        left: 0;
+        top: 0;
+        bottom: auto;
+        right: auto;
+      }
+      body.input-touch.stick-floating #touch-stick.active { display: flex; }
+
       body.input-touch .hud-slot { width: 88px; }
       body.input-touch .slot-key { white-space: nowrap; }
       body.input-touch .hud-slot, body.input-touch .chev-btn, body.input-touch #pause-btn, body.input-touch #cam-chip {
@@ -1269,7 +1337,7 @@
         top: calc(14px + env(safe-area-inset-top, 0px));
         left: calc(74px + env(safe-area-inset-left, 0px));
       }
-      body.input-touch #slot-flare { left: calc(16px + env(safe-area-inset-left, 0px)); top: 44%; }
+      body.input-touch #slot-flare { left: calc(16px + env(safe-area-inset-left, 0px)); top: 36%; }
       body.input-touch #slot-aim { right: calc(14px + env(safe-area-inset-right, 0px)); }
       body.input-touch #slot-agm { right: calc(14px + env(safe-area-inset-right, 0px)); }
       body.input-touch #slot-cannon { right: calc(14px + env(safe-area-inset-right, 0px)); }
@@ -1280,7 +1348,7 @@
       body.input-touch .tut-skip { min-height: 44px; }
       body.input-touch #cam-chip { min-height: 44px; display: inline-flex; align-items: center; }
       body.input-touch #pause-btn { min-width: 58px; min-height: 46px; }
-      body.input-touch #touch-stick {
+      body.input-touch.stick-fixed #touch-stick {
         bottom: calc(20px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
       }
       body.input-touch #throttle-stack {
@@ -1288,6 +1356,25 @@
         bottom: calc(18px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
         flex-direction: row;
         gap: 8px;
+      }
+      /* Left-handed layout: mirror steering to right side and weapons/throttle to left side */
+      body.input-touch.touch-left-handed.stick-fixed #touch-stick {
+        left: auto;
+        right: calc(20px + env(safe-area-inset-right, 0px));
+      }
+      body.input-touch.touch-left-handed #slot-flare {
+        left: auto;
+        right: calc(16px + env(safe-area-inset-right, 0px));
+      }
+      body.input-touch.touch-left-handed #slot-aim,
+      body.input-touch.touch-left-handed #slot-agm,
+      body.input-touch.touch-left-handed #slot-cannon {
+        right: auto;
+        left: calc(14px + env(safe-area-inset-left, 0px));
+      }
+      body.input-touch.touch-left-handed #throttle-stack {
+        right: auto;
+        left: calc(96px + env(safe-area-inset-left, 0px));
       }
       body.input-touch.touch-offset-mid { --touch-offset: 18px; }
       body.input-touch.touch-offset-high { --touch-offset: 36px; }
@@ -1298,26 +1385,44 @@
       }
       /* Keep control hint visible in touch mode with adapted touch wording */
       @media (max-height: 540px) {
-        #touch-stick {
+        body.input-touch.stick-fixed #touch-stick {
           left: calc(14px + env(safe-area-inset-left, 0px));
           bottom: calc(12px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
           width: 108px;
           height: 108px;
         }
-        #touch-stick-knob { width: 42px; height: 42px; }
+        body.input-touch.touch-left-handed.stick-fixed #touch-stick {
+          left: auto;
+          right: calc(14px + env(safe-area-inset-right, 0px));
+        }
+        body.input-touch.stick-fixed #touch-stick-knob { width: 42px; height: 42px; }
         body.input-touch .hud-slot { width: 88px; padding-left: 4px; padding-right: 4px; }
-        body.input-touch #slot-flare { left: calc(12px + env(safe-area-inset-left, 0px)); top: 42%; }
+        body.input-touch #slot-flare { left: calc(12px + env(safe-area-inset-left, 0px)); top: 34%; }
+        body.input-touch.touch-left-handed #slot-flare { left: auto; right: calc(12px + env(safe-area-inset-right, 0px)); }
         body.input-touch #throttle-stack {
           right: calc(108px + env(safe-area-inset-right, 0px));
           bottom: calc(10px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
         }
+        body.input-touch.touch-left-handed #throttle-stack {
+          right: auto;
+          left: calc(108px + env(safe-area-inset-left, 0px));
+        }
         body.input-touch .tutorial-pill {
-          left: 41%;
-          min-width: 248px;
-          max-width: 300px;
+          left: 46%;
+          transform: translateX(-50%);
+          min-width: min(86vw, 248px);
+          max-width: min(88vw, 296px);
           padding: 6px 9px;
         }
         body.input-touch .chev-btn { min-width: 72px; height: 44px; }
+      }
+      @media (max-width: 680px) {
+        body.input-touch #cam-chip { left: calc(68px + env(safe-area-inset-left, 0px)); font-size: 9.5px; padding: 4px 8px; }
+        body.input-touch .hud-slot { height: 48px; }
+        body.input-touch #slot-aim { top: calc(50% - 62px); }
+        body.input-touch #slot-agm { top: calc(50% - 4px); }
+        body.input-touch #slot-cannon { top: calc(50% + 54px); }
+        body.input-touch .tutorial-pill { left: 50%; max-width: min(84vw, 286px); }
       }
 
       /* Portrait prompt strictly for touch mode so narrow desktop windows keep working */
@@ -1411,6 +1516,15 @@
         <button id="btn-brake" class="chev-btn" type="button" aria-label="Speed Down"><span>SPEED −</span><span id="lbl-brake-key">CTRL / −</span></button>
       </div>
 
+      <div id="touch-stick-zone" aria-label="Touch steering area">
+        <div id="touch-stick-hint" class="touch-stick-hint" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="8" stroke-dasharray="4 3" />
+            <circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" />
+          </svg>
+          <span>STEER</span>
+        </div>
+      </div>
       <div id="touch-stick" role="application" aria-label="Flight Steering Stick">
         <div id="touch-stick-knob"></div>
       </div>
@@ -1615,6 +1729,8 @@
           <button id="input-mode-btn" class="menu-btn" type="button">INPUT: KEYBOARD</button>
           <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: OFF</button>
           <button id="reduced-motion-btn" class="menu-btn" type="button">REDUCED MOTION: OFF</button>
+          <button id="touch-stick-mode-btn" class="menu-btn" type="button">STEERING: FLOATING</button>
+          <button id="touch-hand-btn" class="menu-btn" type="button">LAYOUT: RIGHT-HAND</button>
           <button id="touch-offset-btn" class="menu-btn" type="button">TOUCH HEIGHT: LOW</button>
           <button id="reset-tut-btn" class="menu-btn" type="button">REPLAY TUTORIAL</button>
           <button id="settings-contact-btn" class="menu-btn" style="grid-column:1 / -1;" type="button">CONTACT US</button>

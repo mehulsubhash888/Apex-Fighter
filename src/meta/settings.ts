@@ -1,4 +1,5 @@
 import type { QualityTier } from '../../shared/QualityTier';
+import type { TouchHandedness, TouchStickMode } from '../input/touchControls';
 import {
   resolveInitialInputMode,
   type DeviceType,
@@ -20,6 +21,8 @@ export const SETTINGS_KEYS = {
   reducedMotion: 'apex_reduced_motion_v1',
   uiTextSize: 'apex_ui_text_size_v1',
   touchLayoutOffset: 'apex_touch_offset_v1',
+  touchStickMode: 'apex_touch_stick_mode_v1',
+  touchHandedness: 'apex_touch_hand_v1',
 } as const;
 
 export type UiTextSize = 'normal' | 'large';
@@ -42,6 +45,8 @@ export interface GameSettings {
   reducedMotion: boolean;
   uiTextSize: UiTextSize;
   touchLayoutOffset: TouchLayoutOffset;
+  touchStickMode: TouchStickMode;
+  touchHandedness: TouchHandedness;
 }
 
 export function clampVolume(value: unknown, fallback: number = DEFAULT_VOLUME): number {
@@ -92,6 +97,8 @@ export function loadGameSettings(
   const savedReduced = storage.getItem(SETTINGS_KEYS.reducedMotion);
   const savedTextSize = storage.getItem(SETTINGS_KEYS.uiTextSize);
   const savedTouchOffset = storage.getItem(SETTINGS_KEYS.touchLayoutOffset);
+  const savedStickMode = storage.getItem(SETTINGS_KEYS.touchStickMode);
+  const savedHand = storage.getItem(SETTINGS_KEYS.touchHandedness);
   return {
     volume: clampVolume(storage.getItem(SETTINGS_KEYS.volume), DEFAULT_VOLUME),
     muted: savedMuted === '1' || savedMuted === 'true',
@@ -109,6 +116,8 @@ export function loadGameSettings(
           : prefersReducedMotion,
     uiTextSize: savedTextSize === 'large' ? 'large' : 'normal',
     touchLayoutOffset: isTouchLayoutOffset(savedTouchOffset) ? savedTouchOffset : 'low',
+    touchStickMode: savedStickMode === 'fixed' ? 'fixed' : 'floating',
+    touchHandedness: savedHand === 'left' ? 'left' : 'right',
   };
 }
 
@@ -150,6 +159,12 @@ export function saveGameSetting<K extends keyof GameSettings>(
       break;
     case 'touchLayoutOffset':
       storage.setItem(SETTINGS_KEYS.touchLayoutOffset, String(value));
+      break;
+    case 'touchStickMode':
+      storage.setItem(SETTINGS_KEYS.touchStickMode, value === 'fixed' ? 'fixed' : 'floating');
+      break;
+    case 'touchHandedness':
+      storage.setItem(SETTINGS_KEYS.touchHandedness, value === 'left' ? 'left' : 'right');
       break;
   }
 }

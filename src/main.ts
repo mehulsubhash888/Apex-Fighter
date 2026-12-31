@@ -43,7 +43,18 @@ import {
   shouldTriggerInterstitialAd,
   type InputMode,
 } from './platform/index';
-import { combineControlAxis, MultiPointerHoldSet, VirtualFlightStick } from './input/touchControls';
+import {
+  combineControlAxis,
+  computeDefaultSteeringZone,
+  computeFloatingStickRadius,
+  isPointInZone,
+  isSignificantViewportResize,
+  MultiPointerHoldSet,
+  VirtualFlightStick,
+  type SteeringZoneBounds,
+  type TouchHandedness,
+  type TouchStickMode,
+} from './input/touchControls';
 import { preloadBakedLightingPacks, tryLoadBakedTerrainPack } from './render/bakedPackLoader';
 import { createTerrainHeightSampler } from './render/clipmapMesh';
 import { createApexRenderer } from './render/createRenderer';
@@ -362,6 +373,8 @@ async function boot(): Promise<void> {
   const autoQualityStatus = document.getElementById('auto-quality-status');
   const textSizeBtn = document.getElementById('text-size-btn');
   const touchOffsetBtn = document.getElementById('touch-offset-btn');
+  const touchStickModeBtn = document.getElementById('touch-stick-mode-btn');
+  const touchHandBtn = document.getElementById('touch-hand-btn');
   const modeModal = document.getElementById('mode-modal');
   const modeCloseBtn = document.getElementById('mode-close-btn');
   const modeSelectSolo = document.getElementById('mode-select-solo');
@@ -446,6 +459,7 @@ async function boot(): Promise<void> {
   const btnBrake = document.getElementById('btn-brake');
   const lblBoostKey = document.getElementById('lbl-boost-key');
   const lblBrakeKey = document.getElementById('lbl-brake-key');
+  const touchStickZoneEl = document.getElementById('touch-stick-zone');
   const touchStickEl = document.getElementById('touch-stick');
   const touchStickKnob = document.getElementById('touch-stick-knob');
 
@@ -521,6 +535,11 @@ async function boot(): Promise<void> {
   let autoQuality: boolean = initialSettings.autoQuality;
   let uiTextSize: UiTextSize = initialSettings.uiTextSize;
   let touchLayoutOffset: TouchLayoutOffset = initialSettings.touchLayoutOffset;
+  let touchStickMode: TouchStickMode = initialSettings.touchStickMode;
+  let touchHandedness: TouchHandedness = initialSettings.touchHandedness;
+  let lastViewportW = window.innerWidth;
+  let lastViewportH = window.innerHeight;
+  let cachedSteeringZone: SteeringZoneBounds = computeDefaultSteeringZone(lastViewportW, lastViewportH, touchHandedness);
   let autoQualityNote = '';
   const qualityGovernor = new AutoQualityGovernor(quality, autoQuality);
   let activeMissionId: MissionId = 'm1-ocean-strike';
@@ -584,6 +603,8 @@ async function boot(): Promise<void> {
   platform.setAdLifecycleHandlers({
     onAdStart: () => {
       adPaused = true;
+      releaseAllTouchControls();
+      keys.clear();
       audio.setSystemMuted(true);
       platform.gameplayStop();
     },
@@ -626,6 +647,7 @@ async function boot(): Promise<void> {
   const suppressContextMenu = (e: Event) => e.preventDefault();
   gpuCanvas.addEventListener('contextmenu', suppressContextMenu);
   hudChrome?.addEventListener('contextmenu', suppressContextMenu);
+  touchStickZoneEl?.addEventListener('contextmenu', suppressContextMenu);
   touchStickEl?.addEventListener('contextmenu', suppressContextMenu);
 
   const keys = new Set<string>();
@@ -635,20 +657,70 @@ async function boot(): Promise<void> {
     brake: new MultiPointerHoldSet(),
     cannon: new MultiPointerHoldSet(),
   };
-  let touchActiveCheck = false;
   const syncStickVisual = () => {
     if (touchStickKnob) {
       touchStickKnob.style.transform = `translate3d(${touchStick.knobX.toFixed(1)}px, ${touchStick.knobY.toFixed(1)}px, 0)`;
     }
     touchStickEl?.classList.toggle('active', touchStick.active);
-    touchActiveCheck = touchStick.active;
-    void touchActiveCheck;
+    touchStickZoneEl?.classList.toggle('is-steering', touchStick.active);
+  };
+  const positionFloatingStickElement = () => {
+    if (!touchStickEl) return;
+    const r = touchStick.maxRadius;
+    const d = Math.round(r * 2);
+    touchStickEl.style.width = `${d}px`;
+    touchStickEl.style.height = `${d}px`;
+    touchStickEl.style.transform = `translate3d(${(touchStick.originX - r).toFixed(1)}px, ${(touchStick.originY - r).toFixed(1)}px, 0)`;
+    if (touchStickKnob) {
+      const kd = Math.round(Math.max(38, Math.min(52, r * 0.78)));
+      touchStickKnob.style.width = `${kd}px`;
+      touchStickKnob.style.height = `${kd}px`;
+    }
+  };
+  const clearFloatingStickInlineStyles = () => {
+    if (!touchStickEl) return;
+    touchStickEl.style.width = '';
+    touchStickEl.style.height = '';
+    touchStickEl.style.transform = '';
+    if (touchStickKnob) {
+      touchStickKnob.style.width = '';
+      touchStickKnob.style.height = '';
+    }
+  };
+  const updateSteeringZone = () => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let minTopPx = Math.round(vh * 0.44);
+    let oppositeReservePx = 0;
+    const flareR = slotFlare?.getBoundingClientRect();
+    if (flareR && flareR.height > 0 && flareR.width > 0) {
+      minTopPx = Math.max(minTopPx, Math.round(flareR.bottom + 10));
+    }
+    const throttleR = document.getElementById('throttle-stack')?.getBoundingClientRect();
+    if (throttleR && throttleR.width > 0) {
+      oppositeReservePx = touchHandedness === 'left'
+        ? Math.max(oppositeReservePx, Math.round(throttleR.right + 16))
+        : Math.max(oppositeReservePx, Math.round(vw - throttleR.left + 16));
+    }
+    cachedSteeringZone = computeDefaultSteeringZone(vw, vh, touchHandedness, {
+      minTopPx,
+      oppositeReservePx,
+    });
+    if (touchStickZoneEl) {
+      touchStickZoneEl.style.setProperty('--zone-left', `${cachedSteeringZone.left}px`);
+      touchStickZoneEl.style.setProperty('--zone-top', `${cachedSteeringZone.top}px`);
+      touchStickZoneEl.style.setProperty('--zone-width', `${Math.max(0, cachedSteeringZone.right - cachedSteeringZone.left)}px`);
+      touchStickZoneEl.style.setProperty('--zone-height', `${Math.max(0, cachedSteeringZone.bottom - cachedSteeringZone.top)}px`);
+    }
   };
   const releaseAllTouchControls = () => {
     touchStick.reset();
     holdSets.boost.clear();
     holdSets.brake.clear();
     holdSets.cannon.clear();
+    btnBoost?.classList.remove('lit');
+    btnBrake?.classList.remove('lit');
+    slotCannon?.classList.remove('lit');
     syncStickVisual();
   };
   const isPortraitViewport = () => window.innerHeight > window.innerWidth;
@@ -837,6 +909,8 @@ async function boot(): Promise<void> {
     if (loadingSortie) return;
     const lvl = getCareerLevel(levelId);
     if (!careerRepo.isLevelUnlocked(lvl.levelNumber)) return;
+    releaseAllTouchControls();
+    keys.clear();
     loadingSortie = true;
     careerRepo.setLastPlayed(lvl.id);
     activeCareerLevel = lvl;
@@ -865,6 +939,7 @@ async function boot(): Promise<void> {
     isPaused = false;
     cameraMode = preferredCam;
     hudChrome?.classList.remove('hidden');
+    updateSteeringZone();
     audio.unlock();
     audio.playUiConfirm();
     syncTutorialUi();
@@ -938,8 +1013,11 @@ async function boot(): Promise<void> {
     if (touchOffsetBtn) touchOffsetBtn.textContent = `TOUCH HEIGHT: ${touchLayoutOffset.toUpperCase()}`;
     if (titleCtrlHint) {
       const isTouchHint = inputMode === 'touch';
+      const steerSide = touchHandedness === 'left' ? 'right' : 'left';
       if (isTouchHint) {
-        titleCtrlHint.innerHTML = '<span class="hint-full">Left stick Steer · <b>SPEED +/−</b> Throttle · Tap <b>AAM/ASM/FLR</b> · Hold <b>30mm</b></span><span class="hint-compact">Stick Steer · SPEED +/− · Tap/Hold Weapons</span>';
+        titleCtrlHint.innerHTML = touchStickMode === 'floating'
+          ? `<span class="hint-full">Touch &amp; drag ${steerSide} side to steer · Release to level · <b>SPEED +/−</b> · Tap <b>AAM/ASM/FLR</b></span><span class="hint-compact">Drag ${steerSide} Steer · SPEED +/− · Weapons</span>`
+          : `<span class="hint-full">Stick Steer (${steerSide}) · <b>SPEED +/−</b> Throttle · Tap <b>AAM/ASM/FLR</b> · Hold <b>30mm</b></span><span class="hint-compact">Stick Steer · SPEED +/− · Tap/Hold Weapons</span>`;
       } else if (isSim) {
         titleCtrlHint.innerHTML = '<span class="hint-full"><kbd>W/↑</kbd> Dive · <kbd>S/↓</kbd> Climb · <kbd>A/D/←/→</kbd> Roll · <kbd>Q/E</kbd> Rudder · <kbd>Shift/+</kbd> Speed · <kbd>Space</kbd> 30mm</span><span class="hint-compact"><kbd>WASD</kbd> Fly · <kbd>Q/E</kbd> Yaw · <kbd>Shift</kbd> Speed · <kbd>Space/J/K</kbd> Fire</span>';
       } else {
@@ -948,6 +1026,13 @@ async function boot(): Promise<void> {
     }
     const isTouch = inputMode === 'touch';
     document.body.classList.toggle('input-touch', isTouch);
+    document.body.classList.toggle('stick-floating', touchStickMode === 'floating');
+    document.body.classList.toggle('stick-fixed', touchStickMode === 'fixed');
+    document.body.classList.toggle('touch-left-handed', touchHandedness === 'left');
+    if (touchStickMode === 'fixed') clearFloatingStickInlineStyles();
+    if (touchStickModeBtn) touchStickModeBtn.textContent = `STEERING: ${touchStickMode.toUpperCase()}`;
+    if (touchHandBtn) touchHandBtn.textContent = `LAYOUT: ${touchHandedness === 'left' ? 'LEFT-HAND' : 'RIGHT-HAND'}`;
+    updateSteeringZone();
     if (titleInputBtn) {
       titleInputBtn.textContent = isTouch ? 'INPUT: TOUCH' : 'INPUT: KEYBOARD';
       titleInputBtn.classList.toggle('active', isTouch);
@@ -1039,8 +1124,25 @@ async function boot(): Promise<void> {
     const order: TouchLayoutOffset[] = ['low', 'mid', 'high'];
     touchLayoutOffset = order[(order.indexOf(touchLayoutOffset) + 1) % order.length] ?? 'low';
     saveGameSetting(platform.storage, 'touchLayoutOffset', touchLayoutOffset);
+    releaseAllTouchControls();
     audio.playUiClick();
     updateSortieUi();
+  };
+  const toggleTouchStickMode = () => {
+    touchStickMode = touchStickMode === 'floating' ? 'fixed' : 'floating';
+    saveGameSetting(platform.storage, 'touchStickMode', touchStickMode);
+    releaseAllTouchControls();
+    audio.playUiClick();
+    updateSortieUi();
+    syncTutorialUi();
+  };
+  const toggleTouchHandedness = () => {
+    touchHandedness = touchHandedness === 'right' ? 'left' : 'right';
+    saveGameSetting(platform.storage, 'touchHandedness', touchHandedness);
+    releaseAllTouchControls();
+    audio.playUiClick();
+    updateSortieUi();
+    syncTutorialUi();
   };
   const applyManualQuality = (next: QualityTier) => {
     quality = next;
@@ -1085,15 +1187,29 @@ async function boot(): Promise<void> {
   let tutToastText = '';
   let tutToastTimerSec = 0;
 
+  const getTouchSteerPrompt = (): { readonly prompt: string; readonly tip: string } => {
+    const side = touchHandedness === 'left' ? 'right' : 'left';
+    if (touchStickMode === 'floating') {
+      return {
+        prompt: `Touch & drag anywhere on the ${side} steering area`,
+        tip: 'The stick spawns under your thumb. Release to level straight.',
+      };
+    }
+    return {
+      prompt: `Drag the ${side} thumbstick to climb, dive, and turn`,
+      tip: 'Release the stick and the jet auto-levels.',
+    };
+  };
+
   const TUTORIAL_TOUCH_PROMPTS: Record<string, { readonly prompt: string; readonly tip: string }> = {
-    throttle: { prompt: 'Hold SPEED + or SPEED − on the bottom right', tip: 'Tap this panel, NEXT, or Enter to continue.' },
-    steer: { prompt: 'Drag the left thumbstick to climb, dive, and turn', tip: 'Release the stick and the jet auto-levels.' },
-    cannon: { prompt: 'Hold 30mm on the right to fire the cannon', tip: 'Aim slightly ahead of moving targets.' },
+    throttle: { prompt: 'Hold SPEED + or SPEED − near your weapon thumb', tip: 'Tap this panel, NEXT, or Enter to continue.' },
+    steer: { prompt: 'Touch & drag anywhere on the left steering area', tip: 'The stick spawns under your thumb. Release to level straight.' },
+    cannon: { prompt: 'Hold 30mm to fire the cannon', tip: 'Aim slightly ahead of moving targets.' },
     'missile-flare': { prompt: 'Tap AAM, ASM, or FLR on the sides', tip: 'Flares break incoming missile locks.' },
     pause: { prompt: 'Tap CAM to switch view or || to pause', tip: 'Tap PLAY to start flying!' },
   };
 
-  const SPOTLIGHT_IDS = ['btn-boost', 'btn-brake', 'touch-stick', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
+  const SPOTLIGHT_IDS = ['btn-boost', 'btn-brake', 'touch-stick-zone', 'touch-stick', 'slot-cannon', 'slot-aim', 'slot-agm', 'slot-flare', 'cam-chip', 'pause-btn'];
   const tutControlRects: Record<string, TutorialControlRect> = {};
   const clearSpotlights = () => {
     for (const id of SPOTLIGHT_IDS) document.getElementById(id)?.classList.remove('tut-spotlight');
@@ -1117,7 +1233,7 @@ async function boot(): Promise<void> {
         bottom: r.bottom * sy,
       };
     }
-    return { stepId: step.id, controls: tutControlRects, inputMode, dimmed: true };
+    return { stepId: step.id, controls: tutControlRects, inputMode, touchStickMode, touchHandedness, dimmed: true };
   };
 
   const syncTutorialUi = () => {
@@ -1155,7 +1271,9 @@ async function boot(): Promise<void> {
           return `<span class="tut-dot ${cls}"></span>`;
         }).join('');
       }
-      const touchCopy = inputMode === 'touch' ? TUTORIAL_TOUCH_PROMPTS[step.id] : undefined;
+      const touchCopy = inputMode === 'touch'
+        ? (step.id === 'steer' ? getTouchSteerPrompt() : TUTORIAL_TOUCH_PROMPTS[step.id])
+        : undefined;
       tutorialText.textContent = touchCopy ? touchCopy.prompt : step.prompt;
       if (tutorialTip) {
         tutorialTip.textContent = touchCopy
@@ -1174,7 +1292,10 @@ async function boot(): Promise<void> {
         tutorialInputSwitchBtn.textContent = inputMode === 'touch' ? 'TOUCH → KB' : 'KB → TOUCH';
       }
       for (const id of step.spotlightIds) document.getElementById(id)?.classList.add('tut-spotlight');
-      if (step.id === 'steer' && inputMode === 'touch') document.getElementById('touch-stick')?.classList.add('tut-spotlight');
+      if (step.id === 'steer' && inputMode === 'touch') {
+        const steerSpotId = touchStickMode === 'floating' ? 'touch-stick-zone' : 'touch-stick';
+        document.getElementById(steerSpotId)?.classList.add('tut-spotlight');
+      }
     }
   };
   syncTutorialUi();
@@ -1367,6 +1488,8 @@ async function boot(): Promise<void> {
 
   const openHangar = () => {
     if (hangarModal && !hangarModal.classList.contains('hidden')) return;
+    releaseAllTouchControls();
+    keys.clear();
     audio.playUiClick();
     closeMpDevNotice();
     renderHangarUi();
@@ -1395,6 +1518,8 @@ async function boot(): Promise<void> {
       return;
     }
     loadingSortie = true;
+    releaseAllTouchControls();
+    keys.clear();
     if (switchSortieBtn) switchSortieBtn.textContent = 'LOADING...';
     const old = active;
     old.renderer?.dispose();
@@ -1420,6 +1545,8 @@ async function boot(): Promise<void> {
   };
 
   const doRetry = () => {
+    releaseAllTouchControls();
+    keys.clear();
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
     active.world.applyHangarProgress(hangar);
@@ -1437,6 +1564,7 @@ async function boot(): Promise<void> {
     careerCompleteModal?.classList.add('hidden');
     skipDepartureBtn?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
+    updateSteeringZone();
     setPaused(false);
     active.predictor.clear();
   };
@@ -1506,6 +1634,8 @@ async function boot(): Promise<void> {
   const startPlay = () => {
     audio.unlock();
     if (isPlaying) return;
+    releaseAllTouchControls();
+    keys.clear();
     activeCareerLevel = null;
     careerStagesModal?.classList.add('hidden');
     careerLevelsModal?.classList.add('hidden');
@@ -1552,6 +1682,7 @@ async function boot(): Promise<void> {
     careerCompleteModal?.classList.add('hidden');
     skipDepartureBtn?.classList.add('hidden');
     hudChrome?.classList.remove('hidden');
+    updateSteeringZone();
     syncTutorialUi();
   };
   const setPaused = (paused: boolean) => {
@@ -1566,6 +1697,8 @@ async function boot(): Promise<void> {
 
   const openSettings = (from: 'title' | 'pause') => {
     if (settingsModal && !settingsModal.classList.contains('hidden')) return;
+    releaseAllTouchControls();
+    keys.clear();
     audio.playUiClick();
     closeMpDevNotice();
     settingsReturnTo = from;
@@ -1579,6 +1712,7 @@ async function boot(): Promise<void> {
     if (settingsReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
   };
   const openContact = (from: 'title' | 'pause' | 'settings') => {
+    releaseAllTouchControls();
     audio.playUiClick();
     contactReturnTo = from;
     if (contactCopyStatus) contactCopyStatus.textContent = '';
@@ -1593,6 +1727,7 @@ async function boot(): Promise<void> {
     else if (contactReturnTo === 'settings') settingsModal?.classList.remove('hidden');
   };
   const openModeModal = (from: 'title' | 'pause') => {
+    releaseAllTouchControls();
     modeReturnTo = from;
     if (from === 'pause') pauseModal?.classList.add('hidden');
     updateSortieUi();
@@ -1697,6 +1832,8 @@ async function boot(): Promise<void> {
   autoQualityBtn?.addEventListener('click', toggleAutoQuality);
   textSizeBtn?.addEventListener('click', toggleTextSize);
   touchOffsetBtn?.addEventListener('click', cycleTouchOffset);
+  touchStickModeBtn?.addEventListener('click', toggleTouchStickMode);
+  touchHandBtn?.addEventListener('click', toggleTouchHandedness);
   contactCopyBtn?.addEventListener('click', () => {
     const email = 'support.apexfighter@gmail.com';
     const report = (ok: boolean) => {
@@ -1894,14 +2031,18 @@ async function boot(): Promise<void> {
     if (!el) return;
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (isTutorialPaused()) return;
+      e.stopPropagation();
+      if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       audio.unlock();
-      if (isPlaying && !isPaused && !firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
+      if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
       try { el.setPointerCapture(e.pointerId); } catch {}
       holdSets[key].press(e.pointerId);
+      el.classList.add('lit');
     });
     const up = (e: PointerEvent) => {
-      holdSets[key].release(e.pointerId);
+      const stillHeld = holdSets[key].release(e.pointerId);
+      if (!stillHeld) el.classList.remove('lit');
       try { if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
     };
     el.addEventListener('pointerup', up);
@@ -1913,10 +2054,46 @@ async function boot(): Promise<void> {
   bindHold(btnBrake, 'brake');
   bindHold(slotCannon, 'cannon');
 
+  if (touchStickZoneEl) {
+    touchStickZoneEl.addEventListener('pointerdown', (e) => {
+      if (touchStickMode !== 'floating' || inputMode !== 'touch') return;
+      if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target !== touchStickZoneEl) return;
+      if (!isPointInZone(e.clientX, e.clientY, cachedSteeringZone)) return;
+      if (touchStick.active) return;
+      e.preventDefault();
+      audio.unlock();
+      if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
+      const radius = computeFloatingStickRadius(window.innerWidth, window.innerHeight);
+      if (touchStick.begin(e.pointerId, e.clientX, e.clientY, e.clientX, e.clientY, radius)) {
+        try { touchStickZoneEl.setPointerCapture(e.pointerId); } catch {}
+        positionFloatingStickElement();
+        syncStickVisual();
+      }
+    });
+    touchStickZoneEl.addEventListener('pointermove', (e) => {
+      if (!touchStick.move(e.pointerId, e.clientX, e.clientY)) return;
+      e.preventDefault();
+      syncStickVisual();
+    });
+    const endFloatingStick = (e: PointerEvent) => {
+      if (!touchStick.end(e.pointerId)) return;
+      try { if (touchStickZoneEl.hasPointerCapture(e.pointerId)) touchStickZoneEl.releasePointerCapture(e.pointerId); } catch {}
+      syncStickVisual();
+    };
+    touchStickZoneEl.addEventListener('pointerup', endFloatingStick);
+    touchStickZoneEl.addEventListener('pointercancel', endFloatingStick);
+    touchStickZoneEl.addEventListener('lostpointercapture', endFloatingStick);
+  }
+
   if (touchStickEl) {
     touchStickEl.addEventListener('pointerdown', (e) => {
+      if (touchStickMode !== 'fixed' || inputMode !== 'touch') return;
       e.preventDefault();
-      if (inputMode !== 'touch' || !isPlaying || isPaused || isTutorialPaused()) return;
+      e.stopPropagation();
+      if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       audio.unlock();
       if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
       const rect = touchStickEl.getBoundingClientRect();
@@ -1929,12 +2106,12 @@ async function boot(): Promise<void> {
       }
     });
     touchStickEl.addEventListener('pointermove', (e) => {
-      if (!touchStick.move(e.pointerId, e.clientX, e.clientY)) return;
+      if (touchStickMode !== 'fixed' || !touchStick.move(e.pointerId, e.clientX, e.clientY)) return;
       e.preventDefault();
       syncStickVisual();
     });
     const endStick = (e: PointerEvent) => {
-      if (!touchStick.end(e.pointerId)) return;
+      if (touchStickMode !== 'fixed' || !touchStick.end(e.pointerId)) return;
       try { if (touchStickEl.hasPointerCapture(e.pointerId)) touchStickEl.releasePointerCapture(e.pointerId); } catch {}
       syncStickVisual();
     };
@@ -1945,13 +2122,28 @@ async function boot(): Promise<void> {
 
   const triggerTouchFire = (fn: () => boolean, sfx: () => void) => {
     audio.unlock();
-    if (!isPlaying || isPaused || isTutorialPaused()) return;
+    if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
     if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
     if (fn()) sfx();
   };
-  slotFlare?.addEventListener('click', () => triggerTouchFire(() => active.world.deployFlares(), () => audio.playFlarePop()));
-  slotAim?.addEventListener('click', () => triggerTouchFire(() => active.world.fireMissile(), () => audio.playMissileLaunch()));
-  slotAgm?.addEventListener('click', () => triggerTouchFire(() => active.world.fireAgm(), () => audio.playAgmLaunch()));
+  const bindInstantAction = (el: HTMLElement | null, fn: () => boolean, sfx: () => void) => {
+    if (!el) return;
+    // Instant pointerdown avoids mobile click delay and prevents duplicate mouse/touch firing.
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      triggerTouchFire(fn, sfx);
+    });
+    // Preserve keyboard Enter/Space activation (e.detail === 0).
+    el.addEventListener('click', (e) => {
+      if (e.detail !== 0) return;
+      triggerTouchFire(fn, sfx);
+    });
+  };
+  bindInstantAction(slotFlare, () => active.world.deployFlares(), () => audio.playFlarePop());
+  bindInstantAction(slotAim, () => active.world.fireMissile(), () => audio.playMissileLaunch());
+  bindInstantAction(slotAgm, () => active.world.fireAgm(), () => audio.playAgmLaunch());
 
   const BLOCK_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
   window.addEventListener('keydown', (e) => {
@@ -2036,20 +2228,33 @@ async function boot(): Promise<void> {
   window.addEventListener('keyup', (e) => keys.delete(e.code));
 
   const resize = () => {
+    const nextW = window.innerWidth;
+    const nextH = window.innerHeight;
     const maxDpr = quality === 'portal-fast' ? 1.5 : 2;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
-    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    const w = Math.max(1, Math.floor(nextW * dpr));
+    const h = Math.max(1, Math.floor(nextH * dpr));
     if (activeGpuCanvas.width !== w || activeGpuCanvas.height !== h) { activeGpuCanvas.width = w; activeGpuCanvas.height = h; }
     if (hudCanvas.width !== w || hudCanvas.height !== h) { hudCanvas.width = w; hudCanvas.height = h; }
-    if (inputMode === 'touch' && isPortraitViewport()) {
+    const sigResize = isSignificantViewportResize(lastViewportW, lastViewportH, nextW, nextH);
+    lastViewportW = nextW;
+    lastViewportH = nextH;
+    updateSteeringZone();
+    if (sigResize || (inputMode === 'touch' && isPortraitViewport())) {
       releaseAllTouchControls();
-      if (isPlaying && !isPaused) setPaused(true);
+    }
+    if (inputMode === 'touch' && isPortraitViewport() && isPlaying && !isPaused) {
+      setPaused(true);
     }
   };
   resize();
   window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => {
+    releaseAllTouchControls();
+    resize();
+  });
   window.addEventListener('beforeunload', () => {
+    loadingSortie = true;
     hangarPreview?.dispose(); platform.dispose(); active.renderer?.dispose(); baker.dispose(); active.loopback.dispose(); audio.dispose();
   });
 
@@ -2563,7 +2768,7 @@ async function boot(): Promise<void> {
       muted: audio.muted,
       reducedMotion,
       uiTextScale: uiTextSize === 'large' ? 1.15 : 1,
-      openingCueText: isPlaying && world.airborneSec < 4.5 && world.player.alive && !world.missionComplete && !depStatus && !activeCareerLevel?.boss
+      openingCueText: isPlaying && tutToastTimerSec <= 0 && world.airborneSec < 4.5 && world.player.alive && !world.missionComplete && !depStatus && !activeCareerLevel?.boss
         ? (activeCareerLevel ? `LV ${activeCareerLevel.levelNumber}: ${activeCareerLevel.objectiveText}` : `${active.mission.code}: ${active.mission.brief}`)
         : undefined,
       careerTimerSec: activeCareerLevel ? world.timeRemainingSec : null,
