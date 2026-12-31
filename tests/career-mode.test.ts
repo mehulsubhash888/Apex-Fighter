@@ -368,7 +368,9 @@ describe('Distinct stage geography, open-water placement, gate clearances, and d
       expect(climb.player.vfx.mach).toBe(0);
       expect(climb.player.aglMeters).toBe(0);
       for (let i = 0; i < 420; i++) {
-        climb.stepFixed({ seq: i + 1, pitch: 0.32, roll: -0.45, yaw: 0.65, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
+        // In default manual 360° mode, keep wings level during rollout and apply a gentle yaw turn + climb after liftoff.
+        const bankCmd = i >= 240 && i < 252 ? -0.25 : 0.0;
+        climb.stepFixed({ seq: i + 1, pitch: 0.32, roll: bankCmd, yaw: 0.45, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
         fastStraight.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 1.0, afterburner: true }, FIXED_DT_SEC);
         level.stepFixed({ seq: i + 1, pitch: 0.0, roll: 0.0, yaw: 0.0, throttle: 0.45, afterburner: false }, FIXED_DT_SEC);
       }

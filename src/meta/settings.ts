@@ -7,10 +7,11 @@ import {
   type SafeStorage,
 } from '../platform/types';
 import { resolveInitialAutoAccel } from '../sim/flight';
-import type { ControlScheme } from '../sim/worldEvents';
+import type { ControlScheme, FlightAssistMode } from '../sim/worldEvents';
 
 export const SETTINGS_KEYS = {
   ctrl: 'apex_ctrl_v1',
+  flightAssist: 'apex_flight_assist_v1',
   autoAccel: 'apex_auto_accel_v1',
   inputMode: 'apex_input_mode_v1',
   volume: 'apex_volume_v1',
@@ -39,6 +40,7 @@ export interface GameSettings {
   quality: QualityTier;
   autoQuality: boolean;
   controlScheme: ControlScheme;
+  flightAssist: FlightAssistMode;
   autoAccel: boolean;
   sensitivity: number;
   inputMode: InputMode;
@@ -105,6 +107,7 @@ export function loadGameSettings(
     quality: isQualityTier(savedQuality) ? savedQuality : recommendedQuality,
     autoQuality: savedAutoQuality === '0' || savedAutoQuality === 'false' ? false : true,
     controlScheme: storage.getItem(SETTINGS_KEYS.ctrl) === 'sim-inverted' ? 'sim-inverted' : 'arcade',
+    flightAssist: storage.getItem(SETTINGS_KEYS.flightAssist) === 'auto-level' ? 'auto-level' : 'manual',
     autoAccel: resolveInitialAutoAccel(storage.getItem(SETTINGS_KEYS.autoAccel)),
     sensitivity: clampSensitivity(storage.getItem(SETTINGS_KEYS.sensitivity), DEFAULT_SENSITIVITY),
     inputMode: resolveInitialInputMode(deviceType, storage.getItem(SETTINGS_KEYS.inputMode)),
@@ -141,6 +144,9 @@ export function saveGameSetting<K extends keyof GameSettings>(
       break;
     case 'controlScheme':
       storage.setItem(SETTINGS_KEYS.ctrl, String(value));
+      break;
+    case 'flightAssist':
+      storage.setItem(SETTINGS_KEYS.flightAssist, value === 'auto-level' ? 'auto-level' : 'manual');
       break;
     case 'autoAccel':
       storage.setItem(SETTINGS_KEYS.autoAccel, value ? 'on' : 'off');

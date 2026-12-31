@@ -635,7 +635,7 @@ export async function tryCreateApexWebGpuRenderer(
           (extra.ammoAgm ?? 0) >= 2,
         ];
         const ordTmp: MutableVec3 = { x: 0, y: 0, z: 0 };
-        if (player.alive && extra.cameraMode !== 'cockpit') {
+        if (player.alive && extra.cameraMode !== 'cockpit' && extra.cameraMode !== 'front') {
           for (let oi = 0; oi < MAX_ORDNANCE_SLOTS; oi++) {
             const spec = ordLocalOffsets[oi]!;
             const buf = ordnanceUniformBufs[oi]!;
@@ -654,7 +654,7 @@ export async function tryCreateApexWebGpuRenderer(
         if (gateCount > 0) device.queue.writeBuffer(gateInstBuf, 0, gateInstData, 0, gateCount * 8);
 
         const playerLivery = LIVERY_PRESETS[extra.liveryIndex] ?? LIVERY_PRESETS[0]!;
-        const startIdx = extra.cameraMode === 'cockpit' || (extra.cameraMode === 'crash' && !player.alive) ? 1 : 0;
+        const startIdx = extra.cameraMode === 'cockpit' || extra.cameraMode === 'front' || (extra.cameraMode === 'crash' && !player.alive) ? 1 : 0;
         const drawCount = Math.min(snapshot.entities.length, MAX_RENDER_ENTITIES);
         for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
@@ -798,7 +798,7 @@ export async function tryCreateApexWebGpuRenderer(
           hdrPass.setBindGroup(1, jetBG1[i]);
           hdrPass.drawIndexed(jm.indices.length);
         }
-        if (player.alive && extra.cameraMode !== 'cockpit') {
+        if (player.alive && extra.cameraMode !== 'cockpit' && extra.cameraMode !== 'front') {
           hdrPass.setVertexBuffer(0, ordVB); hdrPass.setIndexBuffer(ordIB, 'uint32');
           for (let oi = 0; oi < MAX_ORDNANCE_SLOTS; oi++) {
             if (!ordActive[oi]) continue;

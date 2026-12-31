@@ -23,6 +23,7 @@ import {
   type ActiveWarning,
   type ControlScheme,
   type CrashReason,
+  type FlightAssistMode,
   type GroundTarget,
   type HangarProgress,
   type MissionId,
@@ -148,6 +149,7 @@ export class SimulationWorld {
   public mode: SimulationMode;
   public shardId: string | null;
   public controlScheme: ControlScheme = 'arcade';
+  public flightAssist: FlightAssistMode = 'manual';
   public readonly terrainRevision: number;
   public readonly wfcRevision: number;
   public readonly player: MutableEntityState;
@@ -1532,7 +1534,7 @@ export class SimulationWorld {
       this.terrainHeightAt,
       undefined,
       {
-        autoLevelRoll: this.controlScheme === 'arcade',
+        autoLevelRoll: this.flightAssist === 'auto-level',
         waterLevelMeters: this.waterLevelMeters,
         engineMult: this.engineMult,
         turnMult: this.turnMult,

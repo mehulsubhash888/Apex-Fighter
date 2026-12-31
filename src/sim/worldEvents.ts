@@ -16,6 +16,7 @@ export function isWaterBiome(biome: WorldBiome): boolean {
   return biome === 'ocean' || biome === 'coast' || biome === 'archipelago' || biome === 'carrier';
 }
 export type ControlScheme = 'arcade' | 'sim-inverted';
+export type FlightAssistMode = 'manual' | 'auto-level';
 
 export type CrashReason =
   | 'TERRAIN IMPACT'

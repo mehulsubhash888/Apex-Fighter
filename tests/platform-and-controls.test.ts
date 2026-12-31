@@ -80,7 +80,7 @@ describe('Platform adapters, QualityTier contract, and rudder turning', () => {
 
     // Hold RIGHT turn (D / ArrowRight) for 5 full seconds (300 steps): never barrel rolls!
     for (let i = 0; i < 300; i++) {
-      stepFighter6Dof(jet, { seq: i + 1, pitch: 0, roll: 1, yaw: -1, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0);
+      stepFighter6Dof(jet, { seq: i + 1, pitch: 0, roll: 1, yaw: -1, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0, undefined, { autoLevelRoll: true });
       quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
       quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
       const bankRad = Math.abs(Math.atan2(-right.y, Math.max(0.05, up.y)));
@@ -90,7 +90,7 @@ describe('Platform adapters, QualityTier contract, and rudder turning', () => {
 
     // Release steering for 1.2 seconds (72 steps): smoothly snaps straight back to level wings!
     for (let i = 0; i < 72; i++) {
-      stepFighter6Dof(jet, { seq: 301 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0);
+      stepFighter6Dof(jet, { seq: 301 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: false }, FIXED_DT_SEC, 0.7, () => 0, undefined, { autoLevelRoll: true });
     }
     quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
     quatRotateVec3Into(jet.orientation, 0, 1, 0, up);

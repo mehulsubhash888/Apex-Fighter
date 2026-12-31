@@ -110,7 +110,7 @@ export function stepAfterburnerControl(
 export interface FlightStepOptions {
   /** Enable real aerodynamic stall, gravity bleed, and G-load simulation (default true). */
   readonly realAero?: boolean | undefined;
-  /** When true, aircraft keeps fly-by-wire auto-level assist (arcade); false = pure stick roll (sim). */
+  /** When true, aircraft keeps optional fly-by-wire auto-level assist; default false = pure manual 360° attitude. */
   readonly autoLevelRoll?: boolean | undefined;
   /** Optional ocean surface level used to calculate true radar altitude (AGL). */
   readonly waterLevelMeters?: number | null | undefined;
@@ -215,7 +215,7 @@ export function stepFighter6Dof(
 ): void {
   if (!state.alive) return;
   const dt = clamp(dtRaw, 1e-5, MAX_FIXED_DT_SEC);
-  const autoLevel = options?.autoLevelRoll ?? true;
+  const autoLevel = options?.autoLevelRoll ?? false;
   const engineMult = options?.engineMult ?? 1.0;
   const turnMult = options?.turnMult ?? 1.0;
 
@@ -267,10 +267,13 @@ export function stepFighter6Dof(
     targetWy = _worldUpBody.y * turnRateRadPerSec;
     targetWz += _worldUpBody.z * turnRateRadPerSec;
   } else {
-    // Sim-inverted pure stick: direct body roll, pitch, and rudder yaw.
+    // Manual 360° attitude control: direct body pitch, roll, and rudder yaw.
+    // Releasing controls damps angular rate cleanly to zero while preserving current orientation.
     targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.42 * controlAuthority;
-    targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.92 * controlAuthority;
-    const bankYaw = clamp(-_rightWorld.y, -1, 1) * 0.58 * Math.max(0.1, _upWorld.y);
+    targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
+    // Gentle coordinated yaw only during upright sustained bank (never levels wings or pitch).
+    const uprightFactor = clamp(_upWorld.y, 0, 1);
+    const bankYaw = clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor;
     targetWy += bankYaw;
   }
 
@@ -345,7 +348,8 @@ export function stepFighter6Dof(
     const excess = clamp((absAoa - spec.criticalAoaRad) / 0.35, 0, 1);
     cL = Math.sign(aoaRad) * (spec.liftSlopePerRad * spec.criticalAoaRad * (1 - 0.62 * excess));
   }
-  // Baseline trim lift keeps level cruise silky straight without requiring constant stick back.
+  // Baseline trim lift resists gravity gently when upright so manual pitch holds straight without unwanted drift.
+  // Scales down smoothly near vertical/inverted so full 360° loops & inverted flight stay clean and predictable.
   const trimCl = clamp((spec.massKg * GRAVITY_MPS2) / Math.max(qDyn * spec.wingAreaM2, 1), 0, 1.35);
   const totalCl = clamp(cL + (isStalling ? trimCl * 0.35 : trimCl * Math.max(0, _upWorld.y)), -1.8, 2.2);
 

@@ -956,7 +956,7 @@
         .settings-grid .setting-slider-box { grid-column: span 2; padding: 5px 10px; }
         #settings-modal .setting-slider-box input[type='range'] { min-height: 22px; }
         #settings-modal .menu-btn { padding: 5px 8px; font-size: 11px; line-height: 1.15; }
-        .settings-grid #settings-contact-btn { grid-column: 1 / -1 !important; }
+        .settings-grid #reset-tut-btn, .settings-grid #settings-contact-btn { grid-column: 1 / -1 !important; }
         .setting-slider-box { padding: 6px 10px; }
         #hangar-modal .modal-card { display: flex; flex-direction: column; overflow: hidden; }
         #hangar-preview-canvas { height: 96px; margin-bottom: 8px; }
@@ -1424,6 +1424,23 @@
         body.input-touch #slot-cannon { top: calc(50% + 54px); }
         body.input-touch .tutorial-pill { left: 50%; max-width: min(84vw, 286px); }
       }
+      @media (max-width: 720px) {
+        body.input-touch.cam-cockpit #throttle-stack {
+          right: calc(10px + env(safe-area-inset-right, 0px));
+          bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+          gap: 5px;
+        }
+        body.input-touch.touch-left-handed.cam-cockpit #throttle-stack {
+          right: auto;
+          left: calc(10px + env(safe-area-inset-left, 0px));
+        }
+        body.input-touch.cam-cockpit .chev-btn {
+          min-width: 58px;
+          height: 44px;
+          padding: 2px 6px;
+          font-size: 9.5px;
+        }
+      }
 
       /* Portrait prompt strictly for touch mode so narrow desktop windows keep working */
       #rotate-overlay {
@@ -1726,13 +1743,14 @@
           <button id="auto-quality-btn" class="menu-btn" type="button">AUTO QUALITY: ON</button>
           <button id="text-size-btn" class="menu-btn" type="button">TEXT SIZE: NORMAL</button>
           <button id="ctrl-btn" class="menu-btn" type="button">CONTROLS: ARCADE</button>
+          <button id="flight-assist-btn" class="menu-btn" type="button">FLIGHT ASSIST: MANUAL</button>
           <button id="input-mode-btn" class="menu-btn" type="button">INPUT: KEYBOARD</button>
           <button id="auto-accel-btn" class="menu-btn" type="button">AUTO-ACCEL: OFF</button>
           <button id="reduced-motion-btn" class="menu-btn" type="button">REDUCED MOTION: OFF</button>
           <button id="touch-stick-mode-btn" class="menu-btn" type="button">STEERING: FLOATING</button>
           <button id="touch-hand-btn" class="menu-btn" type="button">LAYOUT: RIGHT-HAND</button>
           <button id="touch-offset-btn" class="menu-btn" type="button">TOUCH HEIGHT: LOW</button>
-          <button id="reset-tut-btn" class="menu-btn" type="button">REPLAY TUTORIAL</button>
+          <button id="reset-tut-btn" class="menu-btn" style="grid-column:1 / -1;" type="button">REPLAY TUTORIAL</button>
           <button id="settings-contact-btn" class="menu-btn" style="grid-column:1 / -1;" type="button">CONTACT US</button>
           <div id="auto-quality-status" class="settings-note" aria-live="polite"></div>
         </div>

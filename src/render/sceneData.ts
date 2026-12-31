@@ -175,10 +175,25 @@ export class SharedCameraRig {
       desiredFovDeg = 60;
       this.initialized = false;
     } else if (cameraMode === 'cockpit') {
+      // Exact pilot-head attachment to aircraft unit quaternion: zero lag, 360° roll/inverted with no flips.
       renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
-      quatRotateVec3Into(renderQT, 0, 1.55, -2.0, this.tmpUp);
+      quatRotateVec3Into(renderQT, 0, 1.56, -1.65, this.tmpUp);
+      const vib = extra.stallActive && extra.screenShake > 0 ? 0.08 : 0;
+      const sx = vib > 0 ? Math.sin(snapshot.simTimeSec * 52.7) * vib : 0;
+      const sy = vib > 0 ? Math.cos(snapshot.simTimeSec * 61.1) * vib : 0;
+      camWorldPos = [
+        player.positionMeters[0] + this.tmpUp.x + sx,
+        player.positionMeters[1] + this.tmpUp.y + sy,
+        player.positionMeters[2] + this.tmpUp.z,
+      ];
+      desiredFovDeg = clamp(66 + (speedMps - 180) * 0.042 + (player.vfx.afterburner ? 2.5 : 0), 64, 78);
+      this.initialized = false;
+    } else if (cameraMode === 'front') {
+      // Unobstructed exterior nose/front view aligned straight ahead with aircraft quaternion.
+      renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
+      quatRotateVec3Into(renderQT, 0, 1.35, -7.8, this.tmpUp);
       camWorldPos = [player.positionMeters[0] + this.tmpUp.x, player.positionMeters[1] + this.tmpUp.y, player.positionMeters[2] + this.tmpUp.z];
-      desiredFovDeg = clamp(62 + (speedMps - 180) * 0.048 + (player.vfx.afterburner ? 3.5 : 0), 60, 78);
+      desiredFovDeg = clamp(64 + (speedMps - 180) * 0.045, 62, 76);
       this.initialized = false;
     } else if (cameraMode === 'target' && extra.lockedTargetPos) {
       this.camQuat.x = player.orientationQuat[0]; this.camQuat.y = player.orientationQuat[1];

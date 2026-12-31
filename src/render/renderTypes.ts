@@ -7,7 +7,23 @@ import type { WingtipVortexPool } from './vfxBuffers';
 
 export type { QualityTier } from '../../shared/QualityTier';
 export type RendererBackend = 'webgpu' | 'webgl2' | 'canvas2d-fallback';
-export type CameraViewMode = 'chase' | 'cockpit' | 'target' | 'orbit' | 'crash';
+export type CameraViewMode = 'chase' | 'cockpit' | 'front' | 'target' | 'orbit' | 'crash';
+
+export const GAMEPLAY_CAMERA_ORDER: readonly CameraViewMode[] = ['chase', 'cockpit', 'front', 'target'] as const;
+
+export function nextGameplayCameraMode(current: CameraViewMode): CameraViewMode {
+  const idx = GAMEPLAY_CAMERA_ORDER.indexOf(current);
+  return GAMEPLAY_CAMERA_ORDER[(idx + 1) % GAMEPLAY_CAMERA_ORDER.length] ?? 'chase';
+}
+
+export function getCameraModeLabel(mode: CameraViewMode): string {
+  switch (mode) {
+    case 'cockpit': return 'COCKPIT';
+    case 'front': return 'FRONT';
+    case 'target': return 'LOCK';
+    default: return 'CHASE';
+  }
+}
 
 export interface ProjectedPoint {
   readonly x: number;

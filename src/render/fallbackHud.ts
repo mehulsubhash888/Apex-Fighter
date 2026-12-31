@@ -6,6 +6,7 @@ import { SHARD_CELL_XZ_METERS } from '../net/shardServer';
 import { DISPLAY_SPEED_SCALE, GAME_TIME_SCALE } from '../sim/constants';
 import type { ActiveWarning, GroundTarget, SkyGate } from '../sim/worldEvents';
 import type { ProjectedPoint } from './renderTypes';
+import { drawCockpitOverlay } from './cockpitOverlay';
 import {
   ALT_TAPE_MAJOR_M,
   ALT_TAPE_MINOR_M,
@@ -342,76 +343,103 @@ export function renderHudOverlay(
     }
   }
 
-  // 2) Symmetrical Curved Glass Cockpit HUD Arcs framing the jet!
+  // 2) Symmetrical Curved Glass HUD Arcs (exterior views) OR Immersive Cockpit Frame + Live MFDs!
+  const isCockpit = meta.cameraMode === 'cockpit';
   const arcR = Math.min(width * 0.37, height * 0.58);
   const leftStart = Math.PI - 0.72;
   const leftEnd = Math.PI + 0.72;
   const rightStart = -0.72;
   const rightEnd = 0.72;
-
-  ctx.save();
-  ctx.lineWidth = 1.6 * dprScale;
-  ctx.strokeStyle = 'rgba(200, 244, 255, 0.58)';
-  ctx.beginPath(); ctx.arc(cx, cy, arcR, leftStart, leftEnd); ctx.stroke();
-  ctx.beginPath(); ctx.arc(cx, cy, arcR, rightStart, rightEnd); ctx.stroke();
-
-  // Moving curved speed & altitude tapes gliding past stationary arrow pointers on the arcs.
   const pillY = cy - 10 * dprScale;
   const pillOffset = 28 * pillScale;
-  const tapeScale = Math.max(0.78, dprScale);
-  const tapeHalfSpan = Math.min(arcR * 0.48, (height < 540 ? 124 : 196) * Math.max(1, dprScale));
-  const tapeFontPx = hudPx(10.5);
 
-  drawMovingTape(
-    ctx,
-    {
-      value: speedKphRaw,
-      minValue: 0,
-      maxValue: 3600,
-      minorStep: SPEED_TAPE_MINOR_KPH,
-      majorStep: SPEED_TAPE_MAJOR_KPH,
-      pxPerUnit: 0.56 * tapeScale,
-      halfSpanPx: tapeHalfSpan,
-      side: 'left',
-      maskMinDy: -22 * pillScale,
-      maskMaxDy: 68 * pillScale,
-    },
-    { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
-  );
-  drawMovingTape(
-    ctx,
-    {
-      value: altMetersRaw,
-      minValue: 0,
-      maxValue: 4500,
-      minorStep: ALT_TAPE_MINOR_M,
-      majorStep: ALT_TAPE_MAJOR_M,
-      pxPerUnit: 1.12 * tapeScale,
-      halfSpanPx: tapeHalfSpan,
-      side: 'right',
-      datumWarnValue: 0,
-      maskMinDy: -22 * pillScale,
-      maskMaxDy: 40 * pillScale,
-    },
-    { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
-  );
+  if (isCockpit) {
+    drawCockpitOverlay(
+      ctx,
+      width,
+      height,
+      snapshot,
+      {
+        aglMeters: meta.aglMeters,
+        gLoad: meta.gLoad,
+        fuel: meta.fuel,
+        stallActive: meta.stallActive,
+        incomingMissile: meta.incomingMissile,
+        lockedTargetId: meta.lockedTargetId,
+        activeWarnings: meta.activeWarnings,
+        ammoMissiles: meta.ammoMissiles,
+        ammoAgm: meta.ammoAgm,
+        ammoCannon: meta.ammoCannon,
+        ammoFlares: meta.ammoFlares,
+        reducedMotion: meta.reducedMotion,
+        uiTextScale: meta.uiTextScale,
+      },
+      pitchRad,
+      rollRad,
+    );
+  } else {
+    ctx.save();
+    ctx.lineWidth = 1.6 * dprScale;
+    ctx.strokeStyle = 'rgba(200, 244, 255, 0.58)';
+    ctx.beginPath(); ctx.arc(cx, cy, arcR, leftStart, leftEnd); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, arcR, rightStart, rightEnd); ctx.stroke();
 
-  // Curved cyan reload / ammo gauge arcs hugging the left (flare) and right (AIM/AGM/30mm) slots!
-  const drawReloadArc = (a0: number, a1: number, ratio: number, col: string) => {
-    const r = arcR + 7 * dprScale;
-    ctx.lineWidth = 5 * dprScale;
-    ctx.strokeStyle = 'rgba(12, 34, 48, 0.45)';
-    ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
-    if (ratio > 0.01) {
-      ctx.strokeStyle = col;
-      ctx.beginPath(); ctx.arc(cx, cy, r, a0, a0 + (a1 - a0) * Math.min(1, ratio)); ctx.stroke();
-    }
-  };
-  drawReloadArc(Math.PI - 0.14, Math.PI + 0.14, meta.flareReloadRatio, meta.ammoFlares > 0 ? '#7df6ff' : '#ff9800');
-  drawReloadArc(-0.50, -0.20, meta.aimReloadRatio, meta.ammoMissiles > 0 ? '#7df6ff' : '#ff9800');
-  drawReloadArc(-0.14, 0.14, meta.agmReloadRatio, meta.ammoAgm > 0 ? '#7df6ff' : '#ff9800');
-  drawReloadArc(0.20, 0.50, meta.cannonReloadRatio, '#7df6ff');
-  ctx.restore();
+    // Moving curved speed & altitude tapes gliding past stationary arrow pointers on the arcs.
+    const tapeScale = Math.max(0.78, dprScale);
+    const tapeHalfSpan = Math.min(arcR * 0.48, (height < 540 ? 124 : 196) * Math.max(1, dprScale));
+    const tapeFontPx = hudPx(10.5);
+
+    drawMovingTape(
+      ctx,
+      {
+        value: speedKphRaw,
+        minValue: 0,
+        maxValue: 3600,
+        minorStep: SPEED_TAPE_MINOR_KPH,
+        majorStep: SPEED_TAPE_MAJOR_KPH,
+        pxPerUnit: 0.56 * tapeScale,
+        halfSpanPx: tapeHalfSpan,
+        side: 'left',
+        maskMinDy: -22 * pillScale,
+        maskMaxDy: 68 * pillScale,
+      },
+      { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
+    );
+    drawMovingTape(
+      ctx,
+      {
+        value: altMetersRaw,
+        minValue: 0,
+        maxValue: 4500,
+        minorStep: ALT_TAPE_MINOR_M,
+        majorStep: ALT_TAPE_MAJOR_M,
+        pxPerUnit: 1.12 * tapeScale,
+        halfSpanPx: tapeHalfSpan,
+        side: 'right',
+        datumWarnValue: 0,
+        maskMinDy: -22 * pillScale,
+        maskMaxDy: 40 * pillScale,
+      },
+      { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
+    );
+
+    // Curved cyan reload / ammo gauge arcs hugging the left (flare) and right (AIM/AGM/30mm) slots!
+    const drawReloadArc = (a0: number, a1: number, ratio: number, col: string) => {
+      const r = arcR + 7 * dprScale;
+      ctx.lineWidth = 5 * dprScale;
+      ctx.strokeStyle = 'rgba(12, 34, 48, 0.45)';
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+      if (ratio > 0.01) {
+        ctx.strokeStyle = col;
+        ctx.beginPath(); ctx.arc(cx, cy, r, a0, a0 + (a1 - a0) * Math.min(1, ratio)); ctx.stroke();
+      }
+    };
+    drawReloadArc(Math.PI - 0.14, Math.PI + 0.14, meta.flareReloadRatio, meta.ammoFlares > 0 ? '#7df6ff' : '#ff9800');
+    drawReloadArc(-0.50, -0.20, meta.aimReloadRatio, meta.ammoMissiles > 0 ? '#7df6ff' : '#ff9800');
+    drawReloadArc(-0.14, 0.14, meta.agmReloadRatio, meta.ammoAgm > 0 ? '#7df6ff' : '#ff9800');
+    drawReloadArc(0.20, 0.50, meta.cannonReloadRatio, '#7df6ff');
+    ctx.restore();
+  }
 
   // Left Speed Pill (1024kph) + Right Altitude Pill (1858m) pointing inward from arcs!
   const drawArcPill = (x: number, y: number, w: number, h: number, label: string, sub: string, alignLeft: boolean) => {
@@ -491,67 +519,44 @@ export function renderHudOverlay(
     ctx.restore();
   }
 
-  // Cockpit Mode Pitch Ladder for genuine FPV instrument feel!
-  if (meta.cameraMode === 'cockpit') {
-    const pitchDeg = (pitchRad * 180) / Math.PI;
+  if (!isCockpit) {
+    drawArcPill(
+      cx - arcR + pillOffset,
+      pillY,
+      88 * pillScale,
+      26 * pillScale,
+      `${speedKph}kph`,
+      `M ${displayMach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
+      true,
+    );
+    drawArcPill(
+      cx + arcR - pillOffset,
+      pillY,
+      84 * pillScale,
+      26 * pillScale,
+      `${Math.round(altMetersRaw)}m`,
+      `RA ${Math.round(meta.aglMeters)}m  α${((entity.vfx.angleOfAttackRad * 180) / Math.PI).toFixed(0)}°`,
+      false,
+    );
+
+    // Subtle Fuel Gauge Pill tucked beneath Left Speed Pill!
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-rollRad);
-    ctx.strokeStyle = 'rgba(125, 246, 255, 0.72)';
-    ctx.fillStyle = '#e8ffff';
-    ctx.lineWidth = 1.4 * dprScale;
-    ctx.font = `bold ${Math.round(10 * dprScale)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-    ctx.textAlign = 'right';
-    const pxPerDeg = height / 62;
-    for (let deg = -40; deg <= 40; deg += 10) {
-      const y = (pitchDeg - deg) * pxPerDeg;
-      if (Math.abs(y) > height * 0.28) continue;
-      const w = deg === 0 ? 110 * dprScale : 54 * dprScale;
-      ctx.beginPath();
-      ctx.moveTo(-w, y); ctx.lineTo(-22 * dprScale, y);
-      ctx.moveTo(22 * dprScale, y); ctx.lineTo(w, y);
-      ctx.stroke();
-      if (deg !== 0) ctx.fillText(`${deg}`, -w - 6 * dprScale, y + 3 * dprScale);
-    }
+    const fw = 76 * pillScale;
+    const fx = cx - arcR + pillOffset + 4 * pillScale;
+    const fy = pillY + 38 * pillScale;
+    ctx.fillStyle = 'rgba(6, 26, 40, 0.72)';
+    ctx.fillRect(fx, fy, fw, 6 * pillScale);
+    ctx.fillStyle = meta.fuel < 20 ? hudRed : meta.fuel < 40 ? hudGold : '#7df6ff';
+    ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * pillScale);
+    ctx.font = `bold ${hudPx(9)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    ctx.textAlign = 'left';
+    const fuelLbl = meta.fuel < 20 ? `FUEL ${Math.round(meta.fuel)}% !` : `FUEL ${Math.round(meta.fuel)}%`;
+    drawHaloText(fuelLbl, fx, fy + 16 * pillScale, meta.fuel < 20 ? '#ffd1cd' : '#e8ffff', 3.2);
     ctx.restore();
   }
 
-  drawArcPill(
-    cx - arcR + pillOffset,
-    pillY,
-    88 * pillScale,
-    26 * pillScale,
-    `${speedKph}kph`,
-    `M ${displayMach.toFixed(2)}  ${meta.gLoad >= 0 ? '+' : ''}${meta.gLoad.toFixed(1)}G`,
-    true,
-  );
-  drawArcPill(
-    cx + arcR - pillOffset,
-    pillY,
-    84 * pillScale,
-    26 * pillScale,
-    `${Math.round(altMetersRaw)}m`,
-    `RA ${Math.round(meta.aglMeters)}m  α${((entity.vfx.angleOfAttackRad * 180) / Math.PI).toFixed(0)}°`,
-    false,
-  );
-
-  // Subtle Fuel Gauge Pill tucked beneath Left Speed Pill!
-  ctx.save();
-  const fw = 76 * pillScale;
-  const fx = cx - arcR + pillOffset + 4 * pillScale;
-  const fy = pillY + 38 * pillScale;
-  ctx.fillStyle = 'rgba(6, 26, 40, 0.72)';
-  ctx.fillRect(fx, fy, fw, 6 * pillScale);
-  ctx.fillStyle = meta.fuel < 20 ? hudRed : meta.fuel < 40 ? hudGold : '#7df6ff';
-  ctx.fillRect(fx, fy, fw * Math.max(0, Math.min(1, meta.fuel / 100)), 6 * pillScale);
-  ctx.font = `bold ${hudPx(9)}px ui-monospace, SFMono-Regular, Consolas, monospace`;
-  ctx.textAlign = 'left';
-  const fuelLbl = meta.fuel < 20 ? `FUEL ${Math.round(meta.fuel)}% !` : `FUEL ${Math.round(meta.fuel)}%`;
-  drawHaloText(fuelLbl, fx, fy + 16 * pillScale, meta.fuel < 20 ? '#ffd1cd' : '#e8ffff', 3.2);
-  ctx.restore();
-
   // Crisp subtle green gun pip slightly ahead of the jet nose + hitmarker X!
-  const pipY = cy + 28 * dprScale;
+  const pipY = isCockpit ? cy : cy + 28 * dprScale;
   ctx.strokeStyle = meta.lockedTargetId ? hudGold : '#4ef57b';
   ctx.lineWidth = 2.1 * dprScale;
   ctx.beginPath(); ctx.arc(cx, pipY, 10 * dprScale, 0, Math.PI * 2); ctx.stroke();

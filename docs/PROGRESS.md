@@ -303,3 +303,29 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - **WebGPU (`960×540`):** `carrier-1` `2.42 s` sim (`4.15 s` wall), `ddg-1` `2.35 s` sim (`4.07 s` wall), `rig-1` `2.43 s` sim (`4.22 s` wall).
     - **WebGL2 (`800×450`):** `carrier-1` `2.37 s` sim (`4.08 s` wall), `ddg-1` `2.43 s` sim (`4.18 s` wall), `rig-1` `2.36 s` sim (`4.06 s` wall).
     - Confirmed smooth tilt, attached radar masts, compact foam/smoke dissipating cleanly after submersion, and zero floating remnants. *(Wall-clock reflects `GAME_TIME_SCALE = 0.58`.)*
+
+---
+
+## First-Person Cockpit Camera, Synchronized Warnings, 360° Flight & Manual Attitude Control
+- **Recovery tag:** `checkpoint-pre-cockpit-360` (`5f660d5`).
+- **Unrestricted 360° flight & manual attitude default (`src/sim/flight.ts`, `src/sim/worldEvents.ts`, `src/sim/world.ts`, `src/meta/settings.ts`, `src/main.ts`, `index.html`):**
+  - Changed `stepFighter6Dof` default `autoLevelRoll` from `true` → `false` and added `FlightAssistMode = 'manual' | 'auto-level'` (`apex_flight_assist_v1`, default `'manual'`), exposed as **Settings → `FLIGHT ASSIST: MANUAL / AUTO-LEVEL`**.
+  - Manual mode removes bank-angle clamps and automatic wings-/pitch-leveling: releasing pitch retains pitch; releasing roll/bank retains bank (both keyboard and floating/fixed touch joystick). Full 360° vertical loops, rolls, and sustained inverted flight operate continuously through unit quaternions `[x, y, z, w]` without gimbal lock or camera flips. Optional `AUTO-LEVEL` assist remains available in Settings.
+- **Cockpit camera & 4-mode cycle (`src/render/renderTypes.ts`, `src/render/sceneData.ts`, `src/render/renderer.ts`, `src/render/webgl2Renderer.ts`):**
+  - Extended `CameraViewMode` with `'front'` and defined `GAMEPLAY_CAMERA_ORDER = ['chase', 'cockpit', 'front', 'target']` (`CHASE → COCKPIT → FRONT → LOCK`), cycled via `C` (guarded against key repeat) or the mobile `CAM` chip while preserving Home's independent `'orbit'` showcase loop.
+  - Attached both `'cockpit'` (`[0, 1.56, -1.65]`) and `'front'` (`[0, 1.35, -7.8]`) directly to the aircraft unit quaternion (zero smoothing lag, inverted flight without flips) and hid the exterior player jet/ordnance in both views across WebGPU and WebGL2.
+- **Original cockpit overlay & live synchronized warnings (`src/render/cockpitOverlay.ts`, `src/render/fallbackHud.ts`, `index.html`, `src/main.ts`):**
+  - Built `buildCockpitTelemetry()` and `drawCockpitOverlay()`: swept outer canopy arch/pillars, subtle upper-corner glass reflections (disabled under Reduced Motion), dark-haloed 360° quaternion pitch ladder (`-90°..+90°`, dashed below horizon) + nose waterline mark, and compact lower-center anti-glare console with 3 live digital MFDs:
+    - Left `FLT DATA`: `HDG`, `SPD`, `MCH`, `ALT`, `AGL`, `G` (desktop).
+    - Center `ADI` ball: rotating quaternion sky/earth hemispheres, horizon bar, `P/R` digital readout, and `INV` tag.
+    - Right `SYS/WARN`: `FUEL`/`HULL` bars (side-by-side compact `FL`/`HP` bars on phones) + 2×4 annunciator matrix (`PULL UP`, `TERRAIN`, `STALL`, `OVER-G`, `CRIT HP`, `MISSILE`, `OVERSPD`, `LO FUEL`) synchronized with simulation warnings (color + symbol + text; steady under Reduced Motion).
+  - Adapted HUD in Cockpit mode to hide duplicate outer Chase arcs, moving tapes, and speed/alt/fuel pills while keeping targets, FPM, gun pip, top bar, radar, and P1/P2 warning banners.
+  - Cleared `cam-cockpit` on crash/Home; hid `departureHud` while `TRAINING COMPLETE` toast shows; tucked touch `#throttle-stack` cleanly to the far corner in `cam-cockpit` below `720 px` width to keep `640×360` clear; made `#reset-tut-btn` full-width in Settings for symmetric desktop (2-col) and mobile landscape (4-col) grids.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (`27/27` files, `118/118` tests, including new `tests/cockpit-and-360.test.ts` and updated `tests/career-mode.test.ts`, `tests/platform-and-controls.test.ts`, `tests/m3-render-foundation.test.ts`).
+  - `npm run package:portals` (`standalone/poki/crazygames` `602.5 KiB` zip, `81` modules, `0` leaks) & `npm run package:test-unlock` (`603.6 KiB` zip, `81` modules).
+  - `cockpit_360_qa.mjs` (muted Edge, `dist-test-unlock/`):
+    - **Desktop WebGPU (`1280×720`)**: `0` console/page errors; `cameraCycleSequence: ["cockpit","front","target","chase","cockpit"]`; stationary `S1-L1` runway (`0 kph`, `0m AGL`); `sawInvertedLoop: true` (`minUpY: -0.996`); pitch retained inverted (`+11° → +10°` over 1 s), bank retained (`-22.1° → -19.6°` over 1 s); all 7 simultaneous warnings + Reduced Motion + Restart/Home clears verified; continuous `cockpit_360.mp4` visually inspected.
+    - **Mobile Landscape WebGL2 (`800×450` touch + `640×360` clearance)**: `0` console/page errors; `#cam-chip` cycle verified; floating touch drag released inverted (`roll -164.8° → -163.4°`, zero stuck input after pause/resume); `sawInvertedLoop: true` (`minUpY: -0.993`); multi-warnings + Restart/Home clears verified; continuous `cockpit_360.mp4` and unblocked `640×360` screenshots inspected cleanly.
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`, updated for 4-mode `KeyC` cycle): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware testing remains pending.

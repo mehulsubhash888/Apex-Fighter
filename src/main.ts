@@ -62,7 +62,12 @@ import { renderHudOverlay } from './render/fallbackHud';
 import type { TutorialControlRect, TutorialOverlayInput } from './render/tutorialCallouts';
 import { HangarPreviewRenderer } from './render/hangarPreview';
 import { ParticlePool } from './render/particlePool';
-import type { ApexRenderer, CameraViewMode } from './render/renderTypes';
+import {
+  getCameraModeLabel,
+  nextGameplayCameraMode,
+  type ApexRenderer,
+  type CameraViewMode,
+} from './render/renderTypes';
 import { AIRCRAFT_VFX_ANCHORS } from './render/sceneGeometry';
 import { WingtipVortexPool } from './render/vfxBuffers';
 import { FIXED_DT_SEC, GAME_TIME_SCALE } from './sim/constants';
@@ -80,6 +85,7 @@ import {
   LIVERY_PRESETS,
   MISSION_PRESETS,
   type ControlScheme,
+  type FlightAssistMode,
   type GroundTarget,
   type HangarProgress,
   type MissionId,
@@ -375,6 +381,7 @@ async function boot(): Promise<void> {
   const touchOffsetBtn = document.getElementById('touch-offset-btn');
   const touchStickModeBtn = document.getElementById('touch-stick-mode-btn');
   const touchHandBtn = document.getElementById('touch-hand-btn');
+  const flightAssistBtn = document.getElementById('flight-assist-btn');
   const modeModal = document.getElementById('mode-modal');
   const modeCloseBtn = document.getElementById('mode-close-btn');
   const modeSelectSolo = document.getElementById('mode-select-solo');
@@ -587,11 +594,13 @@ async function boot(): Promise<void> {
   let modeReturnTo: 'title' | 'pause' = 'title';
   let firstInputFired = false;
   let controlScheme: ControlScheme = initialSettings.controlScheme;
+  let flightAssist: FlightAssistMode = initialSettings.flightAssist;
   let autoAccel = initialSettings.autoAccel;
   let sensitivity = initialSettings.sensitivity;
   let reducedMotion = initialSettings.reducedMotion;
   let inputMode: InputMode = initialSettings.inputMode;
   active.world.controlScheme = controlScheme;
+  active.world.flightAssist = flightAssist;
   let cameraMode: CameraViewMode = 'orbit';
   let preferredCam: CameraViewMode = 'chase';
   let showDebug = false;
@@ -747,6 +756,36 @@ async function boot(): Promise<void> {
         particles.spawnShipFirePlume([gt.position[0], gt.position[1] + 14, gt.position[2]], 1.5, 0.42);
         return true;
       },
+      setCameraMode: (mode: CameraViewMode) => {
+        preferredCam = mode;
+        if (isPlaying && active.world.player.alive) cameraMode = mode;
+        updateSortieUi();
+      },
+      setFlightAssist: (mode: FlightAssistMode) => {
+        flightAssist = mode;
+        active.world.flightAssist = mode;
+        updateSortieUi();
+      },
+      setTestWarningState: (opts: { health?: number; fuel?: number; stall?: boolean; overG?: boolean; incoming?: boolean; pullUp?: boolean; overspeed?: boolean }) => {
+        const w = active.world;
+        if (opts.health !== undefined) w.player.health = opts.health;
+        if (opts.fuel !== undefined) w.player.fuel = opts.fuel;
+        if (opts.stall !== undefined) w.player.stallActive = opts.stall;
+        if (opts.overG !== undefined) { w.player.overGActive = opts.overG; w.player.gLoad = opts.overG ? 9.6 : 1.0; }
+        if (opts.incoming !== undefined) w.incomingWarning = opts.incoming;
+        if (opts.pullUp !== undefined) w.pullUpWarning = opts.pullUp;
+        if (opts.overspeed !== undefined) w.player.overspeedActive = opts.overspeed;
+        const built: typeof w.activeWarnings = [];
+        if (w.pullUpWarning) built.push({ code: 'PULL_UP', label: 'PULL UP', priority: 1 });
+        if (w.player.stallActive) built.push({ code: 'STALL', label: 'STALL', priority: 1 });
+        if (w.player.overGActive) built.push({ code: 'OVER_G', label: `OVER-G (${w.player.gLoad.toFixed(1)}G)`, priority: 1 });
+        if (w.player.health <= 25) built.push({ code: 'CRITICAL_HP', label: 'CRITICAL DAMAGE', priority: 1 });
+        if (w.incomingWarning) built.push({ code: 'MISSILE', label: 'MISSILE — FLARES [X]', priority: 2 });
+        if (w.player.overspeedActive) built.push({ code: 'OVERSPEED', label: 'OVERSPEED', priority: 2 });
+        if (w.player.fuel < 20) built.push({ code: 'BINGO_FUEL', label: 'BINGO FUEL', priority: 2 });
+        built.sort((a, b) => a.priority - b.priority);
+        w.activeWarnings = built;
+      },
       getTelemetry: () => {
         const w = active.world;
         const ai = w.aiAgents
@@ -770,10 +809,31 @@ async function boot(): Promise<void> {
           departureActive: w.departureActive,
           departureLiftoff: w.departureLiftoff,
           playerSpeedKph: Math.round(Math.hypot(w.player.velocity.x, w.player.velocity.y, w.player.velocity.z) * 3.6),
+          playerMach: Math.round(w.player.vfx.mach * 100) / 100,
           playerY: Math.round(w.player.position.y * 10) / 10,
           playerZ: Math.round(w.player.position.z * 10) / 10,
           playerAgl: Math.round(w.player.aglMeters * 10) / 10,
+          playerHealth: Math.round(w.player.health),
+          playerFuel: Math.round(w.player.fuel),
           playerAlive: w.player.alive,
+          cameraMode,
+          flightAssist,
+          orientationQuat: [
+            Math.round(w.player.orientation.x * 10000) / 10000,
+            Math.round(w.player.orientation.y * 10000) / 10000,
+            Math.round(w.player.orientation.z * 10000) / 10000,
+            Math.round(w.player.orientation.w * 10000) / 10000,
+          ],
+          warnings: {
+            pullUp: w.pullUpWarning,
+            terrain: w.player.aglMeters < 160 && w.player.position.y > 0,
+            stall: w.player.stallActive,
+            overG: w.player.overGActive,
+            criticalHp: w.player.health <= 25,
+            incoming: w.incomingWarning,
+            overspeed: w.player.overspeedActive,
+            bingoFuel: w.player.fuel <= 20,
+          },
           ai,
           targets: w.groundTargets.map((g) => ({
             id: g.id,
@@ -929,6 +989,7 @@ async function boot(): Promise<void> {
     active = await buildSortie(getMissionSpec(activeMissionId), baker, activeGpuCanvas, hangar, quality, lvl);
     active.world.showcaseMode = false;
     active.world.controlScheme = controlScheme;
+    active.world.flightAssist = flightAssist;
     crashModalShown = false;
     victoryModalShown = false;
     seedVisuals(active);
@@ -992,6 +1053,7 @@ async function boot(): Promise<void> {
       titleCtrlBtn.classList.toggle('active', isSim);
     }
     if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM' : 'CONTROLS: ARCADE';
+    if (flightAssistBtn) flightAssistBtn.textContent = flightAssist === 'auto-level' ? 'FLIGHT ASSIST: AUTO-LEVEL' : 'FLIGHT ASSIST: MANUAL';
     if (titleAutoAccelBtn) {
       titleAutoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
       titleAutoAccelBtn.classList.toggle('active', autoAccel);
@@ -1049,9 +1111,10 @@ async function boot(): Promise<void> {
     setSlotTag(slotAgm, isTouch ? 'ASM · TAP' : 'ASM [K]');
     setSlotTag(slotCannon, isTouch ? '30mm · HOLD' : '30mm [SPC]');
     if (camChip) {
-      const lbl = preferredCam === 'cockpit' ? 'HUD' : preferredCam === 'target' ? 'LOCK' : 'CHASE';
+      const lbl = getCameraModeLabel(preferredCam);
       camChip.textContent = isTouch ? `CAM: ${lbl}` : `CAM: ${lbl} [C]`;
     }
+    document.body.classList.toggle('cam-cockpit', isPlaying && cameraMode === 'cockpit');
     if (switchSortieBtn instanceof HTMLButtonElement) {
       if (activeCareerLevel) {
         switchSortieBtn.textContent = 'CAREER STAGES';
@@ -1082,6 +1145,14 @@ async function boot(): Promise<void> {
     controlScheme = controlScheme === 'arcade' ? 'sim-inverted' : 'arcade';
     active.world.controlScheme = controlScheme;
     saveGameSetting(platform.storage, 'controlScheme', controlScheme);
+    audio.playUiClick();
+    updateSortieUi();
+  };
+  const toggleFlightAssist = () => {
+    flightAssist = flightAssist === 'manual' ? 'auto-level' : 'manual';
+    active.world.flightAssist = flightAssist;
+    saveGameSetting(platform.storage, 'flightAssist', flightAssist);
+    releaseAllTouchControls();
     audio.playUiClick();
     updateSortieUi();
   };
@@ -1166,8 +1237,7 @@ async function boot(): Promise<void> {
     updateSortieUi();
   };
   const cycleCamera = () => {
-    const order: CameraViewMode[] = ['chase', 'cockpit', 'target'];
-    preferredCam = order[(order.indexOf(preferredCam) + 1) % order.length] ?? 'chase';
+    preferredCam = nextGameplayCameraMode(preferredCam);
     if (isPlaying && active.world.player.alive) cameraMode = preferredCam;
     updateSortieUi();
   };
@@ -1528,6 +1598,7 @@ async function boot(): Promise<void> {
     active = await buildSortie(getMissionSpec(missionId), baker, activeGpuCanvas, hangar, quality);
     active.world.showcaseMode = !isPlaying;
     active.world.controlScheme = controlScheme;
+    active.world.flightAssist = flightAssist;
     crashModalShown = false;
     victoryModalShown = false;
     crashModal?.classList.add('hidden');
@@ -1549,6 +1620,7 @@ async function boot(): Promise<void> {
     keys.clear();
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
+    active.world.flightAssist = flightAssist;
     active.world.applyHangarProgress(hangar);
     sortieCounter += 1;
     scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
@@ -1619,6 +1691,7 @@ async function boot(): Promise<void> {
     active.world.showcaseMode = true;
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
+    active.world.flightAssist = flightAssist;
     active.world.applyHangarProgress(hangar);
     sortieCounter += 1;
     scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
@@ -1662,6 +1735,7 @@ async function boot(): Promise<void> {
     active.world.showcaseMode = false;
     active.world.resetPlayer();
     active.world.controlScheme = controlScheme;
+    active.world.flightAssist = flightAssist;
     active.world.applyHangarProgress(hangar);
     sortieCounter += 1;
     scoreTracker = new SortieScoreTracker(`s-${Date.now()}-${sortieCounter}`, activeMissionId);
@@ -1824,6 +1898,7 @@ async function boot(): Promise<void> {
   m4Btn?.addEventListener('click', () => { void switchMission('m4-canyon-showdown'); });
   titleCtrlBtn?.addEventListener('click', toggleControls);
   ctrlBtn?.addEventListener('click', toggleControls);
+  flightAssistBtn?.addEventListener('click', toggleFlightAssist);
   titleAutoAccelBtn?.addEventListener('click', toggleAutoAccel);
   autoAccelBtn?.addEventListener('click', toggleAutoAccel);
   titleInputBtn?.addEventListener('click', toggleInputMode);
@@ -2326,6 +2401,12 @@ async function boot(): Promise<void> {
           pitchCmd = -upVal;
           rollCmd = -sideDir;
           yawCmd = (keys.has('KeyQ') ? 0.9 : 0) - (keys.has('KeyE') ? 0.9 : 0);
+        } else if (flightAssist === 'manual') {
+          // Manual 360° attitude control: pure pitch & roll with dedicated Q/E rudder yaw.
+          // Releasing controls retains current pitch/bank angle with zero unwanted auto-leveling!
+          pitchCmd = upVal;
+          rollCmd = -sideDir;
+          yawCmd = (keys.has('KeyQ') ? 0.75 : 0) - (keys.has('KeyE') ? 0.75 : 0);
         } else {
           pitchCmd = upVal;
           yawCmd = Math.max(-1, Math.min(1, sideDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
@@ -2398,6 +2479,7 @@ async function boot(): Promise<void> {
             particles.spawnShipFirePlume(ev.position, 1.8);
             audio.playCrashImpact();
             cameraMode = 'crash';
+            document.body.classList.remove('cam-cockpit');
             hudChrome?.classList.add('hidden');
             platform.gameplayStop();
             break;
@@ -2774,7 +2856,7 @@ async function boot(): Promise<void> {
       careerTimerSec: activeCareerLevel ? world.timeRemainingSec : null,
       checkpointText: world.checkpointBannerTimerSec > 0 ? world.checkpointBannerText : undefined,
       bossHud: activeCareerLevel ? world.getBossStatus() : null,
-      departureHud: depStatus ? { progress: depStatus.progress, stageLabel: depStatus.stageLabel, prompt: depStatus.prompt } : null,
+      departureHud: depStatus && tutToastTimerSec <= 0 ? { progress: depStatus.progress, stageLabel: depStatus.stageLabel, prompt: depStatus.prompt } : null,
       showDebug,
       isPlaying,
       gates: world.gates,

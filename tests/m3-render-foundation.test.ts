@@ -91,7 +91,7 @@ describe('M3.1 shared render foundation, GL clip-space matrices, and texture cac
     const rig = new SharedCameraRig();
     const particles = new ParticlePool();
 
-    for (const mode of ['orbit', 'chase', 'cockpit', 'target', 'crash'] as const) {
+    for (const mode of ['orbit', 'chase', 'cockpit', 'front', 'target', 'crash'] as const) {
       const res = rig.update(player, snap, mode, {
         gates: world.gates,
         groundTargets: world.groundTargets,

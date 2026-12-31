@@ -649,7 +649,7 @@ export function tryCreateApexWebGl2Renderer(
         glCtx.disable(glCtx.CULL_FACE);
         const playerLivery = LIVERY_PRESETS[extra.liveryIndex] ?? LIVERY_PRESETS[0]!;
         const playerAirIdx = Math.max(0, Math.min(2, extra.aircraftIndex ?? 0));
-        const startIdx = extra.cameraMode === 'cockpit' || (extra.cameraMode === 'crash' && !player.alive) ? 1 : 0;
+        const startIdx = extra.cameraMode === 'cockpit' || extra.cameraMode === 'front' || (extra.cameraMode === 'crash' && !player.alive) ? 1 : 0;
         const drawCount = Math.min(snapshot.entities.length, MAX_RENDER_ENTITIES);
 
         glCtx.useProgram(jetProg.program);
@@ -682,7 +682,7 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.drawElements(glCtx.TRIANGLES, jg.indexCount, glCtx.UNSIGNED_INT, 0);
         }
 
-        if (player.alive && extra.cameraMode !== 'cockpit') {
+        if (player.alive && extra.cameraMode !== 'cockpit' && extra.cameraMode !== 'front') {
           const ordOffsets = getOrdnanceLocalOffsets(playerAirIdx);
           const ordActive = [
             (extra.ammoMissiles ?? 0) >= 1,

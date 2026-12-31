@@ -169,10 +169,11 @@ try {
   await page.waitForTimeout(450);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_cockpit.png') });
 
-  // Return to chase view and hold dive (KeyS in ARCADE mode) continuously until real impact triggers #crash-modal.
+  // Return to chase view (4-mode cycle: CHASE -> COCKPIT -> FRONT -> LOCK -> CHASE) and hold dive.
   // Use portal-fast (Digit1) + 640x360 during the dive only so headless SwiftShader executes the ~95 fixed-dt
   // frames needed under GAME_TIME_SCALE=0.58 + 1.6s debrief delay in ~18-22s instead of ~95s.
   // Flight physics, clampedFrameDt, input handling, and crash assertions remain completely unchanged.
+  await page.keyboard.press('KeyC');
   await page.keyboard.press('KeyC');
   await page.keyboard.press('KeyC');
   await page.waitForTimeout(300);
