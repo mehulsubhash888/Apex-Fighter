@@ -267,14 +267,17 @@ export function stepFighter6Dof(
     targetWy = _worldUpBody.y * turnRateRadPerSec;
     targetWz += _worldUpBody.z * turnRateRadPerSec;
   } else {
-    // Manual 360° attitude control: direct body pitch, roll, and rudder yaw.
-    // Releasing controls damps angular rate cleanly to zero while preserving current orientation.
-    targetWy = yawCmd * spec.yawRateMaxRadPerSec * 1.42 * controlAuthority;
+    // Manual 360° attitude control: direct body pitch & full-360° roll (no bank clamp, no auto-leveling).
+    // Apply yaw around WORLD +Y so A/D, arrow keys, and horizontal touch steering turn heading & flight path
+    // monotonically left/right without reversing or nosing down when passing 90°/180° bank during a turn.
     targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
-    // Gentle coordinated yaw only during upright sustained bank (never levels wings or pitch).
     const uprightFactor = clamp(_upWorld.y, 0, 1);
-    const bankYaw = clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor;
-    targetWy += bankYaw;
+    const bankYaw = Math.abs(yawCmd) < 0.02 ? clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor : 0;
+    const turnRateRadPerSec = yawCmd * 1.15 * controlAuthority + bankYaw;
+    quatRotateVec3InverseInto(state.orientation, 0, 1, 0, _worldUpBody);
+    targetWx += _worldUpBody.x * turnRateRadPerSec;
+    targetWy = _worldUpBody.y * turnRateRadPerSec;
+    targetWz += _worldUpBody.z * turnRateRadPerSec;
   }
 
   // Post-stall nose-drop & slight wing-drop when airflow separates!

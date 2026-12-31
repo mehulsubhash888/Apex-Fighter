@@ -810,6 +810,8 @@ async function boot(): Promise<void> {
           departureLiftoff: w.departureLiftoff,
           playerSpeedKph: Math.round(Math.hypot(w.player.velocity.x, w.player.velocity.y, w.player.velocity.z) * 3.6),
           playerMach: Math.round(w.player.vfx.mach * 100) / 100,
+          playerX: Math.round(w.player.position.x * 10) / 10,
+          playerVx: Math.round(w.player.velocity.x * 10) / 10,
           playerY: Math.round(w.player.position.y * 10) / 10,
           playerZ: Math.round(w.player.position.z * 10) / 10,
           playerAgl: Math.round(w.player.aglMeters * 10) / 10,
@@ -2401,13 +2403,9 @@ async function boot(): Promise<void> {
           pitchCmd = -upVal;
           rollCmd = -sideDir;
           yawCmd = (keys.has('KeyQ') ? 0.9 : 0) - (keys.has('KeyE') ? 0.9 : 0);
-        } else if (flightAssist === 'manual') {
-          // Manual 360° attitude control: pure pitch & roll with dedicated Q/E rudder yaw.
-          // Releasing controls retains current pitch/bank angle with zero unwanted auto-leveling!
-          pitchCmd = upVal;
-          rollCmd = -sideDir;
-          yawCmd = (keys.has('KeyQ') ? 0.75 : 0) - (keys.has('KeyE') ? 0.75 : 0);
         } else {
+          // Restore full A/D, arrow-key, and horizontal touch joystick turning alongside roll;
+          // manual 360° attitude retention and optional auto-level remain governed by flightAssist in SimulationWorld.
           pitchCmd = upVal;
           yawCmd = Math.max(-1, Math.min(1, sideDir + (keys.has('KeyQ') ? 0.6 : 0) - (keys.has('KeyE') ? 0.6 : 0)));
           rollCmd = -sideDir;

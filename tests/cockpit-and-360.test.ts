@@ -130,6 +130,62 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
     expect(rollRecovered).toBe(true);
   });
 
+  it('turns heading and flight path cleanly on left/right input without requiring Q/E in manual mode', () => {
+    const runTurn = (sideDir: number) => {
+      const jet = createInitialFighter(`turn-${sideDir}`, 'local');
+      jet.position.y = 500;
+      const fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
+      const right: MutableVec3 = { x: 1, y: 0, z: 0 };
+      const up: MutableVec3 = { x: 0, y: 1, z: 0 };
+      const samples: Array<{ t: number; hdg: number; roll: number; x: number; y: number; vx: number }> = [];
+      for (let i = 0; i < 120; i++) {
+        // Matches exact arcade mapping restored in src/main.ts (yawCmd = sideDir, rollCmd = -sideDir, no Q/E!)
+        stepFighter6Dof(
+          jet,
+          { seq: i + 1, pitch: 0, roll: -sideDir, yaw: sideDir, throttle: 0.85, afterburner: true },
+          FIXED_DT_SEC,
+          0.4,
+          () => 0,
+        );
+        if (i === 17 || i === 35 || i === 59 || i === 89 || i === 119) {
+          quatRotateVec3Into(jet.orientation, 0, 0, -1, fwd);
+          quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
+          quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
+          samples.push({
+            t: Math.round(((i + 1) / 60) * 100) / 100,
+            hdg: Math.round((((Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI) + 360) % 360 * 10) / 10,
+            roll: Math.round(((Math.atan2(-right.y, up.y) * 180) / Math.PI) * 10) / 10,
+            x: Math.round(jet.position.x),
+            y: Math.round(jet.position.y),
+            vx: Math.round(jet.velocity.x),
+          });
+        }
+      }
+      return { jet, samples };
+    };
+
+    const leftTurn = runTurn(1);
+    const rightTurn = runTurn(-1);
+    // Left turn turns heading monotonically CCW (360° -> 250°), moves X strictly negative, VX negative, while rolling full 360°.
+    expect(leftTurn.samples[0]!.vx).toBeLessThan(-20);
+    expect(leftTurn.samples[1]!.x).toBeLessThan(-20);
+    expect(leftTurn.samples[2]!.x).toBeLessThan(leftTurn.samples[1]!.x - 40);
+    expect(leftTurn.samples[4]!.x).toBeLessThan(-250);
+    expect(leftTurn.samples[4]!.hdg).toBeLessThan(leftTurn.samples[3]!.hdg);
+    expect(leftTurn.samples[3]!.hdg).toBeLessThan(leftTurn.samples[2]!.hdg);
+    expect(leftTurn.samples[2]!.hdg).toBeLessThan(leftTurn.samples[1]!.hdg);
+    expect(leftTurn.samples[1]!.hdg).toBeLessThan(leftTurn.samples[0]!.hdg);
+    // Right turn is the exact symmetric CW mirror (0° -> 109°), moves X strictly positive, VX positive, while rolling full 360°.
+    expect(rightTurn.samples[0]!.vx).toBeGreaterThan(20);
+    expect(rightTurn.samples[1]!.x).toBeGreaterThan(20);
+    expect(rightTurn.samples[2]!.x).toBeGreaterThan(rightTurn.samples[1]!.x + 40);
+    expect(rightTurn.samples[4]!.x).toBeGreaterThan(250);
+    expect(rightTurn.samples[4]!.hdg).toBeGreaterThan(rightTurn.samples[3]!.hdg);
+    expect(rightTurn.samples[3]!.hdg).toBeGreaterThan(rightTurn.samples[2]!.hdg);
+    expect(rightTurn.samples[2]!.hdg).toBeGreaterThan(rightTurn.samples[1]!.hdg);
+    expect(rightTurn.samples[1]!.hdg).toBeGreaterThan(rightTurn.samples[0]!.hdg);
+  });
+
   it('synchronizes live cockpit telemetry & warnings and clears warnings on reset/recovery', () => {
     const world = new SimulationWorld({
       id: 'cockpit-sync',
