@@ -27,6 +27,8 @@ export interface PilotInput {
   readonly roll: number;
   /** [-1, 1]: positive yaws nose left (RH +Y up). */
   readonly yaw: number;
+  /** Optional direct body roll [-1, 1] (-1 left, +1 right), decoupled from horizontal turn steering. */
+  readonly manualRoll?: number | undefined;
   /** [0, 1] dry throttle target. */
   readonly throttle: number;
   readonly afterburner: boolean;
@@ -222,6 +224,7 @@ export function stepFighter6Dof(
   const pitchCmd = clamp(input.pitch, -1, 1);
   const rollCmd = clamp(input.roll, -1, 1);
   const yawCmd = clamp(input.yaw, -1, 1);
+  const manualRoll = clamp(input.manualRoll ?? 0, -1, 1);
   state.throttle = clamp(input.throttle, 0.0, 1);
   const hasFuel = state.fuel > 0.2;
   const afterburnerOn = hasFuel && input.afterburner && state.throttle > 0.55;
@@ -246,16 +249,24 @@ export function stepFighter6Dof(
   let targetWz = 0;
   let worldYawRateRadPerSec = 0;
 
+  let preBankForClamp = 0;
   if (autoLevel) {
     // Original comfortable arcade mode:
-    // 1. Bank smoothly up to ±38° while steering left/right — NEVER barrel roll upside down!
-    // 2. Smoothly level wings straight back to 0° when steering is released!
-    // 3. Apply turn yaw directly around WORLD +Y via quaternion left-multiply so heading holds exact
-    //    direction after release with zero residual turning during the wing-leveling animation.
-    const currentBankRad = Math.atan2(-_rightWorld.y, Math.max(0.05, _upWorld.y));
-    const desiredBankRad = rollCmd * ARCADE_MAX_BANK_RAD;
-    const bankErr = desiredBankRad - currentBankRad;
-    targetWz = clamp(-bankErr * 7.2, -2.9, 2.9);
+    // 1. Joystick steering banks smoothly up to ±38° — NEVER barrel rolls upside down!
+    // 2. Separate D-pad manualRoll (-1 left, +1 right) rolls continuously while held without affecting yaw.
+    // 3. On release, wings smoothly return to 0° level along the shortest arc (zero residual turning!).
+    const currentBankRad = Math.atan2(-_rightWorld.y, _upWorld.y);
+    preBankForClamp = currentBankRad;
+    if (Math.abs(manualRoll) > 0.01) {
+      targetWz = -manualRoll * spec.rollRateMaxRadPerSec * 0.85 * controlAuthority;
+    } else if (_upWorld.y < -0.95 && Math.abs(currentBankRad) > 2.9) {
+      // Smooth deterministic tie-break when released dead upside-down.
+      targetWz = 2.6;
+    } else {
+      const desiredBankRad = rollCmd * ARCADE_MAX_BANK_RAD;
+      const bankErr = desiredBankRad - currentBankRad;
+      targetWz = clamp(-bankErr * 7.2, -2.9, 2.9);
+    }
 
     // Gently return nose toward level flight when pitch controls are released.
     if (Math.abs(pitchCmd) < 0.02 && Math.abs(_forwardWorld.y) < 0.55) {
@@ -266,7 +277,8 @@ export function stepFighter6Dof(
     worldYawRateRadPerSec = (yawCmd * 1.15 - rollCmd * 0.25) * controlAuthority;
   } else {
     // Optional advanced/manual 360° attitude mode (selectable in Settings).
-    targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
+    const combinedRoll = clamp(rollCmd + manualRoll, -1, 1);
+    targetWz = -combinedRoll * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
     const uprightFactor = clamp(_upWorld.y, 0, 1);
     const bankYaw = Math.abs(yawCmd) < 0.02 ? clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor : 0;
     worldYawRateRadPerSec = yawCmd * 1.15 * controlAuthority + bankYaw;
@@ -304,13 +316,14 @@ export function stepFighter6Dof(
   }
   quatNormalizeInPlace(state.orientation);
 
-  // Hard bank-angle safety clamp in Arcade mode so even extreme combinations never roll past ±40°.
-  if (autoLevel) {
+  // Hard bank-angle safety clamp in Arcade mode (only when already inside the upright turning envelope,
+  // so releasing D-pad roll from 45°/90°/180° levels smoothly with zero single-frame snap).
+  if (autoLevel && Math.abs(manualRoll) <= 0.01) {
     quatRotateVec3Into(state.orientation, 1, 0, 0, _rightWorld);
     quatRotateVec3Into(state.orientation, 0, 1, 0, _upWorld);
     const maxAllowed = ARCADE_MAX_BANK_RAD + 0.04;
-    const postBank = Math.atan2(-_rightWorld.y, Math.max(0.05, _upWorld.y));
-    if (Math.abs(postBank) > maxAllowed) {
+    const postBank = Math.atan2(-_rightWorld.y, _upWorld.y);
+    if (Math.abs(preBankForClamp) <= maxAllowed + 0.01 && Math.abs(postBank) > maxAllowed && _upWorld.y > 0.5) {
       const correction = postBank - Math.sign(postBank) * maxAllowed;
       quatIntegrateBodyOmega(state.orientation, 0, 0, correction, 1.0);
       quatNormalizeInPlace(state.orientation);

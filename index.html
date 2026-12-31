@@ -70,6 +70,7 @@
       }
       #gpu-canvas { pointer-events: none; z-index: 0; }
       #hud-canvas { pointer-events: none; z-index: 2; }
+      body.input-touch #hud-canvas { pointer-events: auto; touch-action: none; }
       #hud-chrome { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
       #tutorial-shield {
         position: fixed;
@@ -590,7 +591,7 @@
         z-index: 4;
       }
       #hud-chrome.hidden { display: none; }
-      #pause-btn, #cam-chip, .hud-slot, #throttle-stack { z-index: 10; }
+      #pause-btn, #cam-chip, .hud-slot, #throttle-stack, #touch-dpad { z-index: 10; }
 
       /* Top-Left Chamfered Pause Button */
       #pause-btn {
@@ -1362,6 +1363,61 @@
         left: auto;
         right: calc(20px + env(safe-area-inset-right, 0px));
       }
+      /* Right-side 4-way mobile D-pad (visible ONLY in touch mode; desktop keeps #throttle-stack untouched) */
+      #touch-dpad {
+        display: none;
+        position: fixed;
+        right: calc(108px + env(safe-area-inset-right, 0px));
+        bottom: calc(10px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
+        grid-template-columns: repeat(3, 46px);
+        grid-template-rows: repeat(3, 44px);
+        gap: 3px;
+        pointer-events: none;
+        touch-action: none;
+      }
+      body.input-touch #touch-dpad { display: grid; }
+      body.input-touch #throttle-stack { display: none; }
+      .dpad-btn {
+        pointer-events: auto;
+        touch-action: none;
+        cursor: pointer;
+        border: 1.5px solid rgba(125, 246, 255, 0.72);
+        border-radius: 10px;
+        background: rgba(12, 34, 54, 0.66);
+        color: #f0fcff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        padding: 0;
+        backdrop-filter: blur(5px);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+      }
+      .dpad-btn .dpad-arrow { font-size: 16px; font-weight: 900; color: #7df6ff; }
+      .dpad-btn .dpad-sub { font-size: 7.5px; font-weight: 800; letter-spacing: 0.04em; color: rgba(232, 255, 255, 0.85); margin-top: 2px; }
+      .dpad-btn.lit {
+        background: rgba(14, 116, 144, 0.90);
+        border-color: #ffffff;
+        box-shadow: 0 0 12px rgba(125, 246, 255, 0.72);
+      }
+      #dpad-up { grid-column: 2; grid-row: 1; }
+      #dpad-left { grid-column: 1; grid-row: 2; }
+      #dpad-right { grid-column: 3; grid-row: 2; }
+      #dpad-down { grid-column: 2; grid-row: 3; }
+      #dpad-left .dpad-arrow, #dpad-right .dpad-arrow { color: #c084fc; }
+      #dpad-left.lit, #dpad-right.lit {
+        background: rgba(107, 33, 168, 0.88);
+        box-shadow: 0 0 12px rgba(192, 132, 252, 0.75);
+      }
+      body.input-touch.touch-left-handed #touch-dpad {
+        right: auto;
+        left: calc(108px + env(safe-area-inset-left, 0px));
+      }
+      body.input-touch.touch-left-handed #touch-stick-zone {
+        left: auto;
+        right: 0;
+      }
       body.input-touch.touch-left-handed #slot-flare {
         left: auto;
         right: calc(16px + env(safe-area-inset-right, 0px));
@@ -1425,20 +1481,31 @@
         body.input-touch .tutorial-pill { left: 50%; max-width: min(84vw, 286px); }
       }
       @media (max-width: 720px) {
-        body.input-touch.cam-cockpit #throttle-stack {
-          right: calc(10px + env(safe-area-inset-right, 0px));
-          bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-          gap: 5px;
+        body.input-touch #touch-dpad {
+          grid-template-columns: repeat(3, 40px);
+          grid-template-rows: repeat(3, 38px);
+          gap: 2px;
+          right: calc(110px + env(safe-area-inset-right, 0px));
+          bottom: calc(8px + var(--touch-offset, 0px) + env(safe-area-inset-bottom, 0px));
         }
-        body.input-touch.touch-left-handed.cam-cockpit #throttle-stack {
+        body.input-touch.touch-left-handed #touch-dpad {
           right: auto;
-          left: calc(10px + env(safe-area-inset-left, 0px));
+          left: calc(110px + env(safe-area-inset-left, 0px));
         }
-        body.input-touch.cam-cockpit .chev-btn {
-          min-width: 58px;
-          height: 44px;
-          padding: 2px 6px;
-          font-size: 9.5px;
+        body.input-touch .dpad-btn .dpad-arrow { font-size: 14px; }
+        body.input-touch .dpad-btn .dpad-sub { font-size: 6.5px; }
+        body.input-touch.cam-cockpit #slot-aim { top: 20%; }
+        body.input-touch.cam-cockpit #slot-agm { top: 36%; }
+        body.input-touch.cam-cockpit #slot-cannon { top: 52%; }
+        body.input-touch.cam-cockpit #touch-dpad {
+          right: calc(8px + env(safe-area-inset-right, 0px));
+          bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+          grid-template-columns: repeat(3, 38px);
+          grid-template-rows: repeat(3, 36px);
+        }
+        body.input-touch.touch-left-handed.cam-cockpit #touch-dpad {
+          right: auto;
+          left: calc(8px + env(safe-area-inset-left, 0px));
         }
       }
 
@@ -1531,6 +1598,13 @@
       <div id="throttle-stack">
         <button id="btn-boost" class="chev-btn" type="button" aria-label="Speed Up"><span>SPEED +</span><span id="lbl-boost-key">SHIFT / +</span></button>
         <button id="btn-brake" class="chev-btn" type="button" aria-label="Speed Down"><span>SPEED −</span><span id="lbl-brake-key">CTRL / −</span></button>
+      </div>
+
+      <div id="touch-dpad" role="group" aria-label="Speed and Roll Controls">
+        <button id="dpad-up" class="dpad-btn" type="button" aria-label="Increase Speed"><span class="dpad-arrow">▲</span><span class="dpad-sub">SPD+</span></button>
+        <button id="dpad-left" class="dpad-btn" type="button" aria-label="Roll Left"><span class="dpad-arrow">◀</span><span class="dpad-sub">ROL L</span></button>
+        <button id="dpad-right" class="dpad-btn" type="button" aria-label="Roll Right"><span class="dpad-arrow">▶</span><span class="dpad-sub">ROL R</span></button>
+        <button id="dpad-down" class="dpad-btn" type="button" aria-label="Decrease Speed"><span class="dpad-arrow">▼</span><span class="dpad-sub">SPD−</span></button>
       </div>
 
       <div id="touch-stick-zone" aria-label="Touch steering area">

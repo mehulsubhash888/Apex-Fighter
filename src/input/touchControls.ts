@@ -225,3 +225,70 @@ export function combineControlAxis(keyboardAxis: number, touchAxis: number): num
   if (sum < -1) return -1;
   return sum;
 }
+
+export const AIRCRAFT_TAP_MAX_MOVE_PX = 14;
+export const AIRCRAFT_TAP_MAX_MS = 380;
+
+/** Hit-tests a single screen tap against the projected player aircraft silhouette center. */
+export function hitTestAircraftTap(
+  tapX: number,
+  tapY: number,
+  aircraftX: number,
+  aircraftY: number,
+  hitRadiusPx: number,
+): boolean {
+  if (!Number.isFinite(tapX) || !Number.isFinite(tapY) || !Number.isFinite(aircraftX) || !Number.isFinite(aircraftY)) {
+    return false;
+  }
+  const r = Math.max(24, hitRadiusPx);
+  return Math.hypot(tapX - aircraftX, tapY - aircraftY) <= r;
+}
+
+/**
+ * Single-tap tracker strictly keyed by pointerId.
+ * Rejects drags (> 14 px) and long presses (> 380 ms) with zero double/triple-tap timers.
+ */
+export class AircraftTapTracker {
+  private pointerId: number | null = null;
+  private startX = 0;
+  private startY = 0;
+  private startMs = 0;
+  private cancelled = false;
+
+  public begin(pointerId: number, x: number, y: number, nowMs: number): boolean {
+    if (this.pointerId !== null) return false;
+    this.pointerId = pointerId;
+    this.startX = x;
+    this.startY = y;
+    this.startMs = nowMs;
+    this.cancelled = false;
+    return true;
+  }
+
+  public move(pointerId: number, x: number, y: number): void {
+    if (this.pointerId !== pointerId || this.cancelled) return;
+    if (Math.hypot(x - this.startX, y - this.startY) > AIRCRAFT_TAP_MAX_MOVE_PX) {
+      this.cancelled = true;
+    }
+  }
+
+  public end(pointerId: number, x: number, y: number, nowMs: number): boolean {
+    if (this.pointerId !== pointerId) return false;
+    const ok =
+      !this.cancelled &&
+      Math.hypot(x - this.startX, y - this.startY) <= AIRCRAFT_TAP_MAX_MOVE_PX &&
+      nowMs - this.startMs >= 0 &&
+      nowMs - this.startMs <= AIRCRAFT_TAP_MAX_MS;
+    this.reset();
+    return ok;
+  }
+
+  public cancel(pointerId: number): void {
+    if (this.pointerId === pointerId) this.reset();
+  }
+
+  public reset(): void {
+    this.pointerId = null;
+    this.cancelled = false;
+  }
+}

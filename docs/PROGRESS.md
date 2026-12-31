@@ -370,3 +370,28 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Mobile WebGL2 (`800×450` touch): floating gentle right `+8.9° / +8.3° → 9.2° / 0°`, floating right/left `+37.9° / -35.9° → 0°`, fixed right/left `+48.7° / -47.4° → 0°` — **`0.0°` heading drift after settle across all 9 turn tests!**
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware testing remains pending.
+
+---
+
+## Mobile Touch Control Redesign (Floating Joystick + 4-Way D-Pad + Single-Tap Afterburner)
+- **Left side — Dynamic joystick (`src/main.ts`, `index.html`, `src/input/touchControls.ts`):** Preserved existing floating (and optional fixed) joystick behavior: up climbs, down descends, right turns right, left turns left, diagonals combine, appears at initial thumb position, resets cleanly on release, keeps gentle `±38°` arcade banking and smooth auto wing leveling.
+- **Right side — 4-way D-pad (`index.html`, `src/main.ts`, `src/sim/flight.ts`):**
+  - Replaced touch `#throttle-stack` with a 3×3 CSS grid `#touch-dpad` (`▲ SPD+`, `◀ ROL L`, `▶ ROL R`, `▼ SPD−`) visible strictly in `body.input-touch` (desktop keeps `#throttle-stack` and keyboard/mouse bindings unchanged).
+  - Added optional `manualRoll` on `PilotInput` so holding `◀` / `▶` continuously rolls the aircraft left/right completely decoupled from horizontal turn steering (`0.0°` heading drift). On release, wings smoothly return to `0°` along the shortest arc using full `[-π, +π]` bank angle (with a `preBankForClamp` guard so releasing past `40°` never snaps back in one frame).
+  - Adjusted compact `@media (max-width: 720px)` D-pad horizontal offset (`right/left: 110px`) to leave an 8 px gap beside `#slot-cannon` on `640×360` Chase, and tucked `#touch-dpad` neatly in `cam-cockpit` so it clears the Cockpit instrument console.
+- **Single-tap visible aircraft for afterburner (`src/input/touchControls.ts`, `src/main.ts`, `index.html`):**
+  - Added `hitTestAircraftTap()` and `AircraftTapTracker` (`pointerId`-owned, rejects drags > `14 px`, long presses > `380 ms`, cancels, and has zero double/triple-tap timers or special actions).
+  - Enabled `pointer-events: auto; touch-action: none` on `#hud-canvas` (`z-index: 2`, below `#touch-stick-zone` at `z-index: 3` and HUD buttons at `z-index: 10`) strictly under `body.input-touch`, toggling `toggleAfterburnerKey(abControl, false)` only on a clean single tap on the projected player aircraft in Chase/Target views.
+- **Tutorial callout polish (`src/render/tutorialCallouts.ts`):** Adapted touch step 1 (`BOOST`) callouts for the stacked D-pad (`SPEED UP` above-left of `SPD+`, `SLOW DOWN` on the outer side of `SPD−` using an optional `bottomMarginOverride`), clearing `ROL L`/`ROL R`, `30mm · HOLD`, and the bottom tutorial bar cleanly on both `800×450` (right & left-handed) and `640×360`.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (`28/28` files, `124/124` tests, including 2 new tests in `tests/device-and-touch.test.ts`).
+  - `npm run package:portals` (`standalone` `605.6 KiB`, `poki` `605.7 KiB`, `crazygames` `605.7 KiB`, `82` modules) & `npm run package:test-unlock` (`606.8 KiB`, `82` modules).
+  - `mobile_dpad_qa.mjs` & `tut_shot_check.mjs` (muted Edge touch emulation on WebGL2 `800×450` / `640×360` + desktop WebGPU `1280×720`, `0` console/page errors, `overlaps: []`, `offscreen: []` across all 5 layouts):
+    - Dynamic joystick UP/DOWN/diagonal (`+13.6 m / +24.4°`, `-16.7 m / -27.7°`, diag `+16.5 m / +29.9° hdg / +27.8° bank`) & LEFT/RIGHT (`±28.2–30.1° hdg → 0.0°` drift after release).
+    - D-pad `▲` throttle `0.85 → 1.0` (`1047 → 1071 kph`), `▼` throttle `1.0 → 0.22`.
+    - D-pad `▶` / `◀` independent roll `±62.1°` (`0.0°` heading drift during roll, auto-leveled to `-5.4°/+3.1°` on release); release from `43.7°` progressed smoothly to `47.6°` at +32 ms (zero snap) before leveling to `-2.6°`.
+    - Single-tap aircraft toggled AB `true → false → true`; drag, long press, empty sky, `ROL L`, `SPD−`, and stick zone taps never toggled AB; double tap returned same AB state (`true → true`) and triple tap toggled net once (`true → false`) with no special actions.
+    - Multitouch: joystick + `SPD+` (`+36.5° hdg, +16.9 m, thr 1.0`), joystick + `ROL R` (`lit: true, +90.3° bank`), joystick + aircraft tap (`AB true → false` while steering continued `+23.7° hdg`), `touchCancel` left zero stuck inputs (`anyDpadLit: false, drift 0.4°`).
+    - Desktop WebGPU `1280×720`: `#touch-dpad` hidden, `#throttle-stack` visible, `KeyD` turned `+34.6°` and leveled, `KeyF` toggled AB, mouse click on aircraft did not toggle AB.
+  - All 4 `tests/e2e/smoke.mjs` modes verified cleanly.
+  - Physical phone/tablet hardware testing remains pending (touch checks used Edge touch emulation).

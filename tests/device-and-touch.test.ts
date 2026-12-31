@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AircraftTapTracker,
   combineControlAxis,
   computeDefaultSteeringZone,
   computeFloatingStickRadius,
+  hitTestAircraftTap,
   isPointInZone,
   isSignificantViewportResize,
   mapStickDisplacement,
   MultiPointerHoldSet,
   VirtualFlightStick,
 } from '../src/input/touchControls';
+import { quatRotateVec3Into, type MutableVec3 } from '../src/math/quat';
+import { FIXED_DT_SEC } from '../src/sim/constants';
+import { createInitialFighter, stepFighter6Dof } from '../src/sim/flight';
 import { loadGameSettings, saveGameSetting, SETTINGS_KEYS } from '../src/meta/settings';
 import { createSafeStorage } from '../src/platform/types';
 import { CrazyGamesPlatformAdapter } from '../src/platform/crazygames';
@@ -383,5 +388,68 @@ describe('Floating joystick regression suite', () => {
       geom,
     );
     expect(texts.some((t) => t.includes('TOUCH & DRAG · STEER'))).toBe(true);
+  });
+
+  it('recognizes single aircraft taps while rejecting drags, long presses, cancels, and misses', () => {
+    expect(hitTestAircraftTap(400, 260, 400, 250, 60)).toBe(true);
+    expect(hitTestAircraftTap(490, 260, 400, 250, 60)).toBe(false);
+
+    const tracker = new AircraftTapTracker();
+    // Clean single tap succeeds
+    expect(tracker.begin(1, 400, 260, 1000)).toBe(true);
+    tracker.move(1, 406, 264);
+    expect(tracker.end(1, 406, 264, 1140)).toBe(true);
+
+    // Drag > 14 px rejected
+    tracker.begin(2, 400, 260, 2000);
+    tracker.move(2, 424, 260);
+    expect(tracker.end(2, 424, 260, 2120)).toBe(false);
+
+    // Long press > 380 ms rejected
+    tracker.begin(3, 400, 260, 3000);
+    expect(tracker.end(3, 401, 260, 3450)).toBe(false);
+
+    // Cancel clears state cleanly
+    tracker.begin(4, 400, 260, 4000);
+    tracker.cancel(4);
+    expect(tracker.end(4, 400, 260, 4050)).toBe(false);
+
+    // Different pointer ignored while owned
+    tracker.begin(5, 400, 260, 5000);
+    expect(tracker.begin(6, 400, 260, 5020)).toBe(false);
+    expect(tracker.end(6, 400, 260, 5060)).toBe(false);
+    expect(tracker.end(5, 400, 260, 5080)).toBe(true);
+  });
+
+  it('rolls left/right independently via D-pad manualRoll without turning heading, then levels cleanly on release', () => {
+    const right: MutableVec3 = { x: 1, y: 0, z: 0 };
+    const up: MutableVec3 = { x: 0, y: 1, z: 0 };
+    const fwd: MutableVec3 = { x: 0, y: 0, z: -1 };
+    const runRoll = (dir: number) => {
+      const jet = createInitialFighter(`roll-${dir}`, 'local');
+      jet.position.y = 500;
+      for (let i = 0; i < 36; i++) {
+        stepFighter6Dof(jet, { seq: i + 1, pitch: 0, roll: 0, yaw: 0, manualRoll: dir, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
+      }
+      quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
+      quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
+      quatRotateVec3Into(jet.orientation, 0, 0, -1, fwd);
+      const bankDuring = (Math.atan2(-right.y, up.y) * 180) / Math.PI;
+      const hdgDuring = ((Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI + 360) % 360;
+      const signedHdg = hdgDuring > 180 ? hdgDuring - 360 : hdgDuring;
+      expect(dir > 0 ? bankDuring : -bankDuring).toBeGreaterThan(75);
+      expect(Math.abs(signedHdg)).toBeLessThan(1.5); // Decoupled from turning!
+
+      // Release manualRoll -> autoLevel smoothly returns wings straight to 0°!
+      for (let i = 0; i < 150; i++) {
+        stepFighter6Dof(jet, { seq: 100 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC, 0.5, () => 0);
+      }
+      quatRotateVec3Into(jet.orientation, 1, 0, 0, right);
+      quatRotateVec3Into(jet.orientation, 0, 1, 0, up);
+      const bankAfter = (Math.atan2(-right.y, up.y) * 180) / Math.PI;
+      expect(Math.abs(bankAfter)).toBeLessThan(1.5);
+    };
+    runRoll(1);  // Right D-pad ▶
+    runRoll(-1); // Left D-pad ◀
   });
 });

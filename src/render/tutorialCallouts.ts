@@ -72,12 +72,13 @@ function drawCallout(
   fontPx: number,
   geom: TutorialHudGeometry,
   skipOnCollision = false,
+  bottomMarginOverride?: number,
 ): boolean {
   ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Consolas, monospace`;
   const textW = ctx.measureText(text).width;
   const marginX = 12;
   const marginTop = 18;
-  const marginBottom = geom.height < 540 ? 64 : 74; // Keeps floating tutorial bar clear.
+  const marginBottom = bottomMarginOverride ?? (geom.height < 540 ? 64 : 74); // Keeps floating tutorial bar clear.
 
   let elbowX = Math.max(marginX, Math.min(geom.width - marginX, elbowXIn));
   let elbowY = Math.max(marginTop + fontPx, Math.min(geom.height - marginBottom, elbowYIn));
@@ -306,21 +307,48 @@ export function drawTutorialCallouts(
           brakeLbl, isLeftHand ? 'left' : 'right', fontPx, geom,
         );
       } else {
-        if (boost) {
-          drawCallout(
-            ctx, placed,
-            boost.left + 2, rectCenterY(boost),
-            boost.left - 28 * geom.dprScale, rectCenterY(boost) - 18 * geom.dprScale,
-            boostLbl, 'right', fontPx, geom,
-          );
-        }
-        if (brake) {
-          drawCallout(
-            ctx, placed,
-            brake.left + 2, rectCenterY(brake),
-            brake.left - 28 * geom.dprScale, rectCenterY(brake) + 12 * geom.dprScale,
-            brakeLbl, 'right', fontPx, geom,
-          );
+        if (isTouch) {
+          // Stacked D-pad has ROL L / ROL R between SPD+ and SPD− and tutorial pill at bottom center:
+          // place SPEED UP above-left of SPD+ and SLOW DOWN on the outer side of SPD− for zero overlap.
+          const dpadBoostLbl = 'SPEED UP';
+          const dpadBrakeLbl = 'SLOW DOWN';
+          if (boost) {
+            drawCallout(
+              ctx, placed,
+              isLeftHand ? boost.right - 2 : boost.left + 2,
+              rectCenterY(boost),
+              isLeftHand ? boost.right + 20 * geom.dprScale : boost.left - 20 * geom.dprScale,
+              boost.top - 4 * geom.dprScale,
+              dpadBoostLbl, isLeftHand ? 'left' : 'right', fontPx, geom,
+            );
+          }
+          if (brake) {
+            drawCallout(
+              ctx, placed,
+              isLeftHand ? brake.left + 2 : brake.right - 2,
+              brake.bottom - 12 * geom.dprScale,
+              isLeftHand ? brake.left - 56 * geom.dprScale : brake.right + 56 * geom.dprScale,
+              brake.bottom - 12 * geom.dprScale,
+              dpadBrakeLbl, isLeftHand ? 'right' : 'left', fontPx, geom, false, 18,
+            );
+          }
+        } else {
+          if (boost) {
+            drawCallout(
+              ctx, placed,
+              boost.left + 2, rectCenterY(boost),
+              boost.left - 28 * geom.dprScale, rectCenterY(boost) - 18 * geom.dprScale,
+              boostLbl, 'right', fontPx, geom,
+            );
+          }
+          if (brake) {
+            drawCallout(
+              ctx, placed,
+              brake.left + 2, rectCenterY(brake),
+              brake.left - 28 * geom.dprScale, rectCenterY(brake) + 12 * geom.dprScale,
+              brakeLbl, 'right', fontPx, geom,
+            );
+          }
         }
       }
       drawCallout(

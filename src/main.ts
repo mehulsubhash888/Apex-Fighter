@@ -44,9 +44,11 @@ import {
   type InputMode,
 } from './platform/index';
 import {
+  AircraftTapTracker,
   combineControlAxis,
   computeDefaultSteeringZone,
   computeFloatingStickRadius,
+  hitTestAircraftTap,
   isPointInZone,
   isSignificantViewportResize,
   MultiPointerHoldSet,
@@ -464,6 +466,11 @@ async function boot(): Promise<void> {
 
   const btnBoost = document.getElementById('btn-boost');
   const btnBrake = document.getElementById('btn-brake');
+  const dpadUp = document.getElementById('dpad-up');
+  const dpadDown = document.getElementById('dpad-down');
+  const dpadLeft = document.getElementById('dpad-left');
+  const dpadRight = document.getElementById('dpad-right');
+  const touchDpadEl = document.getElementById('touch-dpad');
   const lblBoostKey = document.getElementById('lbl-boost-key');
   const lblBrakeKey = document.getElementById('lbl-brake-key');
   const touchStickZoneEl = document.getElementById('touch-stick-zone');
@@ -661,10 +668,13 @@ async function boot(): Promise<void> {
 
   const keys = new Set<string>();
   const touchStick = new VirtualFlightStick(0.12);
+  const aircraftTap = new AircraftTapTracker();
   const holdSets = {
     boost: new MultiPointerHoldSet(),
     brake: new MultiPointerHoldSet(),
     cannon: new MultiPointerHoldSet(),
+    rollLeft: new MultiPointerHoldSet(),
+    rollRight: new MultiPointerHoldSet(),
   };
   const syncStickVisual = () => {
     if (touchStickKnob) {
@@ -705,7 +715,7 @@ async function boot(): Promise<void> {
     if (flareR && flareR.height > 0 && flareR.width > 0) {
       minTopPx = Math.max(minTopPx, Math.round(flareR.bottom + 10));
     }
-    const throttleR = document.getElementById('throttle-stack')?.getBoundingClientRect();
+    const throttleR = (inputMode === 'touch' ? touchDpadEl : document.getElementById('throttle-stack'))?.getBoundingClientRect();
     if (throttleR && throttleR.width > 0) {
       oppositeReservePx = touchHandedness === 'left'
         ? Math.max(oppositeReservePx, Math.round(throttleR.right + 16))
@@ -724,11 +734,18 @@ async function boot(): Promise<void> {
   };
   const releaseAllTouchControls = () => {
     touchStick.reset();
+    aircraftTap.reset();
     holdSets.boost.clear();
     holdSets.brake.clear();
     holdSets.cannon.clear();
+    holdSets.rollLeft.clear();
+    holdSets.rollRight.clear();
     btnBoost?.classList.remove('lit');
     btnBrake?.classList.remove('lit');
+    dpadUp?.classList.remove('lit');
+    dpadDown?.classList.remove('lit');
+    dpadLeft?.classList.remove('lit');
+    dpadRight?.classList.remove('lit');
     slotCannon?.classList.remove('lit');
     syncStickVisual();
   };
@@ -808,6 +825,9 @@ async function boot(): Promise<void> {
           departureLiftoff: w.departureLiftoff,
           playerSpeedKph: Math.round(Math.hypot(w.player.velocity.x, w.player.velocity.y, w.player.velocity.z) * 3.6),
           playerMach: Math.round(w.player.vfx.mach * 100) / 100,
+          throttle: Math.round(abControl.throttle * 1000) / 1000,
+          afterburner: abControl.afterburner,
+          afterburnerOverride: abControl.afterburnerOverride,
           playerX: Math.round(w.player.position.x * 10) / 10,
           playerVx: Math.round(w.player.velocity.x * 10) / 10,
           playerY: Math.round(w.player.position.y * 10) / 10,
@@ -1301,6 +1321,12 @@ async function boot(): Promise<void> {
         right: r.right * sx,
         bottom: r.bottom * sy,
       };
+    }
+    if (inputMode === 'touch') {
+      const upR = dpadUp?.getBoundingClientRect();
+      const dnR = dpadDown?.getBoundingClientRect();
+      if (upR && upR.width > 0) tutControlRects['btn-boost'] = { left: upR.left * sx, top: upR.top * sy, right: upR.right * sx, bottom: upR.bottom * sy };
+      if (dnR && dnR.width > 0) tutControlRects['btn-brake'] = { left: dnR.left * sx, top: dnR.top * sy, right: dnR.right * sx, bottom: dnR.bottom * sy };
     }
     return { stepId: step.id, controls: tutControlRects, inputMode, touchStickMode, touchHandedness, dimmed: true };
   };
@@ -2126,7 +2152,56 @@ async function boot(): Promise<void> {
   };
   bindHold(btnBoost, 'boost');
   bindHold(btnBrake, 'brake');
+  bindHold(dpadUp, 'boost');
+  bindHold(dpadDown, 'brake');
+  bindHold(dpadLeft, 'rollLeft');
+  bindHold(dpadRight, 'rollRight');
   bindHold(slotCannon, 'cannon');
+
+  // Single-tap directly on the visible aircraft toggles afterburner (same action as keyboard F).
+  // Strictly ignores drags, long presses, HUD buttons, joysticks, menus, and has zero double/triple-tap actions.
+  hudCanvas.addEventListener('pointerdown', (e) => {
+    if (inputMode !== 'touch') return;
+    if (e.target !== hudCanvas) return;
+    if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
+    if (!active.world.player.alive || active.world.missionComplete) return;
+    if (cameraMode !== 'chase' && cameraMode !== 'target') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const renderer = active.renderer;
+    if (!renderer) return;
+    const pt = renderer.projectWorld(
+      [active.world.player.position.x, active.world.player.position.y, active.world.player.position.z],
+      hudCanvas.width,
+      hudCanvas.height,
+    );
+    if (!pt.visible) return;
+    const sx = hudCanvas.width / Math.max(1, window.innerWidth);
+    const sy = hudCanvas.height / Math.max(1, window.innerHeight);
+    const hitRadius = Math.max(46, Math.min(76, window.innerWidth * 0.085));
+    if (!hitTestAircraftTap(e.clientX, e.clientY, pt.x / Math.max(0.1, sx), pt.y / Math.max(0.1, sy), hitRadius)) return;
+    e.preventDefault();
+    audio.unlock();
+    if (aircraftTap.begin(e.pointerId, e.clientX, e.clientY, performance.now())) {
+      try { hudCanvas.setPointerCapture(e.pointerId); } catch {}
+    }
+  });
+  hudCanvas.addEventListener('pointermove', (e) => {
+    aircraftTap.move(e.pointerId, e.clientX, e.clientY);
+  });
+  hudCanvas.addEventListener('pointerup', (e) => {
+    try { if (hudCanvas.hasPointerCapture(e.pointerId)) hudCanvas.releasePointerCapture(e.pointerId); } catch {}
+    if (!aircraftTap.end(e.pointerId, e.clientX, e.clientY, performance.now())) return;
+    if (!isPlaying || isPaused || adPaused || loadingSortie || isTutorialPaused()) return;
+    if (!active.world.player.alive || active.world.missionComplete) return;
+    if (!firstInputFired) { firstInputFired = true; platform.gameplayStart(); }
+    toggleAfterburnerKey(abControl, false);
+  });
+  const cancelAircraftTap = (e: PointerEvent) => {
+    aircraftTap.cancel(e.pointerId);
+    try { if (hudCanvas.hasPointerCapture(e.pointerId)) hudCanvas.releasePointerCapture(e.pointerId); } catch {}
+  };
+  hudCanvas.addEventListener('pointercancel', cancelAircraftTap);
+  hudCanvas.addEventListener('lostpointercapture', cancelAircraftTap);
 
   if (touchStickZoneEl) {
     touchStickZoneEl.addEventListener('pointerdown', (e) => {
@@ -2351,10 +2426,19 @@ async function boot(): Promise<void> {
     const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft');
     const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
     const cannonHeld = keys.has('Space') || holdSets.cannon.isHeld;
+    const manualRollTouch = inputMode === 'touch'
+      ? (holdSets.rollRight.isHeld ? 1 : 0) - (holdSets.rollLeft.isHeld ? 1 : 0)
+      : 0;
 
     const tutPaused = isTutorialPaused();
-    btnBoost?.classList.toggle('lit', isPlaying && !tutPaused && boostHeld);
-    btnBrake?.classList.toggle('lit', isPlaying && !tutPaused && brakeHeld);
+    const boostUiLit = isPlaying && !tutPaused && boostHeld;
+    const brakeUiLit = isPlaying && !tutPaused && brakeHeld;
+    btnBoost?.classList.toggle('lit', boostUiLit);
+    btnBrake?.classList.toggle('lit', brakeUiLit);
+    dpadUp?.classList.toggle('lit', boostUiLit);
+    dpadDown?.classList.toggle('lit', brakeUiLit);
+    dpadLeft?.classList.toggle('lit', isPlaying && !tutPaused && inputMode === 'touch' && holdSets.rollLeft.isHeld);
+    dpadRight?.classList.toggle('lit', isPlaying && !tutPaused && inputMode === 'touch' && holdSets.rollRight.isHeld);
 
     const autoQualityActive = isPlaying && !isPaused && !adPaused && !loadingSortie && !tutPaused && !document.hidden && world.player.alive && !world.missionComplete;
     const qualityDecision = qualityGovernor.update({
@@ -2428,6 +2512,7 @@ async function boot(): Promise<void> {
         pitch: pitchCmd,
         roll: rollCmd,
         yaw: yawCmd,
+        manualRoll: manualRollTouch !== 0 ? manualRollTouch : undefined,
         throttle: abControl.throttle,
         afterburner: abControl.afterburner,
       };
