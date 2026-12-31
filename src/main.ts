@@ -1122,8 +1122,10 @@ async function boot(): Promise<void> {
 
   const syncTutorialUi = () => {
     if (tutorialOpenBtn) {
-      tutorialOpenBtn.classList.toggle('newcomer-glow', !tutorial.completed && !tutorial.skipped);
-      tutorialOpenBtn.textContent = !tutorial.completed && !tutorial.skipped ? 'TUTORIAL · +250 CR' : 'TUTORIAL';
+      const isNewcomer = tutorial.compulsory;
+      tutorialOpenBtn.classList.toggle('newcomer-glow', isNewcomer);
+      tutorialOpenBtn.textContent = 'TUTORIAL';
+      tutorialOpenBtn.setAttribute('aria-label', isNewcomer ? 'Tutorial — includes +250 CR first-time reward' : 'Replay Tutorial');
     }
     if (!tutorialPill || !tutorialText) return;
     clearSpotlights();
@@ -1773,15 +1775,21 @@ async function boot(): Promise<void> {
     renderDailyUi();
   });
   tutorialOpenBtn?.addEventListener('click', () => {
-    tutorial.reset();
-    metaRepo.resetTutorial();
+    if (loadingSortie) return;
+    audio.playUiClick();
+    closeMpDevNotice();
+    if (tutorial.compulsory) {
+      tutorial.currentStepIndex = 0;
+    } else {
+      tutorial.reset();
+    }
     tutToastText = '';
     tutToastTimerSec = 0;
     const launch = () => {
       startPlay();
       syncTutorialUi();
     };
-    if (activeMissionId !== 'm2-valley-intercept') {
+    if (activeMissionId !== 'm2-valley-intercept' || active.world.careerLevel) {
       void switchMission('m2-valley-intercept', true).then(launch);
     } else {
       launch();

@@ -122,7 +122,7 @@ try {
   await page.waitForTimeout(400);
   if (shotDir) await page.screenshot({ path: path.join(shotDir, 'real_title.png') });
 
-  // Opening the website must always stay on the clean 4-choice Home screen (no auto tutorial or crash popup).
+  // Opening the website must always stay on the clean Home screen (no auto tutorial or crash popup).
   await page.waitForSelector('#title-overlay:not(.hidden)', { state: 'visible', timeout: 10000 });
   const homeLeak = await page.evaluate(() => ({
     tutVisible: !(document.getElementById('tutorial-next-btn')?.closest('.hidden')),
