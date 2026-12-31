@@ -744,7 +744,7 @@ async function boot(): Promise<void> {
         gt.sinkProgress = 0;
         gt.sunkRemoved = false;
         particles.spawnExplosion([gt.position[0], gt.position[1] + 18, gt.position[2]], 2.1);
-        particles.spawnShipFirePlume([gt.position[0], gt.position[1] + 14, gt.position[2]], 1.5);
+        particles.spawnShipFirePlume([gt.position[0], gt.position[1] + 14, gt.position[2]], 1.5, 0.42);
         return true;
       },
       getTelemetry: () => {
@@ -2383,7 +2383,7 @@ async function boot(): Promise<void> {
           case 'explosion': particles.spawnExplosion(ev.position, ev.intensity); audio.playExplosion(); break;
           case 'ship-explosion':
             particles.spawnExplosion(ev.position, ev.intensity);
-            particles.spawnShipFirePlume(ev.position, 1.45);
+            particles.spawnShipFirePlume(ev.position, 1.45, 0.55);
             audio.playExplosion();
             platform.happyTime();
             break;
@@ -2418,7 +2418,7 @@ async function boot(): Promise<void> {
           if (gt.alive && gt.burning) {
             particles.spawnShipFirePlume(gt.position, gt.kind === 'oilrig' ? 1.05 : gt.kind === 'carrier' ? 1.1 : 0.72);
           } else if (!gt.alive && (gt.sinkProgress ?? 0) < 0.38) {
-            particles.spawnShipFirePlume(gt.position, 0.34);
+            particles.spawnShipFirePlume(gt.position, 0.34, 0.34);
           }
         }
         if (!world.player.alive && world.crashPos) particles.spawnShipFirePlume(world.crashPos, 1.45);

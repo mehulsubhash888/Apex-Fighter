@@ -288,3 +288,18 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
   - `mobile_joystick_qa.mjs` (muted Edge): **`[webgpu] ALL_17_CHECKS_PASS`**, **`[webgl2] ALL_17_CHECKS_PASS`**, **`ERRORS: 0`, `PAGE_ERRORS: 0`**, all 6 viewports (`640×360`, `800×450`, `844×390`, `960×540`, `1024×768`, `1280×720`) zero button overlap, portrait guard & pause verified, settings reload persistence verified, `floating_joystick_webgpu.mp4` (`23` frames) recorded & inspected.
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Updated `docs/PLAYTEST_GUIDE.md` with the 12-item physical-phone checklist. Physical phone/tablet testing remains pending.
+
+---
+
+## Waterborne Sinking Speed Increase (3× / +200% Faster)
+- **Changes (`src/sim/world.ts`, `src/render/particlePool.ts`, `src/main.ts`, `tests/owner-fixes.test.ts`):**
+  - Exported `WATER_SINK_DURATION_SEC = 7.0 / 3.0` (`≈ 2.33 s`) and `WATER_SINK_PUFF_INTERVAL_SEC = 0.28 / 3.0` (`≈ 0.093 s`), applied uniformly to all sinking waterborne types (`carrier`, `destroyer`, `oilrig`).
+  - Scaled `spawnWaterSinkPuff` lifetimes by `1/3` (`0.22–0.40 s` foam/bubbles, `0.32–0.50 s` steam wisps, crisper splash velocity) and added optional `lifeScale` to `spawnShipFirePlume` (`0.34` on sinking hull smoke, `0.55` on ship-explosion blasts) so particles fade cleanly with the shorter descent while live-burning fire columns remain untouched.
+  - Preserved smooth `sinkEase` tilting, aligned `rotateShipLocalPoint()` radar masts, mission timing, scoring, and rewards unchanged.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (`26/26` files, `114/114` tests; updated `tests/owner-fixes.test.ts` to assert halfway tilt at `~1.17 s`, non-premature removal at `2.10 s`, and clean removal of all 3 vessel types by `2.50 s` while surviving destroyers/rigs stay afloat and score stays unchanged).
+  - `npm run package:portals` (`standalone 599.1 KiB`, `poki/crazygames 599.2 KiB`, `79` modules, `0` leaks) & `npm run package:test-unlock` (`599.7 KiB`, `79` modules, `0` leaks).
+  - Continuous Microsoft Edge `.mp4` recordings (`fast_sink_qa.mjs`, `errors: 0`, `pageErrors: 0`, visually inspected):
+    - **WebGPU (`960×540`):** `carrier-1` `2.42 s` sim (`4.15 s` wall), `ddg-1` `2.35 s` sim (`4.07 s` wall), `rig-1` `2.43 s` sim (`4.22 s` wall).
+    - **WebGL2 (`800×450`):** `carrier-1` `2.37 s` sim (`4.08 s` wall), `ddg-1` `2.43 s` sim (`4.18 s` wall), `rig-1` `2.36 s` sim (`4.06 s` wall).
+    - Confirmed smooth tilt, attached radar masts, compact foam/smoke dissipating cleanly after submersion, and zero floating remnants. *(Wall-clock reflects `GAME_TIME_SCALE = 0.58`.)*

@@ -80,7 +80,7 @@ export class ParticlePool {
   }
 
   /** Dramatic towering HDR orange-gold fire + billowing dark black smoke column for burning ships/rigs! */
-  public spawnShipFirePlume(pos: Vec3Tuple, scale = 1.0): void {
+  public spawnShipFirePlume(pos: Vec3Tuple, scale = 1.0, lifeScale = 1.0): void {
     this.push(
       pos[0] + this.rng.range(-14, 14) * scale,
       pos[1] + this.rng.range(10, 26) * scale,
@@ -90,7 +90,7 @@ export class ParticlePool {
       this.rng.range(-6, 6),
       this.rng.range(30, 46) * scale,
       34 * scale,
-      this.rng.range(0.85, 1.45),
+      this.rng.range(0.85, 1.45) * lifeScale,
       this.rng.range(3.8, 5.8),
       this.rng.range(1.1, 1.7),
       this.rng.range(0.08, 0.18),
@@ -105,7 +105,7 @@ export class ParticlePool {
       this.rng.range(-14, 8),
       this.rng.range(40, 62) * scale,
       44 * scale,
-      this.rng.range(3.6, 6.2),
+      this.rng.range(3.6, 6.2) * lifeScale,
       0.025,
       0.025,
       0.03,
@@ -113,7 +113,7 @@ export class ParticlePool {
     );
   }
 
-  /** Lightweight sea-foam ripple, bubbles, and steam wisps for sinking ships/rigs (zero fluid sim). */
+  /** Lightweight sea-foam ripple, bubbles, and steam wisps scaled for the ~2.33 s sink sequence. */
   public spawnWaterSinkPuff(pos: Vec3Tuple, scale = 1.0): void {
     for (let i = 0; i < 6; i++) {
       const a = this.rng.range(0, Math.PI * 2);
@@ -122,12 +122,12 @@ export class ParticlePool {
         pos[0] + Math.cos(a) * r,
         pos[1] + 1.4,
         pos[2] + Math.sin(a) * r,
-        Math.cos(a) * this.rng.range(4, 12),
-        this.rng.range(2, 8),
-        Math.sin(a) * this.rng.range(4, 12),
+        Math.cos(a) * this.rng.range(6, 16),
+        this.rng.range(4, 14),
+        Math.sin(a) * this.rng.range(6, 16),
         this.rng.range(4.5, 9.0) * scale,
         7.5 * scale,
-        this.rng.range(0.65, 1.15),
+        this.rng.range(0.22, 0.40),
         0.78, 0.92, 0.99, 0.46,
       );
     }
@@ -135,12 +135,12 @@ export class ParticlePool {
       pos[0] + this.rng.range(-10, 10) * scale,
       pos[1] + 3.5,
       pos[2] + this.rng.range(-10, 10) * scale,
-      this.rng.range(-4, 4),
-      this.rng.range(8, 16),
-      this.rng.range(-4, 4),
+      this.rng.range(-5, 5),
+      this.rng.range(10, 20),
+      this.rng.range(-5, 5),
       this.rng.range(7.5, 13.0) * scale,
       9.0 * scale,
-      this.rng.range(0.95, 1.5),
+      this.rng.range(0.32, 0.50),
       0.56, 0.62, 0.68, 0.28,
     );
   }

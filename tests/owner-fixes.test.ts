@@ -325,17 +325,19 @@ describe('Owner-reported regression fixes', () => {
     let sawTiltedDescent = false;
     const baseCarrierY = carrier.position[1];
 
-    // Advance 3.5s (halfway sunk): confirm tilt + lower drawY + water-sink events + no wake!
-    for (let t = 0; t < 210; t++) {
+    // Advance ~1.17s (halfway through ~2.33s 3x sink): confirm tilt + lower drawY + water-sink events + no wake!
+    for (let t = 0; t < 70; t++) {
       world.stepFixed({ seq: 2 + t, pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false }, FIXED_DT_SEC);
       if (world.drainEvents().some((e) => e.kind === 'water-sink')) sawSinkEvent = true;
     }
     expect(sawSinkEvent).toBe(true);
-    expect(carrier.sinkProgress).toBeGreaterThan(0.4);
-    expect(carrier.sinkProgress).toBeLessThan(0.65);
+    expect(carrier.sinkProgress).toBeGreaterThan(0.42);
+    expect(carrier.sinkProgress).toBeLessThan(0.58);
+    expect(ddg.sinkProgress).toBeCloseTo(carrier.sinkProgress!, 4);
+    expect(rig.sinkProgress).toBeCloseTo(carrier.sinkProgress!, 4);
 
     const midTargets = world.getInterpolatedGroundTargets(1);
-    const midPack = packFleetAndGates(midTargets, [], 3.5, bufs);
+    const midPack = packFleetAndGates(midTargets, [], 1.17, bufs);
     expect(midPack.carrierCount).toBe(1);
     expect(midPack.wakeCount).toBeLessThan(targets.length); // Destroyed ships stop producing wakes.
     const drawY = bufs.carrierInstData[1]!;
@@ -348,16 +350,30 @@ describe('Owner-reported regression fixes', () => {
     // Score must never duplicate while ships continue sinking.
     expect(world.score).toBe(scoreAfterKill);
 
-    // Advance past full 7s sink sequence: destroyed vessels are removed cleanly from GPU packing.
-    for (let t = 0; t < 260; t++) {
-      world.stepFixed({ seq: 220 + t, pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false }, FIXED_DT_SEC);
+    // At 2.10s (126 ticks total), hulls are almost submerged and NOT prematurely popped out.
+    for (let t = 0; t < 56; t++) {
+      world.stepFixed({ seq: 80 + t, pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false }, FIXED_DT_SEC);
+    }
+    expect(carrier.sinkProgress).toBeGreaterThan(0.85);
+    expect(carrier.sinkProgress).toBeLessThan(1.0);
+    expect(carrier.sunkRemoved).toBeFalsy();
+    expect(ddg.sunkRemoved).toBeFalsy();
+    expect(rig.sunkRemoved).toBeFalsy();
+
+    // Advance past 2.33s (150 ticks = 2.50s total): all 3 waterborne types removed cleanly.
+    for (let t = 0; t < 24; t++) {
+      world.stepFixed({ seq: 140 + t, pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false }, FIXED_DT_SEC);
     }
     expect(carrier.sunkRemoved).toBe(true);
     expect(ddg.sunkRemoved).toBe(true);
     expect(rig.sunkRemoved).toBe(true);
     const endTargets = world.getInterpolatedGroundTargets(1);
-    const endPack = packFleetAndGates(endTargets, [], 8.0, bufs);
+    const aliveDdgs = endTargets.filter((g) => g.kind === 'destroyer' && g.alive).length;
+    const aliveRigs = endTargets.filter((g) => g.kind === 'oilrig' && g.alive).length;
+    const endPack = packFleetAndGates(endTargets, [], 2.6, bufs);
     expect(endPack.carrierCount).toBe(0);
+    expect(endPack.ddgCount).toBe(aliveDdgs);
+    expect(endPack.rigCount).toBe(aliveRigs);
     expect(world.score).toBe(scoreAfterKill);
   });
 

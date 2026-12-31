@@ -96,6 +96,9 @@ export function computeSunDirection(timeOfDayHours: number): Vec3Tuple {
   return [_sunTmp.x, _sunTmp.y, _sunTmp.z];
 }
 
+export const WATER_SINK_DURATION_SEC = 7.0 / 3.0; // ~2.33 s (3x speed / +200% faster)
+export const WATER_SINK_PUFF_INTERVAL_SEC = 0.28 / 3.0;
+
 export interface DepartureSurfaceSpec {
   readonly kind: 'runway' | 'carrier';
   readonly centerX: number;
@@ -1662,14 +1665,14 @@ export class SimulationWorld {
     // Move warships across the sea basin, advance sinking animations, & fire naval AA flak.
     for (const gt of this.groundTargets) {
       if (!gt.alive && !gt.sunkRemoved && (gt.kind === 'carrier' || gt.kind === 'destroyer' || gt.kind === 'oilrig')) {
-        const nextSink = Math.min(1, (gt.sinkProgress ?? 0) + clampedDt / 7.0);
+        const nextSink = Math.min(1, (gt.sinkProgress ?? 0) + clampedDt / WATER_SINK_DURATION_SEC);
         gt.sinkProgress = nextSink;
         if (gt.sinkTiltDir === undefined) {
           gt.sinkTiltDir = (gt.id.charCodeAt(gt.id.length - 1) % 2 === 0) ? 1 : -1;
         }
         const puffT = (this.sinkPuffTimers.get(gt.id) ?? 0) - clampedDt;
         if (puffT <= 0 && nextSink < 0.88) {
-          this.sinkPuffTimers.set(gt.id, 0.28);
+          this.sinkPuffTimers.set(gt.id, WATER_SINK_PUFF_INTERVAL_SEC);
           this.pendingEvents.push({
             kind: 'water-sink',
             position: [gt.position[0], gt.position[1] + 2, gt.position[2]],
