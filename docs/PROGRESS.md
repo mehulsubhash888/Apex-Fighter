@@ -329,3 +329,24 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - **Mobile Landscape WebGL2 (`800×450` touch + `640×360` clearance)**: `0` console/page errors; `#cam-chip` cycle verified; floating touch drag released inverted (`roll -164.8° → -163.4°`, zero stuck input after pause/resume); `sawInvertedLoop: true` (`minUpY: -0.993`); multi-warnings + Restart/Home clears verified; continuous `cockpit_360.mp4` and unblocked `640×360` screenshots inspected cleanly.
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`, updated for 4-mode `KeyC` cycle): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware testing remains pending.
+
+---
+
+## Colorblind-Safe High-Contrast HUD & 3D Gate Ring Palette
+- **Shared palette (`src/render/hudPalette.ts`):** Created a single source of truth replacing ambiguous blue/green rings with distinct **Amber**, **Cyan**, **Purple**, and **Red** tokens paired with unique outlines, dash patterns, and shapes across **Cockpit, Chase, and Front** views:
+  - **Next 3D Sky Gate:** bold solid **Amber** (`#ffb020`) with dark contour rim + 4 subtle cardinal gold ticks + steady glow (no harsh `5 rad/s` strobe) + matching **Amber double-diamond** projected marker and radar diamond.
+  - **Upcoming 3D Sky Gates:** calm **Cyan** (`#22d3ee`) 12-segment dashed ring with dark rim backing.
+  - **Cleared 3D Sky Gates:** muted **Royal Purple** (`#a855f7`) 16-tick ring with dark rim backing.
+  - **Gun Aim Pip:** idle open **Cyan** (`#38e8ff`) crosshair ring with 4 cardinal ticks → locked bold **Amber** (`#ffd23f`) double concentric ring with diagonal ticks + dark halo.
+  - **Flight Path Marker (`─o─`):** normal solid **Purple** (`#c084fc`) winged circle → stall dashed **Red** (`#ff3b30`) winged circle with inner `×` + dark halo.
+  - **Target Brackets & Radar:** dark hairline backing behind hostile Red brackets, locked Amber corner brackets/diamonds, curved outer HUD arcs, weapon reload arcs (Cyan ready, Purple 30mm cannon, Amber empty), solid Cyan radar outer bezel, and dashed Purple inner range ring.
+- **Shader parity & HDR tuning (`src/render/shaders/entitiesAndVfx.wgsl`, `src/render/shaders/gl/instSimple.vert.glsl`, `src/render/shaders/gl/instSimple.frag.glsl`, `src/render/sceneData.ts`):**
+  - Switched both WebGPU and WebGL2 gate shaders to premultiplied-alpha output with dark silhouette rim contours (`ndv`) and state-specific angular dash patterns via local ring XY coordinates (`atan2` seam-free interpolation).
+  - Compensated WebGPU ACES filmic HDR desaturation so Amber/Cyan/Purple gate rings match WebGL2 punch against bright daytime skies.
+  - Aligned Cockpit ADI ring bezel & dark backing (`src/render/cockpitOverlay.ts`) and Chase/Front HUD (`src/render/fallbackHud.ts`) to `HUD_RING_PALETTE`.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (**`28/28` files, `121/121` tests**, including new `tests/hud-palette.test.ts` verifying RGB separation, 9 unique patterns, and `packFleetAndGates` color packing).
+  - `npm run package:portals` (`standalone/poki/crazygames` `604.6–604.7 KiB` zip, `82` modules, `0` leaks) & `npm run package:test-unlock` (`605.8 KiB` zip, `82` modules).
+  - `hud_rings_qa.mjs` (muted Edge, visually inspected across coastal runway, snow mountains, storm highlands, sunlit water, bright sky/sun stall, Cockpit/Chase/Front): **WebGPU `1280×720` `cinema`** (`errors: 0, pageErrors: 0`) & **WebGL2 `800×450` `portal-fast` touch** (`errors: 0, pageErrors: 0`).
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware testing remains pending.

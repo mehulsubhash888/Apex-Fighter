@@ -94,7 +94,30 @@ void main() {
     return;
   }
   if (uMode == 3) {
-    fragColor = vec4(vTint.rgb * (2.1 + 0.7 * sin(uCamWorldPos.w * 5.0)), 0.88);
+    vec3 viewDir = normalize(uCamWorldPos.xyz - vWorldPos);
+    float ndv = abs(dot(normalize(vWorldNrm), viewDir));
+    float rimCore = smoothstep(0.24, 0.56, ndv);
+    float ang = atan(vUv.y, vUv.x);
+    vec3 darkOutline = vec3(0.03, 0.05, 0.09);
+    bool isNext = vTint.r > 0.75 && vTint.b < 0.25;
+    bool isCleared = vTint.b > 0.65 && vTint.g < 0.45;
+    if (isNext) {
+      float tick = smoothstep(0.955, 0.99, abs(cos(ang * 2.0)));
+      float pulse = 1.08 + 0.12 * sin(uCamWorldPos.w * 2.2);
+      vec3 inner = mix(vTint.rgb * pulse, vec3(1.28, 1.12, 0.72), tick * 0.65);
+      float a = 0.94;
+      fragColor = vec4(mix(darkOutline, inner, rimCore) * a, a);
+      return;
+    }
+    if (isCleared) {
+      float seg = step(0.18, sin(ang * 16.0));
+      float a = mix(0.32, 0.72, seg);
+      fragColor = vec4(mix(darkOutline, vTint.rgb * 0.68, rimCore * mix(0.28, 1.0, seg)) * a, a);
+      return;
+    }
+    float seg = smoothstep(-0.18, 0.12, sin(ang * 12.0));
+    float a = mix(0.42, 0.88, seg);
+    fragColor = vec4(mix(darkOutline, vTint.rgb * 0.88, rimCore * mix(0.22, 1.0, seg)) * a, a);
     return;
   }
   if (uMode == 4) {

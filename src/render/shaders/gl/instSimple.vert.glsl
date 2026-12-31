@@ -60,7 +60,7 @@ void main() {
   gl_Position = uViewProj * vec4(wp - uCamWorldPos.xyz, 1.0);
   vWorldPos = wp;
   vWorldNrm = normalize(vec3(aNrm.x * c + aNrm.z * s, aNrm.y, -aNrm.x * s + aNrm.z * c));
-  vUv = aUv;
+  vUv = uMode == 3 ? aPos.xy : aUv;
   vTint = aInstTint;
   vMatId = aMatId;
   vSeed = 0.0;

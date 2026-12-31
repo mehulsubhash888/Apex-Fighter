@@ -526,20 +526,66 @@ fn fsCloud(in : CloudOut) -> @location(0) vec4<f32> {
   return vec4<f32>(col * alpha, alpha);
 }
 
-// ---------- Glowing Checkpoint Sky Gates ----------
+// ---------- High-Contrast Colorblind-Safe Checkpoint Sky Gates ----------
+// Solid Amber = next active gate, Dashed Cyan (12) = upcoming, Ticked Purple (16) = cleared.
+struct GateOut {
+  @builtin(position) clipPos : vec4<f32>,
+  @location(0) worldPos : vec3<f32>,
+  @location(1) worldNrm : vec3<f32>,
+  @location(2) tint : vec3<f32>,
+  @location(3) localXY : vec2<f32>,
+};
 @vertex
-fn vsGate(in : InstSimpleIn) -> SimpleOut {
+fn vsGate(in : InstSimpleIn) -> GateOut {
   let c = cos(in.instTint.w); let s = sin(in.instTint.w);
   let sp = in.pos * in.instPosScale.w;
   let wp = in.instPosScale.xyz + vec3<f32>(sp.x * c + sp.z * s, sp.y, -sp.x * s + sp.z * c);
-  var out : SimpleOut;
+  var out : GateOut;
   out.clipPos = u.viewProj * vec4<f32>(wp - u.camWorldPos.xyz, 1.0);
-  out.worldPos = wp; out.worldNrm = normalize(in.nrm); out.tint = in.instTint.rgb; out.matId = 1.0;
+  out.worldPos = wp;
+  out.worldNrm = normalize(vec3<f32>(in.nrm.x * c + in.nrm.z * s, in.nrm.y, -in.nrm.x * s + in.nrm.z * c));
+  out.tint = in.instTint.rgb;
+  out.localXY = in.pos.xy;
   return out;
 }
 @fragment
-fn fsGate(in : SimpleOut) -> @location(0) vec4<f32> {
-  return vec4<f32>(in.tint * (2.1 + 0.7 * sin(u.camWorldPos.w * 5.0)), 0.88);
+fn fsGate(in : GateOut) -> @location(0) vec4<f32> {
+  let viewDir = normalize(u.camWorldPos.xyz - in.worldPos);
+  let ndv = abs(dot(normalize(in.worldNrm), viewDir));
+  // Dark outer contour rim keeps rings legible against bright skies, sunlight, snow, and water.
+  let rimCore = smoothstep(0.32, 0.62, ndv);
+  let ang = atan2(in.localXY.y, in.localXY.x);
+  let darkOutline = vec3<f32>(0.015, 0.025, 0.05);
+
+  // Classify state from linear HUD_RING_PALETTE color signature.
+  // Deeper saturation factor compensates for ACES filmic HDR highlight desaturation on WebGPU
+  // so Amber / Cyan / Purple rings match WebGL2 punch identically against bright daytime skies.
+  let isNext = in.tint.r > 0.75 && in.tint.b < 0.25;
+  let isCleared = in.tint.b > 0.65 && in.tint.g < 0.45;
+  if (isNext) {
+    // Solid bold Amber ring with subtle 4-cardinal white-gold alignment markers (steady, no harsh strobe).
+    let tick = smoothstep(0.955, 0.99, abs(cos(ang * 2.0)));
+    let pulse = 0.78 + 0.08 * sin(u.camWorldPos.w * 2.2);
+    let richAmber = vec3<f32>(in.tint.r, in.tint.g * 0.56, in.tint.b * 0.25) * pulse;
+    let inner = mix(richAmber, vec3<f32>(1.15, 0.92, 0.45), tick * 0.58);
+    let col = mix(darkOutline, inner, rimCore);
+    let a = 0.96;
+    return vec4<f32>(col * a, a);
+  }
+  if (isCleared) {
+    // Muted Royal Purple 16-tick ring (reads "done" clearly without competing with active targets).
+    let seg = step(0.18, sin(ang * 16.0));
+    let richPurple = vec3<f32>(in.tint.r * 0.65, in.tint.g * 0.35, in.tint.b * 0.95);
+    let col = mix(darkOutline, richPurple * 0.78, rimCore * mix(0.24, 1.0, seg));
+    let a = mix(0.34, 0.76, seg);
+    return vec4<f32>(col * a, a);
+  }
+  // Upcoming future gate: vivid calm Cyan 12-segment dashed ring with dark rim backing.
+  let seg = smoothstep(-0.18, 0.12, sin(ang * 12.0));
+  let richCyan = vec3<f32>(in.tint.r * 0.25, in.tint.g * 0.66, in.tint.b * 0.96);
+  let col = mix(darkOutline, richCyan, rimCore * mix(0.18, 1.0, seg));
+  let a = mix(0.46, 0.92, seg);
+  return vec4<f32>(col * a, a);
 }
 
 // ---------- Billboard Particles (Explosions, Smoke, Tracers, Flares, Beacons) ----------

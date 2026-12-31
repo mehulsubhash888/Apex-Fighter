@@ -7,6 +7,7 @@ import { DISPLAY_SPEED_SCALE, GAME_TIME_SCALE } from '../sim/constants';
 import type { ActiveWarning, GroundTarget, SkyGate } from '../sim/worldEvents';
 import type { ProjectedPoint } from './renderTypes';
 import { drawCockpitOverlay } from './cockpitOverlay';
+import { HUD_RING_PALETTE } from './hudPalette';
 import {
   ALT_TAPE_MAJOR_M,
   ALT_TAPE_MINOR_M,
@@ -98,18 +99,27 @@ function drawCornerBracket(
   color: string,
   lineWidth: number,
 ): void {
+  const trace = () => {
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(x - half, y - half + cornerLen); ctx.lineTo(x - half, y - half); ctx.lineTo(x - half + cornerLen, y - half);
+    // Top-right
+    ctx.moveTo(x + half - cornerLen, y - half); ctx.lineTo(x + half, y - half); ctx.lineTo(x + half, y - half + cornerLen);
+    // Bottom-right
+    ctx.moveTo(x + half, y + half - cornerLen); ctx.lineTo(x + half, y + half); ctx.lineTo(x + half - cornerLen, y + half);
+    // Bottom-left
+    ctx.moveTo(x - half + cornerLen, y + half); ctx.lineTo(x - half, y + half); ctx.lineTo(x - half, y + half - cornerLen);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineJoin = 'miter';
+  ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+  ctx.lineWidth = lineWidth + 2.2;
+  trace();
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
-  ctx.beginPath();
-  // Top-left
-  ctx.moveTo(x - half, y - half + cornerLen); ctx.lineTo(x - half, y - half); ctx.lineTo(x - half + cornerLen, y - half);
-  // Top-right
-  ctx.moveTo(x + half - cornerLen, y - half); ctx.lineTo(x + half, y - half); ctx.lineTo(x + half, y - half + cornerLen);
-  // Bottom-right
-  ctx.moveTo(x + half, y + half - cornerLen); ctx.lineTo(x + half, y + half); ctx.lineTo(x + half - cornerLen, y + half);
-  // Bottom-left
-  ctx.moveTo(x - half + cornerLen, y + half); ctx.lineTo(x - half, y + half); ctx.lineTo(x - half, y + half - cornerLen);
-  ctx.stroke();
+  trace();
+  ctx.restore();
 }
 
 function drawGlassCrack(
@@ -214,9 +224,11 @@ export function renderHudOverlay(
   // Keep title screen flyover pristine & death cam cinematic without HUD clutter!
   if (!meta.isPlaying || meta.isCrashed) return;
 
-  const hudCyan = '#7df6ff';
-  const hudRed = '#ff3d36';
-  const hudGold = '#ffd84d';
+  const hudCyan = HUD_RING_PALETTE.gunPipIdle.hex;
+  const hudRed = HUD_RING_PALETTE.targetHostile.hex;
+  const hudGold = HUD_RING_PALETTE.targetLocked.hex;
+  const hudAmber = HUD_RING_PALETTE.nextGate.hex;
+  const hudPurple = HUD_RING_PALETTE.fpmNormal.hex;
 
   // 0) Peripheral Radial Speed Lines ("Sense of Speed" wind-rush tunnel; disabled under reduced motion!)
   const rushBase = Math.max(0, Math.min(1, (speedMps - 190) / 160));
@@ -279,15 +291,17 @@ export function renderHudOverlay(
     const sz = (locked ? 24 : 18) * dprScale;
     drawCornerBracket(ctx, pt.x, pt.y, sz, sz * 0.42, locked ? hudGold : hudRed, locked ? 2.6 : 1.9);
     if (locked) {
-      ctx.strokeStyle = hudGold;
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(pt.x, pt.y - sz - 8 * dprScale);
-      ctx.lineTo(pt.x + 6 * dprScale, pt.y - sz - 2 * dprScale);
-      ctx.lineTo(pt.x, pt.y - sz + 4 * dprScale);
-      ctx.lineTo(pt.x - 6 * dprScale, pt.y - sz - 2 * dprScale);
-      ctx.closePath();
-      ctx.stroke();
+      const traceLockD = () => {
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y - sz - 8 * dprScale);
+        ctx.lineTo(pt.x + 6 * dprScale, pt.y - sz - 2 * dprScale);
+        ctx.lineTo(pt.x, pt.y - sz + 4 * dprScale);
+        ctx.lineTo(pt.x - 6 * dprScale, pt.y - sz - 2 * dprScale);
+        ctx.closePath();
+        ctx.stroke();
+      };
+      ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo; ctx.lineWidth = 4.2 * dprScale; traceLockD();
+      ctx.strokeStyle = hudGold; ctx.lineWidth = 2.1 * dprScale; traceLockD();
     }
     ctx.textAlign = 'center';
     const distLbl = `${(d / 1000).toFixed(1)}km`;
@@ -315,8 +329,11 @@ export function renderHudOverlay(
       ctx.save();
       ctx.translate(pt.x, pt.y);
       ctx.rotate(Math.PI * 0.25);
+      ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+      ctx.lineWidth = 4.2 * dprScale;
+      ctx.strokeRect(-sz * 0.72, -sz * 0.72, sz * 1.44, sz * 1.44);
       ctx.strokeStyle = hudGold;
-      ctx.lineWidth = 2.0;
+      ctx.lineWidth = 2.1 * dprScale;
       ctx.strokeRect(-sz * 0.72, -sz * 0.72, sz * 1.44, sz * 1.44);
       ctx.restore();
     }
@@ -330,16 +347,32 @@ export function renderHudOverlay(
     }
   }
 
-  // Next sky gate diamond on Canyon sortie.
+  // Next sky gate: high-contrast Amber double diamond (distinct color + shape from hostile red brackets & purple FPM!).
   const nextGate = meta.gates.find((g) => !g.cleared);
   if (nextGate) {
     const pt = meta.projectWorld(nextGate.position);
     if (pt.visible) {
       const d = vec3Length(nextGate.position[0] - entity.positionMeters[0], nextGate.position[1] - entity.positionMeters[1], nextGate.position[2] - entity.positionMeters[2]);
-      ctx.strokeStyle = '#38d9ff'; ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 11 * dprScale); ctx.lineTo(pt.x + 11 * dprScale, pt.y); ctx.lineTo(pt.x, pt.y + 11 * dprScale); ctx.lineTo(pt.x - 11 * dprScale, pt.y); ctx.closePath(); ctx.stroke();
+      const outerD = 12 * dprScale;
+      const innerD = 6 * dprScale;
+      const traceGateDiamond = () => {
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y - outerD); ctx.lineTo(pt.x + outerD, pt.y);
+        ctx.lineTo(pt.x, pt.y + outerD); ctx.lineTo(pt.x - outerD, pt.y); ctx.closePath();
+        ctx.moveTo(pt.x, pt.y - innerD); ctx.lineTo(pt.x + innerD, pt.y);
+        ctx.lineTo(pt.x, pt.y + innerD); ctx.lineTo(pt.x - innerD, pt.y); ctx.closePath();
+        ctx.stroke();
+      };
+      ctx.save();
+      ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+      ctx.lineWidth = 4.2 * dprScale;
+      traceGateDiamond();
+      ctx.strokeStyle = hudAmber;
+      ctx.lineWidth = 2.0 * dprScale;
+      traceGateDiamond();
+      ctx.restore();
       ctx.textAlign = 'center';
-      drawHaloText(`GATE ${Math.round(d)}m`, pt.x, pt.y + 24 * dprScale, '#7df6ff');
+      drawHaloText(`GATE ${Math.round(d)}m`, pt.x, pt.y + 25 * dprScale, '#ffd580');
     }
   }
 
@@ -379,8 +412,13 @@ export function renderHudOverlay(
     );
   } else {
     ctx.save();
+    // Subtle dark backing arc keeps curved HUD lines sharp against bright sky, clouds, and sunlit ocean.
+    ctx.lineWidth = 3.6 * dprScale;
+    ctx.strokeStyle = 'rgba(4, 12, 22, 0.56)';
+    ctx.beginPath(); ctx.arc(cx, cy, arcR, leftStart, leftEnd); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, arcR, rightStart, rightEnd); ctx.stroke();
     ctx.lineWidth = 1.6 * dprScale;
-    ctx.strokeStyle = 'rgba(200, 244, 255, 0.58)';
+    ctx.strokeStyle = HUD_RING_PALETTE.hudArcStroke;
     ctx.beginPath(); ctx.arc(cx, cy, arcR, leftStart, leftEnd); ctx.stroke();
     ctx.beginPath(); ctx.arc(cx, cy, arcR, rightStart, rightEnd); ctx.stroke();
 
@@ -423,21 +461,24 @@ export function renderHudOverlay(
       { cx, cy, arcR, pointerY: pillY, dprScale, fontPx: tapeFontPx },
     );
 
-    // Curved cyan reload / ammo gauge arcs hugging the left (flare) and right (AIM/AGM/30mm) slots!
+    // Curved reload / ammo gauge arcs hugging left (flare) and right (AIM/AGM/30mm) slots with distinct colors!
     const drawReloadArc = (a0: number, a1: number, ratio: number, col: string) => {
       const r = arcR + 7 * dprScale;
-      ctx.lineWidth = 5 * dprScale;
-      ctx.strokeStyle = 'rgba(12, 34, 48, 0.45)';
+      ctx.lineWidth = 7 * dprScale;
+      ctx.strokeStyle = 'rgba(4, 12, 22, 0.66)';
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+      ctx.lineWidth = 4.6 * dprScale;
+      ctx.strokeStyle = 'rgba(18, 42, 60, 0.52)';
       ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
       if (ratio > 0.01) {
         ctx.strokeStyle = col;
         ctx.beginPath(); ctx.arc(cx, cy, r, a0, a0 + (a1 - a0) * Math.min(1, ratio)); ctx.stroke();
       }
     };
-    drawReloadArc(Math.PI - 0.14, Math.PI + 0.14, meta.flareReloadRatio, meta.ammoFlares > 0 ? '#7df6ff' : '#ff9800');
-    drawReloadArc(-0.50, -0.20, meta.aimReloadRatio, meta.ammoMissiles > 0 ? '#7df6ff' : '#ff9800');
-    drawReloadArc(-0.14, 0.14, meta.agmReloadRatio, meta.ammoAgm > 0 ? '#7df6ff' : '#ff9800');
-    drawReloadArc(0.20, 0.50, meta.cannonReloadRatio, '#7df6ff');
+    drawReloadArc(Math.PI - 0.14, Math.PI + 0.14, meta.flareReloadRatio, meta.ammoFlares > 0 ? HUD_RING_PALETTE.reloadReadyHex : HUD_RING_PALETTE.reloadEmptyHex);
+    drawReloadArc(-0.50, -0.20, meta.aimReloadRatio, meta.ammoMissiles > 0 ? HUD_RING_PALETTE.reloadReadyHex : HUD_RING_PALETTE.reloadEmptyHex);
+    drawReloadArc(-0.14, 0.14, meta.agmReloadRatio, meta.ammoAgm > 0 ? HUD_RING_PALETTE.reloadReadyHex : HUD_RING_PALETTE.reloadEmptyHex);
+    drawReloadArc(0.20, 0.50, meta.cannonReloadRatio, HUD_RING_PALETTE.reloadGunHex);
     ctx.restore();
   }
 
@@ -497,7 +538,8 @@ export function renderHudOverlay(
     ctx.restore();
   }
 
-  // Real Flight Path Marker (Velocity Vector `-o-`) showing true momentum direction vs nose!
+  // Real Flight Path Marker (Velocity Vector `-o-`):
+  // Purple solid winged circle (normal) vs Red dashed winged circle + X (stall), with dark halo!
   const vMag = Math.max(speedMps, 1);
   const fpmWorld: Vec3Tuple = [
     entity.positionMeters[0] + (entity.velocityMps[0] / vMag) * 2000,
@@ -507,15 +549,33 @@ export function renderHudOverlay(
   const fpmPt = meta.projectWorld(fpmWorld);
   if (fpmPt.visible) {
     ctx.save();
-    ctx.strokeStyle = meta.stallActive ? hudRed : '#7df6ff';
-    ctx.lineWidth = 1.6 * dprScale;
-    const fr = 7.5 * dprScale;
-    ctx.beginPath();
-    ctx.arc(fpmPt.x, fpmPt.y, fr, 0, Math.PI * 2);
-    ctx.moveTo(fpmPt.x - fr * 2.1, fpmPt.y); ctx.lineTo(fpmPt.x - fr, fpmPt.y);
-    ctx.moveTo(fpmPt.x + fr, fpmPt.y); ctx.lineTo(fpmPt.x + fr * 2.1, fpmPt.y);
-    ctx.moveTo(fpmPt.x, fpmPt.y - fr); ctx.lineTo(fpmPt.x, fpmPt.y - fr * 1.9);
-    ctx.stroke();
+    const fr = 8 * dprScale;
+    const fpmCol = meta.stallActive ? HUD_RING_PALETTE.fpmStall.hex : hudPurple;
+    const traceFpm = () => {
+      ctx.beginPath();
+      ctx.arc(fpmPt.x, fpmPt.y, fr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(fpmPt.x - fr * 2.25, fpmPt.y); ctx.lineTo(fpmPt.x - fr, fpmPt.y);
+      ctx.moveTo(fpmPt.x + fr, fpmPt.y); ctx.lineTo(fpmPt.x + fr * 2.25, fpmPt.y);
+      ctx.moveTo(fpmPt.x, fpmPt.y - fr); ctx.lineTo(fpmPt.x, fpmPt.y - fr * 1.95);
+      if (meta.stallActive) {
+        const xr = fr * 0.55;
+        ctx.moveTo(fpmPt.x - xr, fpmPt.y - xr); ctx.lineTo(fpmPt.x + xr, fpmPt.y + xr);
+        ctx.moveTo(fpmPt.x + xr, fpmPt.y - xr); ctx.lineTo(fpmPt.x - xr, fpmPt.y + xr);
+      }
+      ctx.stroke();
+    };
+    ctx.lineCap = 'round';
+    ctx.setLineDash([]);
+    ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+    ctx.lineWidth = 4.0 * dprScale;
+    traceFpm();
+    if (meta.stallActive) ctx.setLineDash([4 * dprScale, 3 * dprScale]);
+    ctx.strokeStyle = fpmCol;
+    ctx.lineWidth = 2.0 * dprScale;
+    traceFpm();
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -555,20 +615,61 @@ export function renderHudOverlay(
     ctx.restore();
   }
 
-  // Crisp subtle green gun pip slightly ahead of the jet nose + hitmarker X!
+  // High-contrast Gun Aim Pip (consistent across Cockpit, Chase, and Front!):
+  // Idle = open Cyan ring + 4 cardinal crosshair ticks; Locked = bold Amber double concentric ring + diagonal ticks!
   const pipY = isCockpit ? cy : cy + 28 * dprScale;
-  ctx.strokeStyle = meta.lockedTargetId ? hudGold : '#4ef57b';
-  ctx.lineWidth = 2.1 * dprScale;
-  ctx.beginPath(); ctx.arc(cx, pipY, 10 * dprScale, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(cx, pipY, 2.2 * dprScale, 0, Math.PI * 2); ctx.fillStyle = meta.lockedTargetId ? hudGold : '#4ef57b'; ctx.fill();
-  if (meta.hitMarker) {
-    ctx.strokeStyle = hudRed; ctx.lineWidth = 2.8 * dprScale;
+  const pipLocked = Boolean(meta.lockedTargetId);
+  const pipCol = pipLocked ? HUD_RING_PALETTE.gunPipLocked.hex : HUD_RING_PALETTE.gunPipIdle.hex;
+  const pipR = 10.5 * dprScale;
+  ctx.save();
+  ctx.lineCap = 'round';
+  const traceGunPip = () => {
     ctx.beginPath();
-    ctx.moveTo(cx - 16 * dprScale, pipY - 16 * dprScale); ctx.lineTo(cx - 6 * dprScale, pipY - 6 * dprScale);
-    ctx.moveTo(cx + 16 * dprScale, pipY - 16 * dprScale); ctx.lineTo(cx + 6 * dprScale, pipY - 6 * dprScale);
-    ctx.moveTo(cx - 16 * dprScale, pipY + 16 * dprScale); ctx.lineTo(cx - 6 * dprScale, pipY + 6 * dprScale);
-    ctx.moveTo(cx + 16 * dprScale, pipY + 16 * dprScale); ctx.lineTo(cx + 6 * dprScale, pipY + 6 * dprScale);
+    ctx.arc(cx, pipY, pipR, 0, Math.PI * 2);
+    if (pipLocked) {
+      ctx.moveTo(cx + pipR * 1.52, pipY);
+      ctx.arc(cx, pipY, pipR * 1.52, 0, Math.PI * 2);
+      const d0 = pipR * 1.1;
+      const d1 = pipR * 1.7;
+      ctx.moveTo(cx - d0, pipY - d0); ctx.lineTo(cx - d1, pipY - d1);
+      ctx.moveTo(cx + d0, pipY - d0); ctx.lineTo(cx + d1, pipY - d1);
+      ctx.moveTo(cx - d0, pipY + d0); ctx.lineTo(cx - d1, pipY + d1);
+      ctx.moveTo(cx + d0, pipY + d0); ctx.lineTo(cx + d1, pipY + d1);
+    } else {
+      const t0 = pipR * 0.72;
+      const t1 = pipR * 1.48;
+      ctx.moveTo(cx - t1, pipY); ctx.lineTo(cx - t0, pipY);
+      ctx.moveTo(cx + t0, pipY); ctx.lineTo(cx + t1, pipY);
+      ctx.moveTo(cx, pipY - t1); ctx.lineTo(cx, pipY - t0);
+      ctx.moveTo(cx, pipY + t0); ctx.lineTo(cx, pipY + t1);
+    }
     ctx.stroke();
+  };
+  ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+  ctx.lineWidth = (pipLocked ? 4.4 : 4.0) * dprScale;
+  traceGunPip();
+  ctx.strokeStyle = pipCol;
+  ctx.lineWidth = (pipLocked ? 2.4 : 2.1) * dprScale;
+  traceGunPip();
+  // Crisp center pip dot with dark ring backing
+  ctx.beginPath(); ctx.arc(cx, pipY, 3.2 * dprScale, 0, Math.PI * 2);
+  ctx.fillStyle = HUD_RING_PALETTE.contrastHalo; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, pipY, 2.1 * dprScale, 0, Math.PI * 2);
+  ctx.fillStyle = pipCol; ctx.fill();
+  ctx.restore();
+  if (meta.hitMarker) {
+    ctx.save();
+    const traceHit = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx - 17 * dprScale, pipY - 17 * dprScale); ctx.lineTo(cx - 7 * dprScale, pipY - 7 * dprScale);
+      ctx.moveTo(cx + 17 * dprScale, pipY - 17 * dprScale); ctx.lineTo(cx + 7 * dprScale, pipY - 7 * dprScale);
+      ctx.moveTo(cx - 17 * dprScale, pipY + 17 * dprScale); ctx.lineTo(cx - 7 * dprScale, pipY + 7 * dprScale);
+      ctx.moveTo(cx + 17 * dprScale, pipY + 17 * dprScale); ctx.lineTo(cx + 7 * dprScale, pipY + 7 * dprScale);
+      ctx.stroke();
+    };
+    ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo; ctx.lineWidth = 5.0 * dprScale; traceHit();
+    ctx.strokeStyle = hudRed; ctx.lineWidth = 2.8 * dprScale; traceHit();
+    ctx.restore();
   }
 
   // Compact top score/wave/hull bar + subtle mission objective chip tucked center-top.
@@ -737,15 +838,20 @@ export function renderHudOverlay(
   const scale = (rSize * 0.48) / rangeMeters;
 
   ctx.save();
+  ctx.beginPath(); ctx.arc(rcx, rcy, rSize * 0.5 + 1.5 * dprScale, 0, Math.PI * 2);
+  ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo; ctx.lineWidth = 2.8 * dprScale; ctx.stroke();
   ctx.beginPath(); ctx.arc(rcx, rcy, rSize * 0.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(24, 68, 98, 0.56)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(180, 245, 255, 0.78)'; ctx.lineWidth = 1.6 * dprScale; ctx.stroke();
+  ctx.fillStyle = 'rgba(18, 52, 78, 0.62)'; ctx.fill();
+  ctx.strokeStyle = HUD_RING_PALETTE.radarOuterHex; ctx.lineWidth = 1.8 * dprScale; ctx.stroke();
   ctx.clip();
 
-  // Concentric range rings.
-  ctx.strokeStyle = 'rgba(140, 232, 255, 0.22)';
-  ctx.lineWidth = 1;
+  // Dashed purple inner range ring (distinct from outer cyan bezel & hostile red blips!).
+  ctx.save();
+  ctx.strokeStyle = HUD_RING_PALETTE.radarInnerStroke;
+  ctx.setLineDash([4 * dprScale, 3 * dprScale]);
+  ctx.lineWidth = 1.15 * dprScale;
   ctx.beginPath(); ctx.arc(rcx, rcy, rSize * 0.25, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
 
   // Rotating cyan radar sweep cone wedge (stationary soft cone under reduced motion).
   const sweepAngle = meta.reducedMotion ? -Math.PI * 0.5 : (snapshot.simTimeSec * 2.15) % (Math.PI * 2);
@@ -798,10 +904,16 @@ export function renderHudOverlay(
   const bzBase = (meta.wfcManifest.worldOriginMeters[2] - pz) * scale;
   ctx.strokeStyle = '#ffd166'; ctx.strokeRect(bxBase - 4, bzBase - 4, 8, 8);
 
-  // Next sky gate.
+  // Next sky gate on radar: Amber diamond matching 3D next gate ring!
   if (nextGate) {
-    ctx.fillStyle = '#38d9ff';
-    ctx.fillRect((nextGate.position[0] - px) * scale - 2.5, (nextGate.position[2] - pz) * scale - 2.5, 5, 5);
+    const gx = (nextGate.position[0] - px) * scale;
+    const gz = (nextGate.position[2] - pz) * scale;
+    const gr = 4.2 * dprScale;
+    ctx.beginPath();
+    ctx.moveTo(gx, gz - gr); ctx.lineTo(gx + gr, gz);
+    ctx.lineTo(gx, gz + gr); ctx.lineTo(gx - gr, gz); ctx.closePath();
+    ctx.fillStyle = hudAmber; ctx.fill();
+    ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo; ctx.lineWidth = 1.2; ctx.stroke();
   }
 
   // Naval ships & rigs as crisp RED radar triangles.

@@ -2,6 +2,7 @@ import type { StateSnapshot } from '../../shared/StateSnapshot';
 import { clamp, quatRotateVec3Into, type MutableVec3 } from '../math/quat';
 import type { ActiveWarning, WarningCode } from '../sim/worldEvents';
 import { DISPLAY_SPEED_SCALE } from '../sim/constants';
+import { HUD_RING_PALETTE } from './hudPalette';
 
 export interface CockpitTelemetry {
   readonly speedKph: number;
@@ -428,8 +429,11 @@ export function drawCockpitOverlay(
   ctx.restore();
 
   // Fixed ring + bank pointer + miniature wing reference symbol
-  ctx.strokeStyle = 'rgba(125, 246, 255, 0.72)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = HUD_RING_PALETTE.contrastHalo;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.arc(ballCx, ballCy, ballR, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = HUD_RING_PALETTE.radarOuterHex;
+  ctx.lineWidth = 1.3;
   ctx.beginPath(); ctx.arc(ballCx, ballCy, ballR, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = '#ffd84d';
   ctx.lineWidth = 1.6;

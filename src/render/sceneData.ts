@@ -11,6 +11,7 @@ import {
 } from '../math/quat';
 import type { DepartureSurfaceSpec } from '../sim/world';
 import type { GroundTarget, SkyGate } from '../sim/worldEvents';
+import { getGateLinearColor, resolveGateRingState } from './hudPalette';
 import type { CameraViewMode, ProjectedPoint, RenderFrameExtra } from './renderTypes';
 
 export const SCENE_UNIFORM_BYTES = 256; // 64 floats
@@ -534,13 +535,20 @@ export function packFleetAndGates(
     }
   }
 
+  let nextGateOrder: number | null = null;
+  for (const g of gates) {
+    if (!g.cleared) {
+      nextGateOrder = g.order;
+      break;
+    }
+  }
   let gateCount = 0;
   for (const g of gates) {
     if (gateCount >= MAX_GATE_INSTANCES) break;
     const off = gateCount * 8;
+    const rgb = getGateLinearColor(resolveGateRingState(g, nextGateOrder));
     out.gateInstData[off + 0] = g.position[0]; out.gateInstData[off + 1] = g.position[1]; out.gateInstData[off + 2] = g.position[2]; out.gateInstData[off + 3] = g.radiusMeters;
-    if (g.cleared) { out.gateInstData[off + 4] = 0.25; out.gateInstData[off + 5] = 0.95; out.gateInstData[off + 6] = 0.55; }
-    else { out.gateInstData[off + 4] = 0.15; out.gateInstData[off + 5] = 0.88; out.gateInstData[off + 6] = 1.4; }
+    out.gateInstData[off + 4] = rgb[0]; out.gateInstData[off + 5] = rgb[1]; out.gateInstData[off + 6] = rgb[2];
     out.gateInstData[off + 7] = g.yawRad;
     gateCount += 1;
   }
