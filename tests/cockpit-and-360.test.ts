@@ -184,6 +184,25 @@ describe('Cockpit view, camera cycling, manual 360° attitude, and live warnings
     expect(rightTurn.samples[3]!.hdg).toBeGreaterThan(rightTurn.samples[2]!.hdg);
     expect(rightTurn.samples[2]!.hdg).toBeGreaterThan(rightTurn.samples[1]!.hdg);
     expect(rightTurn.samples[1]!.hdg).toBeGreaterThan(rightTurn.samples[0]!.hdg);
+
+    // Alternating left -> right -> left -> right reversals must NOT accumulate nose-down pitch kicks or dive!
+    const altJet = createInitialFighter('turn-alt', 'local');
+    altJet.position.y = 300;
+    const altFwd: MutableVec3 = { x: 0, y: 0, z: -1 };
+    for (let i = 0; i < 160; i++) {
+      const side = (Math.floor(i / 40) % 2 === 0) ? 1 : -1;
+      stepFighter6Dof(
+        altJet,
+        { seq: i + 1, pitch: 0, roll: -side, yaw: side, throttle: 0.85, afterburner: true },
+        FIXED_DT_SEC,
+        0.4,
+        () => 0,
+      );
+    }
+    quatRotateVec3Into(altJet.orientation, 0, 0, -1, altFwd);
+    const altPitchDeg = (Math.asin(Math.max(-1, Math.min(1, altFwd.y))) * 180) / Math.PI;
+    expect(Math.abs(altPitchDeg)).toBeLessThan(2.0);
+    expect(altJet.position.y).toBeGreaterThan(260);
   });
 
   it('synchronizes live cockpit telemetry & warnings and clears warnings on reset/recovery', () => {

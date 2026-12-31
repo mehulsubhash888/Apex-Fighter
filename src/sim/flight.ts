@@ -244,6 +244,7 @@ export function stepFighter6Dof(
   let targetWx = pitchCmd * spec.pitchRateMaxRadPerSec * controlAuthority * cornerLimiter;
   let targetWy = 0;
   let targetWz = 0;
+  let worldYawRateRadPerSec = 0;
 
   if (autoLevel) {
     // Arcade mode:
@@ -268,16 +269,12 @@ export function stepFighter6Dof(
     targetWz += _worldUpBody.z * turnRateRadPerSec;
   } else {
     // Manual 360° attitude control: direct body pitch & full-360° roll (no bank clamp, no auto-leveling).
-    // Apply yaw around WORLD +Y so A/D, arrow keys, and horizontal touch steering turn heading & flight path
-    // monotonically left/right without reversing or nosing down when passing 90°/180° bank during a turn.
+    // Apply world +Y heading turn via exact quaternion left-multiplication (not damped body Wx/Wy/Wz) so
+    // alternating left/right turns never accumulate lagged nose-down pitch kicks or bogus negative-G spikes!
     targetWz = -rollCmd * spec.rollRateMaxRadPerSec * 0.96 * controlAuthority;
     const uprightFactor = clamp(_upWorld.y, 0, 1);
     const bankYaw = Math.abs(yawCmd) < 0.02 ? clamp(-_rightWorld.y, -1, 1) * 0.42 * uprightFactor : 0;
-    const turnRateRadPerSec = yawCmd * 1.15 * controlAuthority + bankYaw;
-    quatRotateVec3InverseInto(state.orientation, 0, 1, 0, _worldUpBody);
-    targetWx += _worldUpBody.x * turnRateRadPerSec;
-    targetWy = _worldUpBody.y * turnRateRadPerSec;
-    targetWz += _worldUpBody.z * turnRateRadPerSec;
+    worldYawRateRadPerSec = yawCmd * 1.15 * controlAuthority + bankYaw;
   }
 
   // Post-stall nose-drop & slight wing-drop when airflow separates!
@@ -300,6 +297,20 @@ export function stepFighter6Dof(
     state.angularVelocity.z,
     dt,
   );
+  if (Math.abs(worldYawRateRadPerSec) > 1e-6) {
+    // Left-multiply pure world +Y rotation [0, sin(θ/2), 0, cos(θ/2)] so pitch angle stays invariant during turns.
+    const half = worldYawRateRadPerSec * dt * 0.5;
+    const sy = Math.sin(half);
+    const cy = Math.cos(half);
+    const qx = state.orientation.x;
+    const qy = state.orientation.y;
+    const qz = state.orientation.z;
+    const qw = state.orientation.w;
+    state.orientation.x = cy * qx + sy * qz;
+    state.orientation.y = cy * qy + sy * qw;
+    state.orientation.z = cy * qz - sy * qx;
+    state.orientation.w = cy * qw - sy * qy;
+  }
   quatNormalizeInPlace(state.orientation);
 
   // Hard bank-angle safety clamp in Arcade mode so even extreme combinations never roll past ±40°.
