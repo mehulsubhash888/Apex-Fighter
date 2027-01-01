@@ -1,7 +1,7 @@
 import { QUALITY_TIER_BUDGETS } from '../../shared/QualityTier';
 import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
 import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
-import { quatRotateVec3Into, type MutableVec3 } from '../math/quat';
+import { quatRotateVec3Into, type MutableQuat, type MutableVec3 } from '../math/quat';
 import type { DepartureSurfaceSpec } from '../sim/world';
 import { LIVERY_PRESETS } from '../sim/worldEvents';
 import { buildGeometryClipmapMesh, packTerrainFieldTexture } from './clipmapMesh';
@@ -52,12 +52,23 @@ import instSimpleVertSrc from './shaders/gl/instSimple.vert.glsl?raw';
 import jetFragSrc from './shaders/gl/jet.frag.glsl?raw';
 import jetVertSrc from './shaders/gl/jet.vert.glsl?raw';
 import postFragSrc from './shaders/gl/post.frag.glsl?raw';
+import projectileFragSrc from './shaders/gl/projectile.frag.glsl?raw';
+import projectileVertSrc from './shaders/gl/projectile.vert.glsl?raw';
 import shipFragSrc from './shaders/gl/ship.frag.glsl?raw';
 import skyFragSrc from './shaders/gl/sky.frag.glsl?raw';
 import terrainFragSrc from './shaders/gl/terrain.frag.glsl?raw';
 import terrainVertSrc from './shaders/gl/terrain.vert.glsl?raw';
 import vortexFragSrc from './shaders/gl/vortex.frag.glsl?raw';
 import vortexVertSrc from './shaders/gl/vortex.vert.glsl?raw';
+import {
+  getMissileScale,
+  getMissileStyle,
+  MISSILE_TAIL_LOCAL_Z,
+  PROJECTILE_FLOATS_PER_VERT,
+  PROJECTILE_MAX_VERTS,
+  ProjectileVfxPool,
+  writeMissileRenderQuat,
+} from './projectileVfx';
 import { getCachedProceduralTextures } from './textures';
 
 interface GlProgramWrap {
@@ -275,8 +286,9 @@ export function tryCreateApexWebGl2Renderer(
     const instSimpleProg = compileProgram(glCtx, instSimpleVertSrc, instSimpleFragSrc, 'gl-inst');
     const coneProg = compileProgram(glCtx, coneVertSrc, coneFragSrc, 'gl-cone');
     const vortexProg = compileProgram(glCtx, vortexVertSrc, vortexFragSrc, 'gl-vortex');
+    const projProg = compileProgram(glCtx, projectileVertSrc, projectileFragSrc, 'gl-projectile');
     const postProg = compileProgram(glCtx, fullscreenVertSrc, postFragSrc, 'gl-post');
-    programs.push(skyProg, terrainProg, jetProg, bldgProg, shipProg, instSimpleProg, coneProg, vortexProg, postProg);
+    programs.push(skyProg, terrainProg, jetProg, bldgProg, shipProg, instSimpleProg, coneProg, vortexProg, projProg, postProg);
 
     const emptyVao = glCtx.createVertexArray();
     if (!emptyVao) throw new Error('Failed to create fullscreen VAO');
@@ -397,6 +409,23 @@ export function tryCreateApexWebGl2Renderer(
       buffers.push(vb);
       vortexGpus.push({ vao, vb });
     }
+    const projPool = new ProjectileVfxPool();
+    const projVao = glCtx.createVertexArray();
+    const projVb = glCtx.createBuffer();
+    if (!projVao || !projVb) throw new Error('Failed to allocate projectile VFX buffer');
+    glCtx.bindVertexArray(projVao);
+    glCtx.bindBuffer(glCtx.ARRAY_BUFFER, projVb);
+    glCtx.bufferData(glCtx.ARRAY_BUFFER, PROJECTILE_MAX_VERTS * PROJECTILE_FLOATS_PER_VERT * 4, glCtx.DYNAMIC_DRAW);
+    glCtx.enableVertexAttribArray(0);
+    glCtx.vertexAttribPointer(0, 3, glCtx.FLOAT, false, PROJECTILE_FLOATS_PER_VERT * 4, 0);
+    glCtx.enableVertexAttribArray(1);
+    glCtx.vertexAttribPointer(1, 1, glCtx.FLOAT, false, PROJECTILE_FLOATS_PER_VERT * 4, 12);
+    glCtx.enableVertexAttribArray(2);
+    glCtx.vertexAttribPointer(2, 4, glCtx.FLOAT, false, PROJECTILE_FLOATS_PER_VERT * 4, 16);
+    glCtx.bindVertexArray(null);
+    vaos.push(projVao);
+    buffers.push(projVb);
+    const missileQuatTmp: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
 
     const ensureHdrTargets = (w: number, h: number): boolean => {
       if (!hdrCapable) return false;
@@ -667,15 +696,31 @@ export function tryCreateApexWebGl2Renderer(
           const e = snapshot.entities[i];
           if (!e) continue;
           const isMissile = e.kind === 'missile';
+          if (isMissile) {
+            const mStyle = getMissileStyle(e.id);
+            writeMissileRenderQuat(e, missileQuatTmp);
+            glCtx.uniform4f(jetProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], getMissileScale(mStyle));
+            glCtx.uniform4f(jetProg.loc('uEntQuat'), missileQuatTmp.x, missileQuatTmp.y, missileQuatTmp.z, missileQuatTmp.w);
+            glCtx.uniform4f(
+              jetProg.loc('uEntTintAndFx'),
+              mStyle === 4 ? 0.58 : mStyle === 3 ? 0.46 : 0.84,
+              mStyle === 4 ? 0.24 : mStyle === 3 ? 0.52 : 0.89,
+              mStyle === 4 ? 0.22 : mStyle === 3 ? 0.44 : 0.94,
+              mStyle === 4 ? 0 : Math.min(0.65, e.vfx.shockDiamondIntensity),
+            );
+            glCtx.bindVertexArray(ordGpu.vao);
+            glCtx.drawElements(glCtx.TRIANGLES, ordGpu.indexCount, glCtx.UNSIGNED_INT, 0);
+            continue;
+          }
           const mIdx = i === 0 ? playerAirIdx : e.kind === 'drone' ? 1 : 0;
           const jg = jetGpus[mIdx] ?? jetGpus[0]!;
-          glCtx.uniform4f(jetProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], isMissile ? 0.30 : 1.0);
+          glCtx.uniform4f(jetProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], 1.0);
           glCtx.uniform4f(jetProg.loc('uEntQuat'), e.orientationQuat[0], e.orientationQuat[1], e.orientationQuat[2], e.orientationQuat[3]);
           glCtx.uniform4f(
             jetProg.loc('uEntTintAndFx'),
-            e.kind === 'drone' ? 0.68 : isMissile ? 0.92 : playerLivery.rgb[0],
-            e.kind === 'drone' ? 0.36 : isMissile ? 0.88 : playerLivery.rgb[1],
-            e.kind === 'drone' ? 0.34 : isMissile ? 0.78 : playerLivery.rgb[2],
+            e.kind === 'drone' ? 0.68 : playerLivery.rgb[0],
+            e.kind === 'drone' ? 0.36 : playerLivery.rgb[1],
+            e.kind === 'drone' ? 0.34 : playerLivery.rgb[2],
             e.vfx.shockDiamondIntensity,
           );
           glCtx.bindVertexArray(jg.vao);
@@ -738,18 +783,28 @@ export function tryCreateApexWebGl2Renderer(
           const e = snapshot.entities[i];
           if (!e || e.vfx.shockDiamondIntensity < 0.02) continue;
           const isMissile = e.kind === 'missile';
+          if (isMissile) {
+            const mStyle = getMissileStyle(e.id);
+            if (mStyle === 4) continue;
+            writeMissileRenderQuat(e, missileQuatTmp);
+            glCtx.uniform4f(coneProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], getMissileScale(mStyle));
+            glCtx.uniform4f(coneProg.loc('uEntQuat'), missileQuatTmp.x, missileQuatTmp.y, missileQuatTmp.z, missileQuatTmp.w);
+            glCtx.uniform4f(coneProg.loc('uEntTintAndFx'), 1, 1, 1, Math.min(0.65, e.vfx.shockDiamondIntensity));
+            glCtx.uniform4f(coneProg.loc('uEntVfxMeta'), e.vfx.shockDiamondFrequency, 0, 1, 0.35);
+            glCtx.uniform4f(coneProg.loc('uEntNozzleAnchor'), 0, 0, MISSILE_TAIL_LOCAL_Z, 0.30);
+            glCtx.drawElements(glCtx.TRIANGLES, plumeGpu.indexCount, glCtx.UNSIGNED_INT, 0);
+            continue;
+          }
           const mIdx = i === 0 ? playerAirIdx : e.kind === 'drone' ? 1 : 0;
           const anchor = AIRCRAFT_VFX_ANCHORS[mIdx] ?? AIRCRAFT_VFX_ANCHORS[0]!;
-          glCtx.uniform4f(coneProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], isMissile ? 0.30 : 1.0);
+          glCtx.uniform4f(coneProg.loc('uEntRelPos'), e.positionMeters[0] - camWorldPos[0], e.positionMeters[1] - camWorldPos[1], e.positionMeters[2] - camWorldPos[2], 1.0);
           glCtx.uniform4f(coneProg.loc('uEntQuat'), e.orientationQuat[0], e.orientationQuat[1], e.orientationQuat[2], e.orientationQuat[3]);
           glCtx.uniform4f(coneProg.loc('uEntTintAndFx'), 1, 1, 1, e.vfx.shockDiamondIntensity);
-          glCtx.uniform4f(coneProg.loc('uEntVfxMeta'), e.vfx.shockDiamondFrequency, e.vfx.vaporConeIntensity, isMissile ? 1 : 0, anchor.vaporScale);
-          glCtx.uniform4f(coneProg.loc('uEntNozzleAnchor'), isMissile ? 0 : anchor.nozzleLeft[0], isMissile ? 0 : anchor.nozzleLeft[1], isMissile ? 6.2 : anchor.nozzleLeft[2], isMissile ? 0.7 : anchor.nozzleRadiusScale);
+          glCtx.uniform4f(coneProg.loc('uEntVfxMeta'), e.vfx.shockDiamondFrequency, e.vfx.vaporConeIntensity, 0, anchor.vaporScale);
+          glCtx.uniform4f(coneProg.loc('uEntNozzleAnchor'), anchor.nozzleLeft[0], anchor.nozzleLeft[1], anchor.nozzleLeft[2], anchor.nozzleRadiusScale);
           glCtx.drawElements(glCtx.TRIANGLES, plumeGpu.indexCount, glCtx.UNSIGNED_INT, 0);
-          if (!isMissile) {
-            glCtx.uniform4f(coneProg.loc('uEntNozzleAnchor'), anchor.nozzleRight[0], anchor.nozzleRight[1], anchor.nozzleRight[2], anchor.nozzleRadiusScale);
-            glCtx.drawElements(glCtx.TRIANGLES, plumeGpu.indexCount, glCtx.UNSIGNED_INT, 0);
-          }
+          glCtx.uniform4f(coneProg.loc('uEntNozzleAnchor'), anchor.nozzleRight[0], anchor.nozzleRight[1], anchor.nozzleRight[2], anchor.nozzleRadiusScale);
+          glCtx.drawElements(glCtx.TRIANGLES, plumeGpu.indexCount, glCtx.UNSIGNED_INT, 0);
         }
 
         // Vapor Cone + Wingtip Vortices
@@ -780,6 +835,20 @@ export function tryCreateApexWebGl2Renderer(
           glCtx.bindBuffer(glCtx.ARRAY_BUFFER, vg.vb);
           glCtx.bufferSubData(glCtx.ARRAY_BUFFER, 0, pool.vertexBuffer.subarray(0, count * 6));
           glCtx.drawArrays(glCtx.TRIANGLES, 0, count);
+        }
+
+        projPool.update(snapshot.entities, snapshot.simTimeSec, renderer.quality);
+        const projVertCount = projPool.buildVertices(camWorldPos, camRes.right, extra.tracers, renderer.quality);
+        if (projVertCount > 0) {
+          glCtx.useProgram(projProg.program);
+          glCtx.uniformMatrix4fv(projProg.loc('uViewProj'), false, viewProj);
+          glCtx.uniform4f(projProg.loc('uCamWorldPos'), camWorldPos[0], camWorldPos[1], camWorldPos[2], snapshot.simTimeSec);
+          glCtx.uniform4f(projProg.loc('uSunDir'), snapshot.atmosphere.sunDirection[0], snapshot.atmosphere.sunDirection[1], snapshot.atmosphere.sunDirection[2], snapshot.atmosphere.timeOfDayHours);
+          glCtx.uniform4f(projProg.loc('uClipParams'), qCfg.ringCount, clipMesh.gridN, 26, waterLevel);
+          glCtx.bindVertexArray(projVao);
+          glCtx.bindBuffer(glCtx.ARRAY_BUFFER, projVb);
+          glCtx.bufferSubData(glCtx.ARRAY_BUFFER, 0, projPool.vertexBuffer.subarray(0, projVertCount * PROJECTILE_FLOATS_PER_VERT));
+          glCtx.drawArrays(glCtx.TRIANGLES, 0, projVertCount);
         }
 
         // Clouds + Particles

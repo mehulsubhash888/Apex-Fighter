@@ -627,8 +627,17 @@ struct ConeOut {
 fn vsShockDiamonds(in : MeshIn) -> ConeOut {
   let intensity = ent.tintAndFx.w;
   let isOcean = u.clipParams.w > 0.0;
-  let plumeLen = mix(0.2, select(11.8, 8.8, isOcean), intensity) * max(ent.nozzleAnchor.w, 0.3);
-  let radScale = select(0.42, 0.38, isOcean) * max(ent.nozzleAnchor.w, 0.3);
+  let isMissile = ent.vfxMeta.z > 0.5;
+  let plumeLen = select(
+    mix(0.2, select(11.8, 8.8, isOcean), intensity) * max(ent.nozzleAnchor.w, 0.3),
+    mix(0.6, 2.2, intensity),
+    isMissile,
+  );
+  let radScale = select(
+    select(0.42, 0.38, isOcean) * max(ent.nozzleAnchor.w, 0.3),
+    0.16,
+    isMissile,
+  );
   // Start slightly inside hollow exhaust throat (-0.18m) so plume emerges seamlessly from inside nozzle!
   let local = vec3<f32>(
     ent.nozzleAnchor.x + in.pos.x * radScale,
@@ -723,5 +732,100 @@ fn fsVortex(in : VortexOut) -> @location(0) vec4<f32> {
   let isOcean = u.clipParams.w > 0.0;
   let alpha = clamp(in.alpha * edge * select(0.82, 0.90, isOcean), 0.0, 0.92);
   let col = select(vec3<f32>(1.35, 1.28, 1.16), vec3<f32>(1.42, 1.48, 1.56), isOcean);
+  return vec4<f32>(col * alpha, alpha);
+}
+
+// ---------- Batched Projectile VFX: Tapered Tracer Streaks & Guided Missile Exhaust Trails ----------
+struct ProjIn {
+  @location(0) relPos : vec3<f32>,
+  @location(1) alpha : f32,
+  @location(2) uvStyle : vec4<f32>, // xy = uv (u across, v tail->head), z = styleId, w = detailTier
+};
+struct ProjOut {
+  @builtin(position) clipPos : vec4<f32>,
+  @location(0) alpha : f32,
+  @location(1) uvStyle : vec4<f32>,
+};
+@vertex
+fn vsProjectileVfx(in : ProjIn) -> ProjOut {
+  var out : ProjOut;
+  out.clipPos = u.viewProj * vec4<f32>(in.relPos, 1.0);
+  out.alpha = in.alpha;
+  out.uvStyle = in.uvStyle;
+  return out;
+}
+@fragment
+fn fsProjectileVfx(in : ProjOut) -> @location(0) vec4<f32> {
+  let uCoord = clamp(in.uvStyle.x, 0.0, 1.0);
+  let vCoord = clamp(in.uvStyle.y, 0.0, 1.0);
+  let styleId = in.uvStyle.z;
+  let detail = in.uvStyle.w;
+  let edgeDist = abs(uCoord - 0.5) * 2.0;
+  let dayFactor = smoothstep(-0.18, 0.25, normalize(u.sunDir.xyz).y);
+
+  // Style 0: Player 30mm rapid-fire tapered light streak (ice-white tip -> HUD cyan tail + dark contrast rim)
+  if (styleId < 0.5) {
+    let taper = mix(0.14, 1.0, smoothstep(0.0, 0.84, vCoord)) * (1.0 - smoothstep(0.90, 1.0, vCoord) * 0.28);
+    let core = 1.0 - smoothstep(0.0, max(taper * 0.52, 0.04), edgeDist);
+    let body = 1.0 - smoothstep(0.0, max(taper * 0.92, 0.06), edgeDist);
+    let halo = (1.0 - smoothstep(max(taper * 0.65, 0.05), min(taper + 0.32, 1.0), edgeDist)) * detail;
+    let axial = pow(max(vCoord, 1e-4), 1.25) * (1.0 - smoothstep(0.95, 1.0, vCoord));
+    let tipCol = mix(vec3<f32>(0.18, 0.90, 1.15), vec3<f32>(1.45, 1.58, 1.68), smoothstep(0.55, 0.95, vCoord));
+    let col = mix(vec3<f32>(0.02, 0.055, 0.12), tipCol, clamp(body * 0.84 + core * 0.52, 0.0, 1.0));
+    let alpha = clamp((body * 0.90 + halo * 0.52) * axial * in.alpha, 0.0, 0.94);
+    if (alpha < 0.015) { discard; }
+    return vec4<f32>(col * alpha, alpha);
+  }
+
+  // Style 1: Enemy AA flak dart (pale amber tip -> HUD signal-red tail + dark charcoal rim)
+  if (styleId < 1.5) {
+    let taper = mix(0.18, 1.0, smoothstep(0.0, 0.78, vCoord)) * (1.0 - smoothstep(0.88, 1.0, vCoord) * 0.25);
+    let core = 1.0 - smoothstep(0.0, max(taper * 0.50, 0.05), edgeDist);
+    let body = 1.0 - smoothstep(0.0, max(taper * 0.95, 0.07), edgeDist);
+    let halo = (1.0 - smoothstep(max(taper * 0.62, 0.06), min(taper + 0.36, 1.0), edgeDist)) * detail;
+    let axial = pow(max(vCoord, 1e-4), 1.05) * (1.0 - smoothstep(0.95, 1.0, vCoord));
+    let tipCol = mix(vec3<f32>(1.12, 0.18, 0.14), vec3<f32>(1.56, 0.88, 0.42), smoothstep(0.58, 0.94, vCoord));
+    let col = mix(vec3<f32>(0.07, 0.025, 0.025), tipCol, clamp(body * 0.80 + core * 0.58, 0.0, 1.0));
+    let alpha = clamp((body * 0.90 + halo * 0.46) * axial * in.alpha, 0.0, 0.94);
+    if (alpha < 0.015) { discard; }
+    return vec4<f32>(col * alpha, alpha);
+  }
+
+  // Styles 2/3/4: Guided missile exhaust ribbons (high-contrast rimmed vapor smoke + restrained ignition neck)
+  let isAgm = styleId > 2.5 && styleId < 3.5;
+  let isEnemy = styleId > 3.5;
+  var wisp = 1.0;
+  if (detail > 0.5) {
+    let waveA = 0.5 + 0.5 * sin(vCoord * 26.0 - u.camWorldPos.w * 8.5 + uCoord * 3.14159);
+    let waveB = 0.5 + 0.5 * sin(vCoord * 15.0 - u.camWorldPos.w * 4.2 - uCoord * 2.2);
+    wisp = 0.86 + 0.14 * (waveA * 0.6 + waveB * 0.4);
+  }
+  let neck = smoothstep(0.80, 0.97, vCoord);
+  let inner = exp(-pow(edgeDist * select(2.35, 2.5, isEnemy), 2.0));
+  let outerRim = (1.0 - smoothstep(0.45, 0.98, edgeDist)) * (0.55 + 0.45 * detail);
+  let smokeLight = 0.42 + 0.58 * dayFactor;
+
+  let smokeCore = select(
+    select(vec3<f32>(0.82, 0.91, 0.98), vec3<f32>(0.88, 0.84, 0.76), isAgm) * smokeLight,
+    vec3<f32>(0.32, 0.14, 0.13),
+    isEnemy,
+  );
+  let smokeEdge = select(
+    select(vec3<f32>(0.11, 0.16, 0.23), vec3<f32>(0.14, 0.12, 0.10), isAgm),
+    vec3<f32>(0.06, 0.05, 0.06),
+    isEnemy,
+  );
+  let neckCol = select(
+    select(vec3<f32>(1.48, 1.68, 1.82), vec3<f32>(1.68, 1.18, 0.52), isAgm),
+    vec3<f32>(1.58, 0.34, 0.20),
+    isEnemy,
+  );
+
+  let skyContrast = select(0.64, 0.78, u.clipParams.w > 0.0);
+  let baseTrail = mix(smokeEdge, smokeCore, clamp(inner * select(1.02, 0.78, isEnemy), 0.0, 1.0));
+  let col = mix(baseTrail, neckCol, neck * inner);
+  let axial = smoothstep(0.0, 0.10, vCoord) * (1.0 - smoothstep(0.985, 1.0, vCoord) * 0.2);
+  let alpha = clamp((inner * 0.76 + outerRim * skyContrast + neck * inner * 0.32) * axial * wisp * in.alpha, 0.0, 0.90);
+  if (alpha < 0.015) { discard; }
   return vec4<f32>(col * alpha, alpha);
 }

@@ -2751,6 +2751,8 @@ async function boot(): Promise<void> {
             platform.gameplayStop();
             break;
           case 'flare-pop': particles.spawnFlares(ev.position); break;
+          case 'missile-launch': particles.spawnMissileLaunchPuff(ev.position, false); break;
+          case 'agm-launch': particles.spawnMissileLaunchPuff(ev.position, true); break;
           case 'water-sink': particles.spawnWaterSinkPuff(ev.position, ev.intensity); break;
           case 'gate-pass': audio.playGateChime(); break;
           case 'sonic-boom': audio.playBoomThump(); break;

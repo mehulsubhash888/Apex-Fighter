@@ -30,8 +30,13 @@ void main() {
   if (uConeMode < 0.5) {
     float intensity = uEntTintAndFx.w;
     bool isOcean = uClipParams.w > 0.0;
-    float plumeLen = mix(0.2, isOcean ? 8.8 : 11.8, intensity) * max(uEntNozzleAnchor.w, 0.3);
-    float radScale = (isOcean ? 0.38 : 0.42) * max(uEntNozzleAnchor.w, 0.3);
+    bool isMissile = uEntVfxMeta.z > 0.5;
+    float plumeLen = isMissile
+      ? mix(0.6, 2.2, intensity)
+      : mix(0.2, isOcean ? 8.8 : 11.8, intensity) * max(uEntNozzleAnchor.w, 0.3);
+    float radScale = isMissile
+      ? 0.16
+      : (isOcean ? 0.38 : 0.42) * max(uEntNozzleAnchor.w, 0.3);
     local = vec3(
       uEntNozzleAnchor.x + aPos.x * radScale,
       uEntNozzleAnchor.y + aPos.y * radScale,

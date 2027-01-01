@@ -471,3 +471,31 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Mobile WebGL2 `800×450` `portal-fast`: **`144.1 FPS`** (`avgMs: 6.94`, `p95: 7.1`, `max: 7.2`, `0` >33ms/50ms) — matched `1df393f` (`144.0 FPS`, `max: 10.7`).
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware and live audio remain untested.
+
+---
+
+## Projectile VFX Polish (Tapered Light Streaks & Guided Missile Trails)
+- **Root causes identified in baseline screenshots (`projectile-vfx-before`):**
+  - Rapid-fire cannon and enemy AA tracers rendered via `ParticlePool.buildInstances()` as unoriented glowing billboard dots (`3.4 m` / `5.2 m` at HDR `3.6–4.2`, far above bloom threshold `1.15–1.85`).
+  - In-flight missiles reused the scaled-down AF-22 fighter jet mesh (`jetMeshes[0]`), did not rotate toward velocity (`emsl-*` / turning missiles), and had no cosmetic exhaust trail ribbon.
+- **Cosmetic-only implementation (zero changes to `src/sim/`, physics, targeting, collision, damage, firing controls, aircraft geometry, or Phase 1.1 aircraft exhaust flame):**
+  - Added `src/render/projectileVfx.ts` (`ProjectileVfxPool`): fixed-capacity, zero-allocation ring buffers (`MAX_MISSILE_TRAILS = 10`, `MAX_MISSILE_SEGMENTS = 44`, `MAX_TRACER_STREAKS = 72`, `PROJECTILE_MAX_VERTS = 3,012` × 32 B ≈ `96 KiB`) emitted in **1 single premultiplied-alpha draw call** with `QualityTier` budgets:
+    - `portal-fast`: `36` tracers, `6` missile trails, `18` segments, `detailTier = 0`, `0.78×` streak length.
+    - `standard`: `56` tracers, `10` missile trails, `30` segments, `detailTier = 1`.
+    - `cinema`: `72` tracers, `10` missile trails, `44` segments, `detailTier = 1`.
+  - Guided missiles now render with `buildUnderwingMissileMesh()` (`ordVB`/`ordIB` / `ordGpu`), oriented cosmetically along velocity via `writeMissileRenderQuat()` (unit quaternion, safe vertical/zero-speed guards), scaled (`1.85` AAM / `2.15` AGM / `1.75` enemy), with tightened tail ignition plumes on player missiles (`ent.vfxMeta.z > 0.5` only; enemy red missiles rely on the ribbon's crimson neck).
+  - Missile exhaust ribbons use shadowed outer contours + restrained inner cores (`AAM`: cyan-white + slate rim, `AGM`: amber-white + warm charcoal rim, `Enemy`: signal-red + graphite-soot rim) with smooth continuous sin-wave modulation (no stepped noise flicker), teleport jump breaks (`> 260 m`), rollback clears, and orphan fade-out reclamation.
+  - Rapid-fire tracers moved out of `ParticlePool` into velocity-aligned, camera-facing tapered streaks (`player`: electric HUD cyan + ice-white tip + dark slate halo; `enemy AA`: signal-red + pale-amber tip + dark charcoal halo) with distance-clamped width and fresh-bolt length clamping so streaks emerge forward from muzzles rather than extending behind the jet tail.
+  - Reused `ParticlePool` via `spawnMissileLaunchPuff()` (3 soft dissipating puffs per launch wired to `missile-launch`/`agm-launch` in `src/main.ts`).
+  - Added full WebGPU + WebGL2 shader parity (`src/render/shaders/entitiesAndVfx.wgsl`, `src/render/shaders/gl/projectile.{vert,frag}.glsl`, `src/render/shaders/gl/cone.vert.glsl`, `src/render/renderer.ts`, `src/render/webgl2Renderer.ts`).
+  - Added `tests/projectile-vfx.test.ts` (6 tests covering tracer dot removal, puff pooling, missile style/scale, quaternion velocity alignment, tier caps, teleport/rollback/orphan cleanup, and fresh-bolt muzzle clamping).
+- **Verification:**
+  - `npx tsc --noEmit`: `0` errors; `npx vitest run`: **`30/30` files, `136/136` tests passed** (`7.38 s`).
+  - `npm run package:portals`: `standalone` **`618.7 KiB`**, `poki` **`618.8 KiB`**, `crazygames` **`618.8 KiB`** (`86` modules, `+4.8 KiB` zip delta); `npm run package:test-unlock`: **`620.0 KiB`**.
+  - Edge visual QA (`projectile_vfx_qa.mjs` & `missile_angles_qa.mjs`, muted, `0` errors): inspected WebGPU desktop (`1280×720` `cinema`), WebGL2 desktop (`1280×720` `standard`), and WebGL2 mobile landscape (`800×450` `portal-fast`) across Ocean Strike and Valley Intercept. Confirmed nose-first missile silhouettes, zero-gap rimmed exhaust ribbons over ocean/sun glare/sky/mountains, restrained brightness (zero bloom blowout), and 1:1 WebGPU/WebGL2 parity.
+  - Active-combat frame timing (`projectile_vfx_qa.mjs`, muted Edge, RTX 3050, 4 s firing cannon + missiles):
+    - Desktop WebGPU `1280×720` `cinema`: `139.1 → 143.4 FPS` (`avg 7.19 → 6.97 ms`, `p95 7.1 → 7.1 ms`, `max 14.0 → 14.0 ms`, `0` >33/50 ms).
+    - Desktop WebGL2 `1280×720` `standard`: `144.2 → 144.2 FPS` (`avg 6.93 → 6.93 ms`, `p95 7.1 → 7.1 ms`, `max 7.2 → 7.2 ms`, `0` >33/50 ms).
+    - Mobile WebGL2 `800×450` `portal-fast`: `144.2 → 144.1 FPS` (`avg 6.93 → 6.94 ms`, `p95 7.1 → 7.1 ms`, `max 9.1 → 7.7 ms`, `0` >33/50 ms).
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware and live audio remain untested.

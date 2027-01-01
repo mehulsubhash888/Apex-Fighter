@@ -157,6 +157,30 @@ export class ParticlePool {
     }
   }
 
+  /** Restrained 3-puff launch burst reused from the existing particle ring buffer. */
+  public spawnMissileLaunchPuff(pos: Vec3Tuple, isAgm = false): void {
+    const r = isAgm ? 0.92 : 0.78;
+    const g = isAgm ? 0.78 : 0.90;
+    const b = isAgm ? 0.62 : 0.98;
+    for (let i = 0; i < 3; i++) {
+      this.push(
+        pos[0] + this.rng.range(-1.8, 1.8),
+        pos[1] + this.rng.range(-1.2, 1.2),
+        pos[2] + this.rng.range(-1.8, 1.8),
+        this.rng.range(-9, 9),
+        this.rng.range(-4, 6),
+        this.rng.range(-9, 9),
+        this.rng.range(3.2, 4.8) * (isAgm ? 1.2 : 1.0),
+        8.5,
+        this.rng.range(0.38, 0.62),
+        i === 0 ? (isAgm ? 1.45 : 1.25) : r,
+        i === 0 ? (isAgm ? 1.05 : 1.42) : g,
+        i === 0 ? (isAgm ? 0.52 : 1.55) : b,
+        i === 0 ? 0.62 : 0.42,
+      );
+    }
+  }
+
   public update(dtSec: number): void {
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const l = this.life[i] ?? 0;
@@ -210,14 +234,8 @@ export class ParticlePool {
       );
     }
 
-    // Blazing cannon tracer bolts (gold-white for player, fiery red-orange for enemy AA flak).
-    for (const tr of tracers) {
-      if (tr.fromPlayer) {
-        write(tr.x, tr.y, tr.z, 3.4, 3.6, 2.7, 0.9, 1.0);
-      } else {
-        write(tr.x, tr.y, tr.z, 5.2, 4.2, 0.85, 0.3, 1.0);
-      }
-    }
+    // Rapid-fire cannon and AA tracers are rendered as velocity-aligned tapered streaks by ProjectileVfxPool.
+    void tracers;
 
     // Blinking glowing runway edge beacons guiding approach line-up.
     const strobe = 0.55 + 0.45 * Math.sin(simTimeSec * 6.5);

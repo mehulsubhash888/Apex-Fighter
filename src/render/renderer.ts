@@ -5,6 +5,7 @@ import type { WfcSeedManifest } from '../../shared/WfcSeedManifest';
 import { createSeededRng } from '../math/prng';
 import {
   quatRotateVec3Into,
+  type MutableQuat,
   type MutableVec3,
 } from '../math/quat';
 import { LIVERY_PRESETS } from '../sim/worldEvents';
@@ -53,6 +54,15 @@ import entitiesAndVfxWgsl from './shaders/entitiesAndVfx.wgsl?raw';
 import skyAndPostWgsl from './shaders/skyAndPost.wgsl?raw';
 import terrainWgsl from './shaders/terrain.wgsl?raw';
 import { getCachedProceduralTextures } from './textures';
+import {
+  getMissileScale,
+  getMissileStyle,
+  MISSILE_TAIL_LOCAL_Z,
+  PROJECTILE_FLOATS_PER_VERT,
+  PROJECTILE_MAX_VERTS,
+  ProjectileVfxPool,
+  writeMissileRenderQuat,
+} from './projectileVfx';
 import { WingtipVortexPool } from './vfxBuffers';
 import {
   GPU_BUFFER_USAGE,
@@ -262,6 +272,13 @@ export async function tryCreateApexWebGpuRenderer(
     for (let i = 0; i < MAX_VORTEX_TRAILS; i++) {
       vortexVBs.push(device.createBuffer({ label: `vortex-vb-${i}`, size: 2 * 84 * 6 * 6 * 4, usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST }));
     }
+    const projPool = new ProjectileVfxPool();
+    const projVB = device.createBuffer({
+      label: 'projectile-vfx-vb',
+      size: PROJECTILE_MAX_VERTS * PROJECTILE_FLOATS_PER_VERT * 4,
+      usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+    });
+    const missileQuatTmp: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
 
     const skyPostMod = device.createShaderModule({ label: 'sky-post', code: skyAndPostWgsl });
     const terrainMod = device.createShaderModule({ label: 'terrain', code: terrainWgsl });
@@ -416,6 +433,24 @@ export async function tryCreateApexWebGpuRenderer(
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
     });
+    const projPipe = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {
+        module: entMod,
+        entryPoint: 'vsProjectileVfx',
+        buffers: [{
+          arrayStride: PROJECTILE_FLOATS_PER_VERT * 4,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x3' },
+            { shaderLocation: 1, offset: 12, format: 'float32' },
+            { shaderLocation: 2, offset: 16, format: 'float32x4' },
+          ],
+        }],
+      },
+      fragment: { module: entMod, entryPoint: 'fsProjectileVfx', targets: [{ format: HDR_FORMAT, blend: alphaBlend }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
+    });
     const postPipe = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: skyPostMod, entryPoint: 'vsFullscreen' },
@@ -522,6 +557,7 @@ export async function tryCreateApexWebGpuRenderer(
     const shockBG0 = uOnlyBG(shockPipe);
     const vaporBG0 = uOnlyBG(vaporPipe);
     const vortexBG0 = uOnlyBG(vortexPipe);
+    const projBG0 = uOnlyBG(projPipe);
 
     const jetBG1 = entityUniformBufs.map((buf) => device.createBindGroup({ layout: jetPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
     const shockBG1L = entityUniformBufs.map((buf) => device.createBindGroup({ layout: shockPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: buf } }] }));
@@ -663,19 +699,36 @@ export async function tryCreateApexWebGpuRenderer(
           const isMissile = e.kind === 'missile';
           const mIdx = i === 0 ? playerAirIdx : e.kind === 'drone' ? 1 : 0;
           const anchor = AIRCRAFT_VFX_ANCHORS[mIdx] ?? AIRCRAFT_VFX_ANCHORS[0]!;
-          entData[0] = e.positionMeters[0] - camWorldPos[0]; entData[1] = e.positionMeters[1] - camWorldPos[1]; entData[2] = e.positionMeters[2] - camWorldPos[2]; entData[3] = isMissile ? 0.30 : 1.0;
-          entData[4] = e.orientationQuat[0]; entData[5] = e.orientationQuat[1]; entData[6] = e.orientationQuat[2]; entData[7] = e.orientationQuat[3];
-          entData[8] = e.kind === 'drone' ? 0.68 : isMissile ? 0.92 : playerLivery.rgb[0];
-          entData[9] = e.kind === 'drone' ? 0.36 : isMissile ? 0.88 : playerLivery.rgb[1];
-          entData[10] = e.kind === 'drone' ? 0.34 : isMissile ? 0.78 : playerLivery.rgb[2];
-          entData[11] = e.vfx.shockDiamondIntensity; entData[12] = e.vfx.shockDiamondFrequency; entData[13] = e.vfx.vaporConeIntensity;
-          entData[14] = isMissile ? 1 : 0; entData[15] = isMissile ? 0.35 : anchor.vaporScale;
-          entData[16] = isMissile ? 0 : anchor.nozzleLeft[0]; entData[17] = isMissile ? 0 : anchor.nozzleLeft[1];
-          entData[18] = isMissile ? 6.2 : anchor.nozzleLeft[2]; entData[19] = isMissile ? 0.7 : anchor.nozzleRadiusScale;
+          if (isMissile) {
+            const mStyle = getMissileStyle(e.id);
+            writeMissileRenderQuat(e, missileQuatTmp);
+            entData[0] = e.positionMeters[0] - camWorldPos[0]; entData[1] = e.positionMeters[1] - camWorldPos[1]; entData[2] = e.positionMeters[2] - camWorldPos[2];
+            entData[3] = getMissileScale(mStyle);
+            entData[4] = missileQuatTmp.x; entData[5] = missileQuatTmp.y; entData[6] = missileQuatTmp.z; entData[7] = missileQuatTmp.w;
+            entData[8] = mStyle === 4 ? 0.58 : mStyle === 3 ? 0.46 : 0.84;
+            entData[9] = mStyle === 4 ? 0.24 : mStyle === 3 ? 0.52 : 0.89;
+            entData[10] = mStyle === 4 ? 0.22 : mStyle === 3 ? 0.44 : 0.94;
+            entData[11] = mStyle === 4 ? 0 : Math.min(0.65, e.vfx.shockDiamondIntensity);
+            entData[12] = e.vfx.shockDiamondFrequency; entData[13] = 0;
+            entData[14] = 1; entData[15] = 0.35;
+            entData[16] = 0; entData[17] = 0; entData[18] = MISSILE_TAIL_LOCAL_Z; entData[19] = 0.30;
+          } else {
+            entData[0] = e.positionMeters[0] - camWorldPos[0]; entData[1] = e.positionMeters[1] - camWorldPos[1]; entData[2] = e.positionMeters[2] - camWorldPos[2]; entData[3] = 1.0;
+            entData[4] = e.orientationQuat[0]; entData[5] = e.orientationQuat[1]; entData[6] = e.orientationQuat[2]; entData[7] = e.orientationQuat[3];
+            entData[8] = e.kind === 'drone' ? 0.68 : playerLivery.rgb[0];
+            entData[9] = e.kind === 'drone' ? 0.36 : playerLivery.rgb[1];
+            entData[10] = e.kind === 'drone' ? 0.34 : playerLivery.rgb[2];
+            entData[11] = e.vfx.shockDiamondIntensity; entData[12] = e.vfx.shockDiamondFrequency; entData[13] = e.vfx.vaporConeIntensity;
+            entData[14] = 0; entData[15] = anchor.vaporScale;
+            entData[16] = anchor.nozzleLeft[0]; entData[17] = anchor.nozzleLeft[1];
+            entData[18] = anchor.nozzleLeft[2]; entData[19] = anchor.nozzleRadiusScale;
+          }
           device.queue.writeBuffer(uBuf, 0, entData);
-          entData[16] = anchor.nozzleRight[0]; entData[17] = anchor.nozzleRight[1];
-          entData[18] = anchor.nozzleRight[2]; entData[19] = anchor.nozzleRadiusScale;
-          device.queue.writeBuffer(prBuf, 0, entData);
+          if (!isMissile) {
+            entData[16] = anchor.nozzleRight[0]; entData[17] = anchor.nozzleRight[1];
+            entData[18] = anchor.nozzleRight[2]; entData[19] = anchor.nozzleRadiusScale;
+            device.queue.writeBuffer(prBuf, 0, entData);
+          }
         }
 
         // Upload sweeping wingtip vortex ribbons for player + ALL AI wingmen!
@@ -692,6 +745,12 @@ export async function tryCreateApexWebGpuRenderer(
 
         const partCount = extra.particles.buildInstances(camWorldPos, extra.tracers, initBldg.beacons, snapshot.simTimeSec);
         if (partCount > 0) device.queue.writeBuffer(partInstBuf, 0, extra.particles.instanceData, 0, partCount * 8);
+
+        projPool.update(snapshot.entities, snapshot.simTimeSec, renderer.quality);
+        const projVertCount = projPool.buildVertices(camWorldPos, camRes.right, extra.tracers, renderer.quality);
+        if (projVertCount > 0) {
+          device.queue.writeBuffer(projVB, 0, projPool.vertexBuffer, 0, projVertCount * PROJECTILE_FLOATS_PER_VERT);
+        }
 
         const activeRingIdx = Math.max(0, Math.min(qCfg.ringCount, clipMesh.ringCount) - 1);
         const clipDrawCount = clipMesh.ringIndexCounts[activeRingIdx] ?? clipMesh.indices.length;
@@ -787,6 +846,13 @@ export async function tryCreateApexWebGpuRenderer(
         hdrPass.setPipeline(jetPipe); hdrPass.setBindGroup(0, jetBG0);
         for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
+          if (e?.kind === 'missile') {
+            hdrPass.setVertexBuffer(0, ordVB);
+            hdrPass.setIndexBuffer(ordIB, 'uint32');
+            hdrPass.setBindGroup(1, jetBG1[i]);
+            hdrPass.drawIndexed(ordMesh.indices.length);
+            continue;
+          }
           // Player uses selected aircraft class (AF-22 Kestrel / VF-47 Dagger forward-swept / ST-10 Titan heavy);
           // Enemy AI rivals use distinct forward-swept VF-47 silhouette so they never look like clones!
           const mIdx = i === 0 ? playerAirIdx : e?.kind === 'drone' ? 1 : 0;
@@ -815,6 +881,7 @@ export async function tryCreateApexWebGpuRenderer(
         for (let i = startIdx; i < drawCount; i++) {
           const e = snapshot.entities[i];
           if (!e || e.vfx.shockDiamondIntensity < 0.02) continue;
+          if (e.kind === 'missile' && getMissileStyle(e.id) === 4) continue;
           hdrPass.setBindGroup(1, shockBG1L[i]); hdrPass.drawIndexed(plumeMesh.indices.length);
           if (e.kind !== 'missile') { hdrPass.setBindGroup(1, shockBG1R[i]); hdrPass.drawIndexed(plumeMesh.indices.length); }
         }
@@ -829,6 +896,12 @@ export async function tryCreateApexWebGpuRenderer(
           const vc = vortexCounts[i] ?? 0;
           const vb = vortexVBs[i];
           if (vc > 0 && vb) { hdrPass.setVertexBuffer(0, vb); hdrPass.draw(vc); }
+        }
+        if (projVertCount > 0) {
+          hdrPass.setPipeline(projPipe);
+          hdrPass.setBindGroup(0, projBG0);
+          hdrPass.setVertexBuffer(0, projVB);
+          hdrPass.draw(projVertCount);
         }
         if (clouds.count > 0) {
           hdrPass.setPipeline(cloudPipe); hdrPass.setBindGroup(0, cloudBG0);
@@ -870,6 +943,7 @@ export async function tryCreateApexWebGpuRenderer(
         quadVB.destroy(); quadIB.destroy(); partInstBuf.destroy();
         plumeVB.destroy(); plumeIB.destroy(); vaporVB.destroy(); vaporIB.destroy();
         for (const vb of vortexVBs) vb.destroy();
+        projVB.destroy();
         sceneUniformBuf.destroy();
         for (const b of entityUniformBufs) b.destroy();
         for (const b of plumeRightUniformBufs) b.destroy();
