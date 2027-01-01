@@ -445,3 +445,29 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Mobile WebGL2 `800×450` `portal-fast`: **`144.0 FPS`** (`avgMs: 6.94`, `p95: 7.1`, `max: 10.7`, `0` >33ms/50ms).
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware and live audio remain untested.
+
+---
+
+## Final Verification & Correction Pass (Career Focus & Hangar Tabs)
+- **Career keyboard focus (`src/main.ts`):**
+  - Root cause: `renderCareerStages()` `card.onclick` opened `#career-levels-modal` without calling `pushModalFocus(...)`, returning to Stages rebuilt `#career-stage-grid` without refocusing the originating stage card, and `window.requestAnimationFrame(...)` inside `pushModalFocus` caused a brief focus race onto `BODY` (`stage-1` on the first run).
+  - Fix: called `pushModalFocus(careerLevelsModal, selCard)` when opening a stage (falling back to `#career-level-play-btn`), added `returnToCareerStages(stageIdToFocus)` (wired to Back, `Escape`, `cresStagesBtn`, and `ccompStagesBtn`) to synchronously refocus the newly rendered `[data-stage-id="${stageIdToFocus}"]` card (falling back to `#career-continue-btn`), and made `pushModalFocus` focus synchronously.
+- **Hangar keyboard tabs (`index.html`, `src/main.ts`):**
+  - Added initial roving `tabindex="0"` on `#tab-aircraft` and `tabindex="-1"` on `#tab-upgrades`, `#tab-livery`, and `#tab-challenges`.
+  - Updated `setHangarTab()` to synchronize roving `tabIndex` with `aria-selected`, added `getHangarTabBtn()` (preserving last active tab focus on reopen), wired `ArrowRight`/`ArrowLeft` (wrapping) and `Home`/`End` via `bindHangarTabKeys` with `preventDefault()`, `stopPropagation()`, `keys.delete(e.code)`, and `audio.playUiClick()`, and preserved mouse/touch clicking.
+- **Protection scope:** Zero changes to `src/sim/`, flight physics, steering, mobile joystick, D-pad, afterburner gestures, cinematic routes, progression, or saved settings.
+- **Verification:**
+  - `npx tsc --noEmit`: `0` errors.
+  - `npx vitest run`: **`29/29` files, `130/130` tests passed** (`5.66 s`).
+  - `npm run package:portals`: `standalone` **`613.9 KiB`**, `poki` **`614.0 KiB`**, `crazygames` **`614.0 KiB`** (`83` modules); `npm run package:test-unlock`: **`615.2 KiB`**.
+  - `final_verify_qa.mjs` (muted Edge vs `dist-test-unlock/`, visually inspected Hangar & mobile Career screenshots, `0` errors):
+    - Career `stage-1`, `stage-2`, `stage-3`: `inLevels: true` (`c-10`/`c-20`/`c-30`), `Tab` & `Shift+Tab` trap OK, `Escape` & Back button both restore exact originating stage card, final `Escape` restores `#career-open-btn`.
+    - Hangar tabs: `open`, `ArrowRight` ×4 (wrap), `ArrowLeft` (wrap), `Home`, `End`, mouse click `#tab-livery`, and `Escape` restore to `#hangar-open-btn` all kept `focused`, `aria-selected`, `tabIndex === 0`, and visible panel synchronized.
+    - Pause → Hangar arrow-key isolation: `0°` heading drift, `0°` bank on resume; `KeyD` turning `+26.9°` and auto-leveling bank `-4.4°`.
+    - Mobile WebGL2 touch emulation: `800×450` (`upgSelected: true`, multitouch joystick `+24°` hdg + D-pad `SPD+` throttle `1`, lit & cleared cleanly) and `640×360` (`upgSelected: true`).
+  - `reduced_motion_rapid_qa.mjs` (muted Edge, `0` errors): toggling `#reduced-motion-btn` ON set `body.reduced-motion`, `aria-pressed="true"`, and `0s` transitions/animations across buttons, modal, and tabs; 6 zero-delay rapid Career transitions across stages 1–3 and 20 rapid Hangar arrow/Home/End presses stayed synchronized.
+  - Steady-state performance (`home_perf_bench.mjs final_verify`, muted Edge, RTX 3050):
+    - Desktop WebGPU `1280×720` `cinema`: **`144.1 FPS`** (`avgMs: 6.94`, `p95: 7.0`, `max: 7.2`, `0` >33ms/50ms) — matched `1df393f` (`144.1 FPS`, `max: 8.3`).
+    - Mobile WebGL2 `800×450` `portal-fast`: **`144.1 FPS`** (`avgMs: 6.94`, `p95: 7.1`, `max: 7.2`, `0` >33ms/50ms) — matched `1df393f` (`144.0 FPS`, `max: 10.7`).
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware and live audio remain untested.

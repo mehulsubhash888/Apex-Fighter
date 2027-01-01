@@ -952,6 +952,8 @@ async function boot(): Promise<void> {
         careerStagesModal?.classList.add('hidden');
         renderCareerLevels(stage.id);
         careerLevelsModal?.classList.remove('hidden');
+        const selCard = careerLevelGrid?.querySelector<HTMLElement>(`[data-level-id="${selectedCareerLevelId}"]`) ?? careerLevelPlayBtn;
+        pushModalFocus(careerLevelsModal, selCard);
       };
       careerStageGrid.appendChild(card);
     }
@@ -1306,11 +1308,20 @@ async function boot(): Promise<void> {
     updateSortieUi();
   };
 
+  const getHangarTabBtn = (tab: 'aircraft' | 'upgrades' | 'livery' | 'challenges'): HTMLElement | null => {
+    switch (tab) {
+      case 'upgrades': return tabUpgrades;
+      case 'livery': return tabLivery;
+      case 'challenges': return tabChallenges;
+      default: return tabAircraft;
+    }
+  };
   const setHangarTab = (tab: 'aircraft' | 'upgrades' | 'livery' | 'challenges') => {
     activeHangarTab = tab;
     const syncTab = (el: HTMLElement | null, active: boolean) => {
       el?.classList.toggle('active', active);
       el?.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (el) el.tabIndex = active ? 0 : -1;
     };
     syncTab(tabAircraft, tab === 'aircraft');
     syncTab(tabUpgrades, tab === 'upgrades');
@@ -1650,11 +1661,9 @@ async function boot(): Promise<void> {
       const ae = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       modalOpeners.set(modal, ae && !modal.contains(ae) ? ae : null);
     }
-    window.requestAnimationFrame(() => {
-      if (modal.classList.contains('hidden')) return;
-      const target = preferred && !preferred.hasAttribute('disabled') ? preferred : getFocusableIn(modal)[0];
-      target?.focus();
-    });
+    if (modal.classList.contains('hidden')) return;
+    const target = preferred && !preferred.hasAttribute('disabled') ? preferred : getFocusableIn(modal)[0];
+    target?.focus();
   };
   const popModalFocus = (modal: HTMLElement | null, restore = true) => {
     if (!modal) return;
@@ -1684,7 +1693,7 @@ async function boot(): Promise<void> {
     closeMpDevNotice();
     renderHangarUi();
     hangarModal?.classList.remove('hidden');
-    pushModalFocus(hangarModal, tabAircraft);
+    pushModalFocus(hangarModal, getHangarTabBtn(activeHangarTab));
     hangarPreview?.start();
   };
   const closeHangar = () => {
@@ -1996,12 +2005,17 @@ async function boot(): Promise<void> {
   careerContinueBtn?.addEventListener('click', () => {
     void launchCareerLevel(careerRepo.getContinueLevelId());
   });
-  careerLevelsBackBtn?.addEventListener('click', () => {
-    audio.playUiClick();
+  const returnToCareerStages = (stageIdToFocus: StageId) => {
     careerLevelsModal?.classList.add('hidden');
+    popModalFocus(careerLevelsModal, false);
     renderCareerStages();
     careerStagesModal?.classList.remove('hidden');
-    popModalFocus(careerLevelsModal, false);
+    const stageBtn = careerStageGrid?.querySelector<HTMLElement>(`[data-stage-id="${stageIdToFocus}"]`) ?? careerContinueBtn;
+    stageBtn?.focus();
+  };
+  careerLevelsBackBtn?.addEventListener('click', () => {
+    audio.playUiClick();
+    returnToCareerStages(selectedCareerStageId);
   });
   careerLevelPlayBtn?.addEventListener('click', () => {
     void launchCareerLevel(selectedCareerLevelId);
@@ -2024,8 +2038,7 @@ async function boot(): Promise<void> {
     careerResultModal?.classList.add('hidden');
     hudChrome?.classList.add('hidden');
     isPlaying = false;
-    renderCareerStages();
-    careerStagesModal?.classList.remove('hidden');
+    returnToCareerStages(selectedCareerStageId);
   });
   cresHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
   ccompReplayBtn?.addEventListener('click', () => { void launchCareerLevel('c-60'); });
@@ -2033,8 +2046,7 @@ async function boot(): Promise<void> {
     careerCompleteModal?.classList.add('hidden');
     hudChrome?.classList.add('hidden');
     isPlaying = false;
-    renderCareerStages();
-    careerStagesModal?.classList.remove('hidden');
+    returnToCareerStages(selectedCareerStageId);
   });
   ccompHomeBtn?.addEventListener('click', () => { audio.playUiClick(); goHome(); });
   m1Btn?.addEventListener('click', () => { void switchMission('m1-ocean-strike'); });
@@ -2115,10 +2127,35 @@ async function boot(): Promise<void> {
   modeSelectSolo?.addEventListener('click', () => { setPlayModeLab(false); closeModeModal(); });
   homeBtn?.addEventListener('click', goHome);
   camChip?.addEventListener('click', cycleCamera);
-  tabAircraft?.addEventListener('click', () => setHangarTab('aircraft'));
-  tabUpgrades?.addEventListener('click', () => setHangarTab('upgrades'));
-  tabLivery?.addEventListener('click', () => setHangarTab('livery'));
-  tabChallenges?.addEventListener('click', () => setHangarTab('challenges'));
+  const hangarTabOrder: readonly ('aircraft' | 'upgrades' | 'livery' | 'challenges')[] = [
+    'aircraft', 'upgrades', 'livery', 'challenges',
+  ];
+  const bindHangarTabKeys = (el: HTMLElement | null, idx: number) => {
+    if (!el) return;
+    el.addEventListener('keydown', (e) => {
+      let nextIdx = -1;
+      if (e.code === 'ArrowRight') nextIdx = (idx + 1) % hangarTabOrder.length;
+      else if (e.code === 'ArrowLeft') nextIdx = (idx + hangarTabOrder.length - 1) % hangarTabOrder.length;
+      else if (e.code === 'Home') nextIdx = 0;
+      else if (e.code === 'End') nextIdx = hangarTabOrder.length - 1;
+      if (nextIdx < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keys.delete(e.code);
+      const nextTab = hangarTabOrder[nextIdx]!;
+      audio.playUiClick();
+      setHangarTab(nextTab);
+      getHangarTabBtn(nextTab)?.focus();
+    });
+  };
+  tabAircraft?.addEventListener('click', () => { audio.playUiClick(); setHangarTab('aircraft'); });
+  tabUpgrades?.addEventListener('click', () => { audio.playUiClick(); setHangarTab('upgrades'); });
+  tabLivery?.addEventListener('click', () => { audio.playUiClick(); setHangarTab('livery'); });
+  tabChallenges?.addEventListener('click', () => { audio.playUiClick(); setHangarTab('challenges'); });
+  bindHangarTabKeys(tabAircraft, 0);
+  bindHangarTabKeys(tabUpgrades, 1);
+  bindHangarTabKeys(tabLivery, 2);
+  bindHangarTabKeys(tabChallenges, 3);
   hangarOpenBtn?.addEventListener('click', openHangar);
   pauseHangarBtn?.addEventListener('click', () => { pauseModal?.classList.add('hidden'); openHangar(); });
   crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); openHangar(); });
@@ -2468,7 +2505,7 @@ async function boot(): Promise<void> {
       return;
     }
     if (e.code === 'Escape' && !e.repeat) {
-      if (careerLevelsModal && !careerLevelsModal.classList.contains('hidden')) { careerLevelsModal.classList.add('hidden'); renderCareerStages(); careerStagesModal?.classList.remove('hidden'); popModalFocus(careerLevelsModal, false); return; }
+      if (careerLevelsModal && !careerLevelsModal.classList.contains('hidden')) { returnToCareerStages(selectedCareerStageId); return; }
       if (careerStagesModal && !careerStagesModal.classList.contains('hidden')) { careerStagesModal.classList.add('hidden'); popModalFocus(careerStagesModal, true); return; }
       if (contactModal && !contactModal.classList.contains('hidden')) { closeContact(); return; }
       if (settingsModal && !settingsModal.classList.contains('hidden')) { closeSettings(); return; }
