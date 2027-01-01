@@ -6,6 +6,16 @@
     <link rel="icon" href="data:," />
     <title>Apex-Fighter</title>
     <style>
+      :root {
+        --ix-fast: 70ms;
+        --ix-med: 140ms;
+        --ix-dialog: 165ms;
+        --ix-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+        --ix-cyan: #7df6ff;
+        --ix-green: #52ff7a;
+        --ix-gold: #ffd84d;
+        --ix-red: #ff6b6b;
+      }
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
@@ -102,9 +112,13 @@
         justify-content: center;
         backdrop-filter: blur(8px);
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
-        transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+        transition: transform var(--ix-med) var(--ix-ease), border-color var(--ix-med) var(--ix-ease), background-color var(--ix-med) var(--ix-ease);
       }
-      .gear-btn:hover { border-color: #7df6ff; background: rgba(14, 116, 144, 0.82); transform: rotate(24deg) scale(1.04); }
+      @media (hover: hover) and (pointer: fine) {
+        .gear-btn:hover { border-color: var(--ix-cyan); background: rgba(14, 116, 144, 0.82); transform: rotate(28deg) scale(1.04); }
+      }
+      body.settings-open .gear-btn { border-color: var(--ix-cyan); background: rgba(14, 116, 144, 0.86); transform: rotate(36deg); }
+      .gear-btn:active { transform: rotate(22deg) scale(0.94); transition-duration: var(--ix-fast); }
       .gear-btn svg { width: 22px; height: 22px; }
       .icon-pill {
         cursor: pointer;
@@ -120,8 +134,12 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
+        transition: transform var(--ix-fast) var(--ix-ease), border-color var(--ix-med) var(--ix-ease), background-color var(--ix-med) var(--ix-ease);
       }
-      .icon-pill:hover { border-color: #7df6ff; background: rgba(14, 116, 144, 0.78); }
+      @media (hover: hover) and (pointer: fine) {
+        .icon-pill:hover:not(:disabled) { border-color: var(--ix-cyan); background: rgba(14, 116, 144, 0.78); }
+      }
+      .icon-pill:active:not(:disabled) { transform: scale(0.96); }
       .sortie-pill:disabled { opacity: 0.46; cursor: not-allowed; }
       .sortie-pill.locked { border-style: dashed; color: rgba(210, 236, 245, 0.62); }
       .sortie-sub {
@@ -307,6 +325,104 @@
         animation: none !important;
         transition: none !important;
       }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
+      @keyframes ixModalIn {
+        from { opacity: 0; transform: translateY(6px) scale(0.975); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .modal-backdrop:not(.hidden) .modal-card {
+        animation: ixModalIn var(--ix-dialog) var(--ix-ease);
+      }
+      /* Shared reusable interaction states across menus & HUD */
+      .menu-btn, .sortie-pill, .tab-btn, .upg-buy, .livery-btn, .lvl-btn, .stage-card, .lvl-card, .tut-next, .tut-skip, .chev-btn, .dpad-btn, #pause-btn, #cam-chip, #skip-departure-btn {
+        transition: transform var(--ix-fast) var(--ix-ease), border-color var(--ix-med) var(--ix-ease), background-color var(--ix-med) var(--ix-ease), opacity var(--ix-med) var(--ix-ease);
+      }
+      .menu-btn:active:not(:disabled),
+      .sortie-pill:active:not(:disabled):not(.locked),
+      .tab-btn:active:not(:disabled),
+      .upg-buy:active:not(:disabled),
+      .livery-btn:active:not(:disabled),
+      .lvl-btn:active:not(:disabled),
+      .stage-card:active:not(:disabled),
+      .lvl-card:active:not(:disabled),
+      .tut-next:active,
+      .tut-skip:active,
+      .chev-btn:active,
+      .dpad-btn:active,
+      #pause-btn:active,
+      #cam-chip:active {
+        transform: scale(0.97);
+      }
+      #skip-departure-btn:active { transform: translateX(-50%) scale(0.96); }
+      button:disabled, button[aria-disabled="true"] { cursor: not-allowed; }
+      .menu-btn:disabled { opacity: 0.48; filter: grayscale(0.25); }
+      .menu-btn.setting-on {
+        border-color: rgba(82, 255, 122, 0.72);
+        background: rgba(12, 58, 44, 0.78);
+        color: #dcfce7;
+        box-shadow: inset 3px 0 0 var(--ix-green);
+      }
+      .menu-btn.setting-off {
+        border-color: rgba(148, 163, 184, 0.36);
+        background: rgba(15, 28, 44, 0.72);
+        color: rgba(203, 213, 225, 0.78);
+        box-shadow: inset 3px 0 0 rgba(148, 163, 184, 0.35);
+      }
+      .menu-btn.setting-choice {
+        border-color: rgba(125, 246, 255, 0.56);
+        background: rgba(12, 48, 72, 0.76);
+        color: #e8ffff;
+        box-shadow: inset 3px 0 0 rgba(125, 246, 255, 0.78);
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .menu-btn.setting-on:hover:not(:disabled) { border-color: #86efac; background: rgba(16, 78, 56, 0.88); }
+        .menu-btn.setting-off:hover:not(:disabled) { border-color: rgba(203, 213, 225, 0.62); background: rgba(24, 42, 64, 0.84); }
+        .menu-btn.setting-choice:hover:not(:disabled) { border-color: #a5f3fc; background: rgba(14, 92, 124, 0.86); }
+        .menu-btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+      }
+      .contact-copy-status.ix-copy-ok { color: #6ee7b7; }
+      .contact-copy-status.ix-copy-err { color: #fca5a5; }
+      .upg-buy.is-equipped {
+        border-color: rgba(52, 211, 153, 0.72);
+        background: rgba(16, 185, 129, 0.18);
+        color: #6ee7b7;
+        cursor: default;
+        opacity: 1;
+      }
+      .upg-buy.is-equip {
+        border-color: rgba(125, 246, 255, 0.72);
+        background: rgba(14, 116, 144, 0.28);
+        color: #a5f3fc;
+      }
+      .upg-buy:disabled:not(.is-equipped) { opacity: 0.42; cursor: not-allowed; }
+      @media (hover: hover) and (pointer: fine) {
+        .upg-buy:hover:not(:disabled):not(.is-equipped) { filter: brightness(1.12); border-color: #ffe484; }
+        .upg-buy.is-equip:hover:not(:disabled) { border-color: #e0f2fe; background: rgba(14, 116, 144, 0.52); }
+        .tab-btn:hover:not(.active) { border-color: rgba(125, 246, 255, 0.58); color: #ffffff; background: rgba(18, 52, 78, 0.8); }
+        .livery-btn:hover:not(:disabled):not(.active) { border-color: rgba(255, 216, 77, 0.65); background: rgba(20, 48, 72, 0.84); }
+        .lvl-btn:hover:not(:disabled) { background: rgba(16, 185, 129, 0.36); border-color: #6ee7b7; }
+        .sortie-pill:hover:not(:disabled):not(.locked):not(.active) { border-color: rgba(125, 246, 255, 0.72); background: rgba(14, 86, 116, 0.72); }
+        .lvl-card:hover:not(.locked) { border-color: var(--ix-cyan); transform: translateY(-1px); }
+      }
+      .tab-btn.active { box-shadow: inset 0 -2px 0 var(--ix-cyan); }
+      .stage-card:focus-visible, .lvl-card:focus-visible, .home-card:focus-visible {
+        outline: 2.5px solid var(--ix-cyan);
+        outline-offset: 2px;
+      }
+      #hangar-open-btn:focus-visible { outline-color: var(--ix-gold); }
+      #tutorial-open-btn:focus-visible { outline-color: var(--ix-green); }
+      #multiplayer-locked-btn:focus-visible { outline-color: #cbd5e1; }
+      .contact-copy-status.ix-flash { opacity: 1; }
+      .home-card-career:active { transform: translateY(0) scale(0.98); transition-duration: var(--ix-fast); }
+      .home-card-mp:active { transform: scale(0.98); transition-duration: var(--ix-fast); }
+      .home-sub-btn:active { transform: scale(0.97); transition-duration: var(--ix-fast); }
 
       /* -------- Title Screen (Clean 4-Choice Cinematic Hub) -------- */
       #title-overlay {
@@ -376,10 +492,12 @@
         justify-content: center;
         gap: 6px;
       }
-      .home-card-career:hover {
-        transform: translateY(-3px);
-        border-color: #a5f3fc;
-        box-shadow: 0 18px 42px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+      @media (hover: hover) and (pointer: fine) {
+        .home-card-career:hover {
+          transform: translateY(-3px);
+          border-color: #a5f3fc;
+          box-shadow: 0 18px 42px rgba(14, 165, 233, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+        }
       }
       .career-card-glyph { width: 46px; height: 28px; color: #7df6ff; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55)); }
       .home-card-title {
@@ -405,10 +523,12 @@
           linear-gradient(155deg, rgba(30, 41, 59, 0.90) 0%, rgba(15, 23, 42, 0.93) 56%, rgba(10, 16, 28, 0.96) 100%);
         box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(226, 232, 240, 0.22);
       }
-      .home-card-mp:hover {
-        transform: translateY(-2px);
-        border-color: rgba(226, 232, 240, 0.85);
-        box-shadow: 0 16px 38px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      @media (hover: hover) and (pointer: fine) {
+        .home-card-mp:hover {
+          transform: translateY(-2px);
+          border-color: rgba(226, 232, 240, 0.85);
+          box-shadow: 0 16px 38px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
       }
       .mp-chain-svg {
         position: absolute;
@@ -450,20 +570,21 @@
         transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
         white-space: nowrap;
       }
-      .home-sub-btn:hover { transform: translateY(-2px); }
-      .home-sub-btn:focus-visible { outline: 2px solid #7df6ff; outline-offset: 2px; }
+      @media (hover: hover) and (pointer: fine) {
+        .home-sub-btn:hover { transform: translateY(-2px); }
+        #hangar-open-btn:hover { border-color: #fef08a; background: rgba(28, 52, 74, 0.90); box-shadow: 0 12px 28px rgba(255, 216, 77, 0.20); }
+        #tutorial-open-btn:hover { border-color: #86efac; background: rgba(16, 54, 48, 0.90); box-shadow: 0 12px 28px rgba(82, 255, 122, 0.18); }
+      }
       #hangar-open-btn {
         border: 1.5px solid rgba(255, 216, 77, 0.78);
         background: rgba(12, 28, 46, 0.80);
         color: #ffe484;
       }
-      #hangar-open-btn:hover { border-color: #fef08a; background: rgba(24, 48, 72, 0.90); }
       #tutorial-open-btn {
         border: 1.5px solid rgba(82, 255, 122, 0.72);
         background: rgba(10, 32, 34, 0.80);
         color: #a7f3d0;
       }
-      #tutorial-open-btn:hover { border-color: #86efac; background: rgba(16, 52, 48, 0.90); }
       .sortie-row {
         display: flex;
         gap: 10px;
@@ -508,7 +629,10 @@
         transition: transform 0.15s ease, box-shadow 0.15s ease;
         white-space: nowrap;
       }
-      #play-btn:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgba(125, 246, 255, 0.45); }
+      @media (hover: hover) and (pointer: fine) {
+        #play-btn:hover { transform: translateY(-1px); box-shadow: 0 10px 24px rgba(125, 246, 255, 0.45); }
+      }
+      #play-btn:active { transform: scale(0.96); transition-duration: var(--ix-fast); }
       .career-qp-box {
         margin: 8px 0 10px;
         padding: 8px 10px;
@@ -612,7 +736,9 @@
         padding-right: 14px;
         backdrop-filter: blur(6px);
       }
-      #pause-btn:hover { background: rgba(14, 116, 144, 0.72); }
+      @media (hover: hover) and (pointer: fine) {
+        #pause-btn:hover { background: rgba(14, 116, 144, 0.72); }
+      }
       #cam-chip {
         pointer-events: auto;
         cursor: pointer;
@@ -630,7 +756,9 @@
         border-radius: 6px;
         backdrop-filter: blur(6px);
       }
-      #cam-chip:hover { background: rgba(14, 116, 144, 0.78); }
+      @media (hover: hover) and (pointer: fine) {
+        #cam-chip:hover { background: rgba(14, 116, 144, 0.78); }
+      }
       .crash-badge {
         display: inline-block;
         padding: 4px 12px;
@@ -679,8 +807,12 @@
         transition: transform 0.1s ease, border-color 0.12s ease;
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
       }
-      .hud-slot:hover { border-color: #7df6ff; transform: scale(1.04); }
-      .hud-slot:active { transform: scale(0.96); }
+      @media (hover: hover) and (pointer: fine) {
+        .hud-slot:hover { border-color: #7df6ff; transform: scale(1.04); }
+        #slot-flare:hover { transform: translateY(-50%) scale(1.04); }
+      }
+      .hud-slot:active { transform: scale(0.95); border-color: #ffffff; }
+      #slot-flare:active { transform: translateY(-50%) scale(0.95); }
       .hud-slot.empty { opacity: 0.48; border-color: rgba(255, 160, 80, 0.5); }
       .hud-slot svg { width: 42px; height: 26px; }
       .slot-count {
@@ -700,7 +832,6 @@
         color: #7df6ff;
       }
       #slot-flare { left: 16px; top: 50%; transform: translateY(-50%); }
-      #slot-flare:hover { transform: translateY(-50%) scale(1.04); }
       #slot-aim { right: 16px; top: calc(50% - 102px); }
       #slot-agm { right: 16px; top: calc(50% - 28px); }
       #slot-cannon { right: 16px; top: calc(50% + 46px); }
@@ -803,7 +934,9 @@
         padding: 10px 16px;
         border-radius: 10px;
       }
-      .menu-btn:hover { background: rgba(14, 116, 144, 0.85); border-color: #7df6ff; }
+      @media (hover: hover) and (pointer: fine) {
+        .menu-btn:hover:not(:disabled) { background: rgba(14, 116, 144, 0.85); border-color: #7df6ff; }
+      }
       .menu-btn.primary {
         background: linear-gradient(135deg, rgba(14, 165, 233, 0.92), rgba(16, 185, 129, 0.9));
         border-color: #7df6ff;
@@ -1154,7 +1287,9 @@
         overflow: hidden;
         transition: transform 0.12s ease, border-color 0.12s ease;
       }
-      .stage-card:hover:not(:disabled) { transform: translateY(-2px); border-color: #7df6ff; }
+      @media (hover: hover) and (pointer: fine) {
+        .stage-card:hover:not(:disabled):not(.locked) { transform: translateY(-2px); border-color: #7df6ff; }
+      }
       .stage-card.locked { opacity: 0.56; border-style: dashed; }
       .stage-card.done { border-color: #34d399; }
       .stage-art {
@@ -1884,11 +2019,11 @@
           </div>
         </div>
         <canvas id="hangar-preview-canvas" width="460" height="156"></canvas>
-        <div class="tab-row">
-          <button id="tab-aircraft" class="tab-btn active" type="button">AIRCRAFT</button>
-          <button id="tab-upgrades" class="tab-btn" type="button">UPGRADES</button>
-          <button id="tab-livery" class="tab-btn" type="button">LIVERIES</button>
-          <button id="tab-challenges" class="tab-btn" type="button">CHALLENGES</button>
+        <div class="tab-row" role="tablist" aria-label="Hangar Sections">
+          <button id="tab-aircraft" class="tab-btn active" type="button" role="tab" aria-selected="true">AIRCRAFT</button>
+          <button id="tab-upgrades" class="tab-btn" type="button" role="tab" aria-selected="false">UPGRADES</button>
+          <button id="tab-livery" class="tab-btn" type="button" role="tab" aria-selected="false">LIVERIES</button>
+          <button id="tab-challenges" class="tab-btn" type="button" role="tab" aria-selected="false">CHALLENGES</button>
         </div>
         <div id="panel-aircraft"></div>
         <div id="panel-upgrades" class="hidden" style="display:none;"></div>

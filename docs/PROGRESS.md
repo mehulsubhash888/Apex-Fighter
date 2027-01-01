@@ -422,3 +422,26 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
   - `home_cinema_qa.mjs` (muted Edge, visually inspected screenshots + `home_webgpu_live.mp4`, `0` errors): all 4 routes and all 5 shots verified live, Settings & Hangar open/close OK, Reduced Motion stationary hero composition OK, start-game clears showcase & return-Home restores it cleanly, zero popups on Home, Mobile WebGL2 `800×450` verified.
   - All 4 `tests/e2e/smoke.mjs` modes verified cleanly.
   - Note: physical phone/tablet hardware and live audio remain untested.
+
+---
+
+## Micro-Interaction Polish Pass (Menus, States, Focus Management & Accessibility)
+- **Shared CSS design system (`index.html`):**
+  - Added reusable timing/color tokens (`--ix-fast: 70ms`, `--ix-med: 140ms`, `--ix-dialog: 165ms`, `--ix-ease`, cyan/green/gold/red accents), gated all hover states behind `@media (hover: hover) and (pointer: fine)` to eliminate sticky mobile touch hovers, added subtle `60–70 ms` `:active` press scaling (preserving `#slot-flare` / `#skip-departure-btn` centering transforms), crisp per-role `:focus-visible` outlines (cyan global, gold Hangar, green Tutorial, silver Multiplayer), and OS `@media (prefers-reduced-motion: reduce)` parity with the in-game `REDUCED MOTION` setting.
+  - Restrained `165 ms` `opacity` + `transform` modal entrance (`ixModalIn`), zero continuous idle animations, and subtle Settings gear rotation when hovered or open (`body.settings-open .gear-btn`).
+- **Clear state feedback (`index.html`, `src/main.ts`):**
+  - **Settings:** Added `.setting-on` (emerald left bar + wash, `aria-pressed="true"`), `.setting-off` (muted slate, `aria-pressed="false"`), and `.setting-choice` (cyan left bar) across all 12 Settings buttons so ON/OFF and selected values read at a glance.
+  - **Hangar:** Added `role="tablist"` / `role="tab"` / `aria-selected` with a bottom cyan active bar, styled equipped aircraft/liveries as calm emerald `✓ EQUIPPED` badges (`.is-equipped`, `disabled` instead of yellow buy styling) vs cyan `EQUIP` (`.is-equip`) and gold `UNLOCK`, and reused `audio.playUiClick()` / `audio.playUnlockChime()` with zero hover 3D preview rebuilds.
+  - **Contact Us:** Added `.ix-copy-ok` / `.ix-copy-err` states around clipboard confirmation text (cleared on reopen).
+  - **Career, dialogs & HUD:** Preserved locked dashed states and `cursor: not-allowed`; added subtle active press feedback across Career stage/level cards, Play/Continue/Replay/Next/Back/Home, and gameplay HUD buttons (`#pause-btn`, `#cam-chip`, `.hud-slot`, `.chev-btn`, `.dpad-btn`) without altering controls, input timing, floating joystick, D-pad, multitouch, or single-tap afterburner.
+- **Keyboard focus trap & focus restoration (`src/main.ts`):**
+  - Added reusable `pushModalFocus` / `popModalFocus` + topmost-modal `Tab` / `Shift+Tab` trapping across all dialogs (Settings, Hangar, Contact, Mode, Daily, Multiplayer notice, Career Stages/Levels, Pause/Victory/Crash) with clean opener focus restoration on close/Escape and reset in `goHome()`.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (**`29/29` files, `130/130` tests**).
+  - `npm run package:portals` (`standalone` `613.6 KiB`, `poki`/`crazygames` `613.7 KiB`, `+1.8 KiB` zip delta) & `npm run package:test-unlock` (`614.9 KiB`).
+  - `micro_ix_qa.mjs` (muted Edge, before/after screenshots visually inspected across Settings, Hangar Aircraft/Liveries, Career Stages/Levels, Contact copied, Mobile `800×450` Settings; `0` errors): flipped `mpFocusRestored`, `settingsFocusTrapped`, `autoAccelPressed`, `settingsFocusRestored`, `hangarTabsAriaSelected`, `hangarFocusRestored`, and `careerFocusRestored` from `false`/`null` to `true`/`"true"`/`["false","false","false","true"]`; confirmed `reducedMotionTransitionNone: "0s"`, `contactCopyText`, `mobileDpadLitOnHold: true`, `mobileDpadClearedOnRelease: true`.
+  - Steady-state performance (`home_perf_bench.mjs after_micro_ix`, muted Edge, RTX 3050):
+    - Desktop WebGPU `1280×720` `cinema`: **`144.1 FPS`** (`avgMs: 6.94`, `p95: 7.0`, `max: 8.3`, `0` >33ms/50ms).
+    - Mobile WebGL2 `800×450` `portal-fast`: **`144.0 FPS`** (`avgMs: 6.94`, `p95: 7.1`, `max: 10.7`, `0` >33ms/50ms).
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware and live audio remain untested.

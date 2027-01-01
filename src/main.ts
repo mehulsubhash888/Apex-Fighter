@@ -1087,31 +1087,50 @@ async function boot(): Promise<void> {
       missionBriefEl.textContent = best ? `${spec.brief} · Best ${best}` : spec.brief;
     }
     const isSim = controlScheme === 'sim-inverted';
+    const setToggleVisual = (el: HTMLElement | null, isOn: boolean) => {
+      if (!el) return;
+      el.classList.toggle('setting-on', isOn);
+      el.classList.toggle('setting-off', !isOn);
+      el.classList.remove('setting-choice');
+      el.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+    };
+    const setChoiceVisual = (el: HTMLElement | null) => {
+      if (!el) return;
+      el.classList.add('setting-choice');
+      el.classList.remove('setting-on', 'setting-off');
+    };
     if (titleCtrlBtn) {
       titleCtrlBtn.textContent = isSim ? 'CTRL: SIM INVERTED' : 'CTRL: ARCADE';
       titleCtrlBtn.classList.toggle('active', isSim);
     }
     if (ctrlBtn) ctrlBtn.textContent = isSim ? 'CONTROLS: SIM' : 'CONTROLS: ARCADE';
+    setChoiceVisual(ctrlBtn);
     if (flightAssistBtn) flightAssistBtn.textContent = flightAssist === 'manual' ? 'FLIGHT ASSIST: MANUAL' : 'FLIGHT ASSIST: AUTO-LEVEL';
+    setChoiceVisual(flightAssistBtn);
     if (titleAutoAccelBtn) {
       titleAutoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
       titleAutoAccelBtn.classList.toggle('active', autoAccel);
     }
     if (autoAccelBtn) autoAccelBtn.textContent = autoAccel ? 'AUTO-ACCEL: ON' : 'AUTO-ACCEL: OFF';
+    setToggleVisual(autoAccelBtn, autoAccel);
     if (setVolumeInput) setVolumeInput.value = String(Math.round(audio.masterVolume * 100));
     if (setVolumeVal) setVolumeVal.textContent = `${Math.round(audio.masterVolume * 100)}%`;
     if (setSensInput) setSensInput.value = String(Math.round(sensitivity * 100));
     if (setSensVal) setSensVal.textContent = `${Math.round(sensitivity * 100)}%`;
     document.body.classList.toggle('reduced-motion', reducedMotion);
     if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
+    setToggleVisual(reducedMotionBtn, reducedMotion);
     document.body.classList.toggle('ui-large-text', uiTextSize === 'large');
     if (textSizeBtn) textSizeBtn.textContent = `TEXT SIZE: ${uiTextSize.toUpperCase()}`;
+    setChoiceVisual(textSizeBtn);
     if (autoQualityBtn) autoQualityBtn.textContent = `AUTO QUALITY: ${autoQuality ? 'ON' : 'OFF'}`;
+    setToggleVisual(autoQualityBtn, autoQuality);
     if (autoQualityStatus) autoQualityStatus.textContent = autoQualityNote;
     document.body.classList.remove('touch-offset-mid', 'touch-offset-high');
     if (touchLayoutOffset === 'mid') document.body.classList.add('touch-offset-mid');
     else if (touchLayoutOffset === 'high') document.body.classList.add('touch-offset-high');
     if (touchOffsetBtn) touchOffsetBtn.textContent = `TOUCH HEIGHT: ${touchLayoutOffset.toUpperCase()}`;
+    setChoiceVisual(touchOffsetBtn);
     if (titleCtrlHint) {
       const isTouchHint = inputMode === 'touch';
       const steerSide = touchHandedness === 'left' ? 'right' : 'left';
@@ -1132,13 +1151,16 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('touch-left-handed', touchHandedness === 'left');
     if (touchStickMode === 'fixed') clearFloatingStickInlineStyles();
     if (touchStickModeBtn) touchStickModeBtn.textContent = `STEERING: ${touchStickMode.toUpperCase()}`;
+    setChoiceVisual(touchStickModeBtn);
     if (touchHandBtn) touchHandBtn.textContent = `LAYOUT: ${touchHandedness === 'left' ? 'LEFT-HAND' : 'RIGHT-HAND'}`;
+    setChoiceVisual(touchHandBtn);
     updateSteeringZone();
     if (titleInputBtn) {
       titleInputBtn.textContent = isTouch ? 'INPUT: TOUCH' : 'INPUT: KEYBOARD';
       titleInputBtn.classList.toggle('active', isTouch);
     }
     if (inputModeBtn) inputModeBtn.textContent = isTouch ? 'INPUT: TOUCH (+ KB)' : 'INPUT: KEYBOARD';
+    setChoiceVisual(inputModeBtn);
     if (lblBoostKey) lblBoostKey.textContent = isTouch ? 'HOLD' : 'SHIFT / +';
     if (lblBrakeKey) lblBrakeKey.textContent = isTouch ? 'HOLD' : 'CTRL / −';
     const setSlotTag = (slotEl: HTMLElement | null, text: string) => {
@@ -1170,7 +1192,9 @@ async function boot(): Promise<void> {
       }
     }
     if (qualityBtn) qualityBtn.textContent = `QUALITY: ${quality.toUpperCase()}`;
+    setChoiceVisual(qualityBtn);
     if (muteBtn) muteBtn.textContent = `AUDIO: ${audio.muted ? 'OFF' : 'ON'}`;
+    setToggleVisual(muteBtn, !audio.muted);
     const modeLabel = shardLoopbackActive ? 'MODE: LOCAL LAB' : 'MODE: SOLO OFFLINE';
     if (titleModeBtn) titleModeBtn.textContent = modeLabel;
     if (pauseModeBtn) pauseModeBtn.textContent = modeLabel;
@@ -1284,10 +1308,14 @@ async function boot(): Promise<void> {
 
   const setHangarTab = (tab: 'aircraft' | 'upgrades' | 'livery' | 'challenges') => {
     activeHangarTab = tab;
-    tabAircraft?.classList.toggle('active', tab === 'aircraft');
-    tabUpgrades?.classList.toggle('active', tab === 'upgrades');
-    tabLivery?.classList.toggle('active', tab === 'livery');
-    tabChallenges?.classList.toggle('active', tab === 'challenges');
+    const syncTab = (el: HTMLElement | null, active: boolean) => {
+      el?.classList.toggle('active', active);
+      el?.setAttribute('aria-selected', active ? 'true' : 'false');
+    };
+    syncTab(tabAircraft, tab === 'aircraft');
+    syncTab(tabUpgrades, tab === 'upgrades');
+    syncTab(tabLivery, tab === 'livery');
+    syncTab(tabChallenges, tab === 'challenges');
     if (panelAircraft) panelAircraft.style.display = tab === 'aircraft' ? 'block' : 'none';
     if (panelUpgrades) panelUpgrades.style.display = tab === 'upgrades' ? 'block' : 'none';
     if (panelLivery) panelLivery.style.display = tab === 'livery' ? 'block' : 'none';
@@ -1504,7 +1532,7 @@ async function boot(): Promise<void> {
         card.innerHTML = `
           <div class="jet-head">
             <div><div class="upg-title">${cls.name}</div><div class="upg-sub">${cls.role}</div></div>
-            <button type="button" class="upg-buy" data-jet="${idx}"${!unlocked && !affordable ? ' disabled' : ''}>${equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `UNLOCK · ${cost}`}</button>
+            <button type="button" class="upg-buy${equipped ? ' is-equipped' : unlocked ? ' is-equip' : ''}" data-jet="${idx}"${equipped || (!unlocked && !affordable) ? ' disabled' : ''}>${equipped ? '✓ EQUIPPED' : unlocked ? 'EQUIP' : `UNLOCK · ${cost}`}</button>
           </div>
           <div class="stat-grid">
             ${mkStat('THR', eff.thrust)}${mkStat('TRN', eff.turn)}
@@ -1515,6 +1543,8 @@ async function boot(): Promise<void> {
           btn.onclick = () => {
             const res = metaRepo.unlockOrSelectAircraft(idx);
             if (!res.ok) return;
+            if (!unlocked) audio.playUnlockChime();
+            else audio.playUiClick();
             syncHangarFromRepo();
             active.world.applyHangarProgress(hangar);
             renderHangarUi();
@@ -1552,6 +1582,7 @@ async function boot(): Promise<void> {
           btn.onclick = () => {
             const res = metaRepo.purchaseUpgrade(spec.track);
             if (!res.ok) return;
+            audio.playUnlockChime();
             syncHangarFromRepo();
             active.world.applyHangarProgress(hangar);
             renderHangarUi();
@@ -1574,11 +1605,14 @@ async function boot(): Promise<void> {
         b.className = `livery-btn${equipped ? ' active' : ''}`;
         if (!unlocked && meta.credits < cost) b.disabled = true;
         const cssRgb = `rgb(${Math.round(p.rgb[0] * 255)}, ${Math.round(p.rgb[1] * 255)}, ${Math.round(p.rgb[2] * 255)})`;
-        const tag = equipped ? 'EQUIPPED' : unlocked ? 'EQUIP' : `${cost} CR`;
-        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}<br><span style="color:${equipped ? '#6ee7b7' : '#ffe484'};font-size:9px;">${tag}</span>`;
+        const tag = equipped ? '✓ EQUIPPED' : unlocked ? 'EQUIP' : `${cost} CR`;
+        b.innerHTML = `<span class="swatch" style="background:${cssRgb}"></span>${p.name}<br><span style="color:${equipped ? '#6ee7b7' : unlocked ? '#a5f3fc' : '#ffe484'};font-size:9px;">${tag}</span>`;
+        b.setAttribute('aria-pressed', equipped ? 'true' : 'false');
         b.onclick = () => {
           const res = metaRepo.unlockOrSelectLivery(idx);
           if (!res.ok) return;
+          if (!unlocked) audio.playUnlockChime();
+          else audio.playUiClick();
           syncHangarFromRepo();
           active.world.applyHangarProgress(hangar);
           renderHangarUi();
@@ -1602,6 +1636,46 @@ async function boot(): Promise<void> {
     }
   };
 
+  // Lightweight modal focus management: keeps keyboard Tab inside active dialog and restores opener focus on close.
+  const modalOpeners = new Map<HTMLElement, HTMLElement | null>();
+  const getFocusableIn = (root: HTMLElement): HTMLElement[] =>
+    Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => {
+        const st = getComputedStyle(el);
+        return st.display !== 'none' && st.visibility !== 'hidden' && el.getClientRects().length > 0;
+      });
+  const pushModalFocus = (modal: HTMLElement | null, preferred?: HTMLElement | null) => {
+    if (!modal) return;
+    if (!modalOpeners.has(modal)) {
+      const ae = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      modalOpeners.set(modal, ae && !modal.contains(ae) ? ae : null);
+    }
+    window.requestAnimationFrame(() => {
+      if (modal.classList.contains('hidden')) return;
+      const target = preferred && !preferred.hasAttribute('disabled') ? preferred : getFocusableIn(modal)[0];
+      target?.focus();
+    });
+  };
+  const popModalFocus = (modal: HTMLElement | null, restore = true) => {
+    if (!modal) return;
+    const opener = modalOpeners.get(modal) ?? null;
+    modalOpeners.delete(modal);
+    if (restore && opener && opener.isConnected && getComputedStyle(opener).display !== 'none') {
+      opener.focus();
+    }
+  };
+  const modalStackOrder: readonly (HTMLElement | null)[] = [
+    contactModal, dailyModal, modeModal, settingsModal, hangarModal,
+    careerLevelsModal, careerStagesModal, mpDevModal, pauseModal,
+    victoryModal, careerResultModal, careerCompleteModal, crashModal,
+  ];
+  const getTopOpenModal = (): HTMLElement | null => {
+    for (const m of modalStackOrder) {
+      if (m && !m.classList.contains('hidden')) return m;
+    }
+    return null;
+  };
+
   const openHangar = () => {
     if (hangarModal && !hangarModal.classList.contains('hidden')) return;
     releaseAllTouchControls();
@@ -1610,15 +1684,17 @@ async function boot(): Promise<void> {
     closeMpDevNotice();
     renderHangarUi();
     hangarModal?.classList.remove('hidden');
+    pushModalFocus(hangarModal, tabAircraft);
     hangarPreview?.start();
   };
   const closeHangar = () => {
     audio.playUiClick();
     hangarPreview?.stop();
     hangarModal?.classList.add('hidden');
-    if (isPaused) pauseModal?.classList.remove('hidden');
-    else if (isPlaying && !active.world.player.alive) crashModal?.classList.remove('hidden');
-    else if (isPlaying && active.world.missionComplete) victoryModal?.classList.remove('hidden');
+    if (isPaused) { pauseModal?.classList.remove('hidden'); popModalFocus(hangarModal, false); }
+    else if (isPlaying && !active.world.player.alive) { crashModal?.classList.remove('hidden'); popModalFocus(hangarModal, false); }
+    else if (isPlaying && active.world.missionComplete) { victoryModal?.classList.remove('hidden'); popModalFocus(hangarModal, false); }
+    else popModalFocus(hangarModal, true);
   };
 
   const switchMission = async (missionId: MissionId, bypassLock = false) => {
@@ -1701,6 +1777,8 @@ async function boot(): Promise<void> {
     platform.gameplayStop();
     audio.update(0, false, 0, null, 0.016);
     closeMpDevNotice();
+    document.body.classList.remove('settings-open');
+    modalOpeners.clear();
     hudChrome?.classList.add('hidden');
     skipDepartureBtn?.classList.add('hidden');
     pauseModal?.classList.add('hidden');
@@ -1826,29 +1904,38 @@ async function boot(): Promise<void> {
     audio.playUiClick();
     closeMpDevNotice();
     settingsReturnTo = from;
+    document.body.classList.add('settings-open');
     if (from === 'pause') pauseModal?.classList.add('hidden');
     updateSortieUi();
     settingsModal?.classList.remove('hidden');
+    pushModalFocus(settingsModal, settingsCloseBtn);
   };
   const closeSettings = () => {
     audio.playUiClick();
+    document.body.classList.remove('settings-open');
     settingsModal?.classList.add('hidden');
     if (settingsReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
+    popModalFocus(settingsModal, true);
   };
   const openContact = (from: 'title' | 'pause' | 'settings') => {
     releaseAllTouchControls();
     audio.playUiClick();
     contactReturnTo = from;
-    if (contactCopyStatus) contactCopyStatus.textContent = '';
+    if (contactCopyStatus) {
+      contactCopyStatus.textContent = '';
+      contactCopyStatus.classList.remove('ix-copy-ok', 'ix-copy-err');
+    }
     if (from === 'pause') pauseModal?.classList.add('hidden');
     if (from === 'settings') settingsModal?.classList.add('hidden');
     contactModal?.classList.remove('hidden');
+    pushModalFocus(contactModal, contactCopyBtn);
   };
   const closeContact = () => {
     audio.playUiClick();
     contactModal?.classList.add('hidden');
     if (contactReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
     else if (contactReturnTo === 'settings') settingsModal?.classList.remove('hidden');
+    popModalFocus(contactModal, true);
   };
   const openModeModal = (from: 'title' | 'pause') => {
     releaseAllTouchControls();
@@ -1856,10 +1943,12 @@ async function boot(): Promise<void> {
     if (from === 'pause') pauseModal?.classList.add('hidden');
     updateSortieUi();
     modeModal?.classList.remove('hidden');
+    pushModalFocus(modeModal, modeCloseBtn);
   };
   const closeModeModal = () => {
     modeModal?.classList.add('hidden');
     if (modeReturnTo === 'pause' && isPaused) pauseModal?.classList.remove('hidden');
+    popModalFocus(modeModal, true);
   };
 
   const closeMpDevNotice = () => {
@@ -1867,13 +1956,16 @@ async function boot(): Promise<void> {
       window.clearTimeout(mpDevTimerId);
       mpDevTimerId = null;
     }
-    mpDevModal?.classList.add('hidden');
+    if (mpDevModal && !mpDevModal.classList.contains('hidden')) {
+      mpDevModal.classList.add('hidden');
+      popModalFocus(mpDevModal, true);
+    }
   };
   const openMpDevNotice = () => {
     audio.playUiClick();
     if (mpDevTimerId !== null) window.clearTimeout(mpDevTimerId);
     mpDevModal?.classList.remove('hidden');
-    mpDevOkBtn?.focus();
+    pushModalFocus(mpDevModal, mpDevOkBtn);
     mpDevTimerId = window.setTimeout(() => {
       closeMpDevNotice();
     }, 4500);
@@ -1894,10 +1986,12 @@ async function boot(): Promise<void> {
     closeMpDevNotice();
     renderCareerStages();
     careerStagesModal?.classList.remove('hidden');
+    pushModalFocus(careerStagesModal, careerContinueBtn);
   });
   careerStagesBackBtn?.addEventListener('click', () => {
     audio.playUiClick();
     careerStagesModal?.classList.add('hidden');
+    popModalFocus(careerStagesModal, true);
   });
   careerContinueBtn?.addEventListener('click', () => {
     void launchCareerLevel(careerRepo.getContinueLevelId());
@@ -1907,6 +2001,7 @@ async function boot(): Promise<void> {
     careerLevelsModal?.classList.add('hidden');
     renderCareerStages();
     careerStagesModal?.classList.remove('hidden');
+    popModalFocus(careerLevelsModal, false);
   });
   careerLevelPlayBtn?.addEventListener('click', () => {
     void launchCareerLevel(selectedCareerLevelId);
@@ -1964,6 +2059,8 @@ async function boot(): Promise<void> {
     const report = (ok: boolean) => {
       audio.playUiClick();
       if (contactCopyStatus) {
+        contactCopyStatus.classList.toggle('ix-copy-ok', ok);
+        contactCopyStatus.classList.toggle('ix-copy-err', !ok);
         contactCopyStatus.textContent = ok ? '✓ Email copied to clipboard.' : 'Could not copy — select the email link above.';
       }
     };
@@ -2027,8 +2124,8 @@ async function boot(): Promise<void> {
   crashHangarBtn?.addEventListener('click', () => { crashModal?.classList.add('hidden'); openHangar(); });
   vicHangarBtn?.addEventListener('click', () => { victoryModal?.classList.add('hidden'); openHangar(); });
   hangarCloseBtn?.addEventListener('click', closeHangar);
-  dailyOpenBtn?.addEventListener('click', () => { renderDailyUi(); dailyModal?.classList.remove('hidden'); });
-  dailyCloseBtn?.addEventListener('click', () => dailyModal?.classList.add('hidden'));
+  dailyOpenBtn?.addEventListener('click', () => { audio.playUiClick(); renderDailyUi(); dailyModal?.classList.remove('hidden'); pushModalFocus(dailyModal, dailyClaimBtn); });
+  dailyCloseBtn?.addEventListener('click', () => { audio.playUiClick(); dailyModal?.classList.add('hidden'); popModalFocus(dailyModal, true); });
   dailyClaimBtn?.addEventListener('click', () => {
     const claimed = metaRepo.claimDailyReward();
     if (claimed.ok) audio.playUnlockChime();
@@ -2349,13 +2446,34 @@ async function boot(): Promise<void> {
       active.world.skipDeparture();
       return;
     }
+    if (e.code === 'Tab') {
+      const topModal = getTopOpenModal();
+      if (topModal) {
+        const items = getFocusableIn(topModal);
+        if (items.length > 0) {
+          const first = items[0]!;
+          const last = items[items.length - 1]!;
+          const cur = document.activeElement as HTMLElement | null;
+          if (e.shiftKey) {
+            if (!cur || !topModal.contains(cur) || cur === first) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (!cur || !topModal.contains(cur) || cur === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      return;
+    }
     if (e.code === 'Escape' && !e.repeat) {
-      if (careerLevelsModal && !careerLevelsModal.classList.contains('hidden')) { careerLevelsModal.classList.add('hidden'); renderCareerStages(); careerStagesModal?.classList.remove('hidden'); return; }
-      if (careerStagesModal && !careerStagesModal.classList.contains('hidden')) { careerStagesModal.classList.add('hidden'); return; }
+      if (careerLevelsModal && !careerLevelsModal.classList.contains('hidden')) { careerLevelsModal.classList.add('hidden'); renderCareerStages(); careerStagesModal?.classList.remove('hidden'); popModalFocus(careerLevelsModal, false); return; }
+      if (careerStagesModal && !careerStagesModal.classList.contains('hidden')) { careerStagesModal.classList.add('hidden'); popModalFocus(careerStagesModal, true); return; }
       if (contactModal && !contactModal.classList.contains('hidden')) { closeContact(); return; }
       if (settingsModal && !settingsModal.classList.contains('hidden')) { closeSettings(); return; }
       if (modeModal && !modeModal.classList.contains('hidden')) { closeModeModal(); return; }
-      if (dailyModal && !dailyModal.classList.contains('hidden')) { dailyModal.classList.add('hidden'); return; }
+      if (dailyModal && !dailyModal.classList.contains('hidden')) { dailyModal.classList.add('hidden'); popModalFocus(dailyModal, true); return; }
       if (hangarModal && !hangarModal.classList.contains('hidden')) { closeHangar(); return; }
     }
     if (isPlaying && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
