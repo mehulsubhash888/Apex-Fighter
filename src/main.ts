@@ -654,6 +654,9 @@ async function boot(): Promise<void> {
       releaseAllTouchControls();
       keys.clear();
       if (isPlaying && !isPaused) setPaused(true);
+    } else {
+      // Prevent large elapsed-time jumps when returning to a hidden Home or paused tab.
+      prevMs = performance.now();
     }
   });
   window.addEventListener('blur', () => {
@@ -862,7 +865,24 @@ async function boot(): Promise<void> {
             sinkProgress: Math.round((g.sinkProgress ?? 0) * 1000) / 1000,
             sunkRemoved: Boolean(g.sunkRemoved),
           })),
+          showcase: w.showcaseMode ? w.getHomeShowcaseDebugState() : null,
+          showcaseCam: w.showcaseMode ? w.getHomeShowcaseCamera() : null,
         };
+      },
+      setReducedMotion: (val: boolean) => {
+        reducedMotion = val;
+        active.world.showcaseReducedMotion = val;
+        document.body.classList.toggle('reduced-motion', reducedMotion);
+        if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
+      },
+      advanceShowcaseSec: (sec: number) => {
+        if (!active.world.showcaseMode) return null;
+        const steps = Math.min(3600, Math.max(1, Math.round(sec * 30)));
+        const dt = sec / steps;
+        for (let i = 0; i < steps; i++) {
+          active.world.stepFixed({ seq: i + 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.72, afterburner: true }, dt);
+        }
+        return active.world.getHomeShowcaseDebugState();
       },
     };
   }
@@ -1191,6 +1211,7 @@ async function boot(): Promise<void> {
   };
   const toggleReducedMotion = () => {
     reducedMotion = !reducedMotion;
+    active.world.showcaseReducedMotion = reducedMotion;
     saveGameSetting(platform.storage, 'reducedMotion', reducedMotion);
     audio.playUiClick();
     updateSortieUi();
@@ -1702,7 +1723,9 @@ async function boot(): Promise<void> {
     if (wasCareer) {
       void switchMission(activeMissionId, true).then(() => {
         active.world.showcaseMode = true;
+        active.world.showcaseReducedMotion = reducedMotion;
         active.world.resetPlayer();
+        active.world.resetHomeShowcase();
         seedVisuals(active);
         resetAfterburnerControl(abControl, 0.72, true);
         abControl.afterburner = true;
@@ -1714,7 +1737,9 @@ async function boot(): Promise<void> {
       return;
     }
     active.world.showcaseMode = true;
+    active.world.showcaseReducedMotion = reducedMotion;
     active.world.resetPlayer();
+    active.world.resetHomeShowcase();
     active.world.controlScheme = controlScheme;
     active.world.flightAssist = flightAssist;
     active.world.applyHangarProgress(hangar);
@@ -2412,6 +2437,12 @@ async function boot(): Promise<void> {
   let smokePulseTimer = 0;
 
   const frame = (nowMs: number) => {
+    // Suspend unnecessary showcase simulation/rendering while tab is hidden and prevent resume time jumps.
+    if (document.hidden && !isPlaying) {
+      prevMs = nowMs;
+      requestAnimationFrame(frame);
+      return;
+    }
     const rawDt = Math.max(0.001, (nowMs - prevMs) * 0.001);
     prevMs = nowMs;
     smoothedFps = smoothedFps * 0.92 + (1 / rawDt) * 0.08;
@@ -2419,6 +2450,7 @@ async function boot(): Promise<void> {
     const simDt = clampedFrameDt * GAME_TIME_SCALE;
 
     const world = active.world;
+    if (!isPlaying) world.showcaseReducedMotion = reducedMotion;
     const boostHeld = keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('Equal') || keys.has('NumpadAdd') || holdSets.boost.isHeld;
     const brakeHeld = keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('Minus') || keys.has('NumpadSubtract') || holdSets.brake.isHeld;
     const upHeld = keys.has('KeyW') || keys.has('ArrowUp');
@@ -2756,7 +2788,7 @@ async function boot(): Promise<void> {
     const snapshot = world.createRenderSnapshot(renderAlpha, remoteEntities);
     const renderGroundTargets = world.getInterpolatedGroundTargets(renderAlpha);
     const renderTracers = world.getInterpolatedTracers(renderAlpha);
-    if (!isPaused && !adPaused && !loadingSortie && !tutPaused) {
+    if (!isPaused && !adPaused && !loadingSortie && !tutPaused && !(!isPlaying && reducedMotion)) {
       for (let i = 0; i < Math.min(snapshot.entities.length, vortexPools.length); i++) {
         const e = snapshot.entities[i];
         if (e && e.kind !== 'missile') {
@@ -2865,6 +2897,8 @@ async function boot(): Promise<void> {
           ammoMissiles: world.ammoMissiles,
           ammoAgm: world.ammoAgm,
           stageStyleId: activeCareerLevel ? activeCareerLevel.stageNumber : 0,
+          showcaseCamera: !isPlaying && world.showcaseMode ? world.getHomeShowcaseCamera() : null,
+          sampleObstacleFloor: !isPlaying && world.showcaseMode ? (x, z) => world.sampleObstacleFloor(x, z) : undefined,
         },
         activeGpuCanvas.width, activeGpuCanvas.height,
       );
@@ -2943,8 +2977,10 @@ async function boot(): Promise<void> {
     });
     requestAnimationFrame(frame);
   };
-  // Keep the Home background jet flying safely in a continuous loop until the player launches a mission.
+  // Keep the Home background jet flying safely along scenic routes until the player launches a mission.
   active.world.showcaseMode = true;
+  active.world.showcaseReducedMotion = reducedMotion;
+  active.world.resetHomeShowcase();
   requestAnimationFrame(frame);
 }
 

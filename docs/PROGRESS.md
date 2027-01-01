@@ -395,3 +395,30 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Desktop WebGPU `1280×720`: `#touch-dpad` hidden, `#throttle-stack` visible, `KeyD` turned `+34.6°` and leveled, `KeyF` toggled AB, mouse click on aircraft did not toggle AB.
   - All 4 `tests/e2e/smoke.mjs` modes verified cleanly.
   - Physical phone/tablet hardware testing remains pending (touch checks used Edge touch emulation).
+
+---
+
+## Cinematic Home Screen (Multi-Route Showcase & Camera Director)
+- **Root cause replaced (`src/sim/world.ts`, `src/render/sceneData.ts`):** Previously `showcaseMode` flew a single fixed `310×420 m` ellipse using `sin`/`cos` with a scripted bank angle, and `orbit` camera locked to a static rear-quarter offset right behind the title letters.
+- **New `HomeShowcaseController` (`src/sim/homeShowcase.ts`, zero DOM, zero per-frame allocations):**
+  - Compiled & cached Catmull-Rom splines across 4 distinct scenic routes verified against actual `terrain-ocean.bin` and `terrain-canyon.bin` heightfields (`4096×4096 m`), joined through exact C1-aligned Hub `S` & Hub `N` portals with collinear lead-in/out waypoints and equalized hub altitudes (`0.00 m` vertical step, smooth tangent velocity, curvature-derived RH Y-up banking capped at `±32°`, smooth leveling on straightaways):
+    - **Ocean (`m1-ocean-strike`, default Home):** `ocean-carrier` (starboard carrier & burning destroyer pass), `mountain-pass` (East Mountain Island `302 m` peak flank), `islands-clouds` (West Island `184 m` + climb to `685 m` toward cloud layer), `wide-scenic` (expansive fleet panorama).
+    - **Canyon (`sunset-canyon`):** matching 4-route valley-floor, East `1200 m` ridge, West `1231 m` peaks, and high canyon-panorama network.
+  - Uses deterministic seeded PRNG (`createSeededRng`) with least-visited selection to avoid immediate route repeats or two-route ping-pong.
+  - Swept 5-distance lookahead + wingtip probes (`±24 m`, up to `680 m` ahead) against live `sampleObstacleFloor()` (including moving carrier, destroyers, rigs, WFC towers) with rate-limited smooth climb fallback.
+  - Reuses existing renderer, world, quaternion math (`quatNormalizeInPlace`, `quatRotateVec3Into`, `quatSlerpInto`, `writeLookAtQuat`), and `SharedCameraRig`.
+- **Home camera director (`src/sim/homeShowcase.ts`, `src/render/renderTypes.ts`, `src/render/sceneData.ts`):**
+  - Cycles calmly across 5 zero-roll shots (`rear-tracking`, `side-tracking`, `wide-scenic`, `flyby`, `distant-scenic`) with 5.5–11.5 s dwell, terrain/obstacle floor clearance (`+30 m` + 4-point radius + midpoint LoS check), upper-sky framing above `"ORIGINAL 3D AIR COMBAT"` / `"Apex-Fighter"`, and deliberate clean cuts for flyby/side-swap transitions.
+  - All gameplay camera modes (`chase`, `cockpit`, `front`, `target`, `crash`), flight physics, mobile D-pad, joystick, and single-tap afterburner remain completely untouched.
+- **Lifecycle & accessibility (`src/main.ts`):**
+  - Suspends showcase stepping & rendering when `document.hidden && !isPlaying` and resets `prevMs` on resume (verified `0.00 m` hidden movement, `8.24 m` over `120 ms` resume).
+  - Calm stationary hero composition under `reducedMotion` without altering saved settings; cleanly resets on `goHome()` and clears `showcaseMode` immediately on launching a sortie.
+- **Verification:**
+  - `npx tsc --noEmit` (`0`), `npx vitest run` (**`29/29` files, `130/130` tests**, including 6 new tests in `tests/home-showcase.test.ts` and passing 5.5-minute Home soak in `tests/owner-fixes.test.ts`).
+  - `npm run package:portals` (`standalone`/`poki`/`crazygames` `611.8 KiB` zip, `83` modules, `+6.2 KiB` delta) & `npm run package:test-unlock` (`613.0 KiB` zip).
+  - Home performance benchmark (`home_perf_bench.mjs`, muted Edge, RTX 3050):
+    - Desktop WebGPU `1280×720` `cinema`: `144.0 → 144.1 FPS` (`avgMs: 6.94`, `p95: 7.1`, `max: 7.9`, `0` >33ms/50ms).
+    - Mobile WebGL2 `800×450` `portal-fast`: `144.0 → 144.1 FPS` (`avgMs: 6.94`, `p95: 7.1`, `max: 9.5`, `0` >33ms/50ms).
+  - `home_cinema_qa.mjs` (muted Edge, visually inspected screenshots + `home_webgpu_live.mp4`, `0` errors): all 4 routes and all 5 shots verified live, Settings & Hangar open/close OK, Reduced Motion stationary hero composition OK, start-game clears showcase & return-Home restores it cleanly, zero popups on Home, Mobile WebGL2 `800×450` verified.
+  - All 4 `tests/e2e/smoke.mjs` modes verified cleanly.
+  - Note: physical phone/tablet hardware and live audio remain untested.

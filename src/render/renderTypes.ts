@@ -1,6 +1,7 @@
 import type { QualityTier } from '../../shared/QualityTier';
 import type { StateSnapshot, Vec3Tuple } from '../../shared/StateSnapshot';
 import type { TerrainChunkMeta } from '../../shared/TerrainChunkMeta';
+import type { ShowcaseCameraDirective } from '../sim/homeShowcase';
 import type { GroundTarget, SkyGate, TracerBolt } from '../sim/worldEvents';
 import type { ParticlePool } from './particlePool';
 import type { WingtipVortexPool } from './vfxBuffers';
@@ -47,6 +48,10 @@ export interface RenderFrameExtra {
   readonly ammoAgm?: number | undefined;
   /** 0 = default Quick Play biome look; 1..6 = distinct Career Stage palette. */
   readonly stageStyleId?: number | undefined;
+  /** Home-screen cinematic camera director state (strictly null/undefined during active gameplay). */
+  readonly showcaseCamera?: ShowcaseCameraDirective | null | undefined;
+  /** Optional obstacle-floor sampler for keeping Home cinematic camera clear of terrain/structures. */
+  readonly sampleObstacleFloor?: ((x: number, z: number) => number) | undefined;
 }
 
 export interface ApexRenderer {

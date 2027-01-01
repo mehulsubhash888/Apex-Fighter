@@ -19,6 +19,11 @@ import {
   type PilotInput,
 } from './flight';
 import {
+  HomeShowcaseController,
+  type HomeShowcaseDebugState,
+  type ShowcaseCameraDirective,
+} from './homeShowcase';
+import {
   AIRCRAFT_CLASSES,
   type ActiveWarning,
   type ControlScheme,
@@ -127,9 +132,12 @@ export class SimulationWorld {
   public readonly waterLevelMeters: number | null;
   public departureActive = false;
   public departureLiftoff = false;
-  /** Safe continuous Home showcase loop — never stalls, takes damage, scores, or crashes. */
+  /** Safe continuous Home showcase director — never stalls, takes damage, scores, or crashes. */
   public showcaseMode = false;
+  public showcaseReducedMotion = false;
   private showcaseTimeSec = 0;
+  private homeShowcase: HomeShowcaseController | null = null;
+  private lastShowcaseCamera: ShowcaseCameraDirective | null = null;
   public departureSpeedMps = 0;
   public departureSurface: DepartureSurfaceSpec | null = null;
   public departureTimerSec = 0;
@@ -376,6 +384,51 @@ export class SimulationWorld {
 
     if (lvl.difficulty.gateCount > 0) this.buildCareerGateCourse(lvl);
     if (lvl.difficulty.targetCount > 0) this.buildCareerTargets(lvl);
+  }
+
+  private ensureHomeShowcase(): HomeShowcaseController {
+    if (!this.homeShowcase) {
+      this.homeShowcase = new HomeShowcaseController({
+        biome: this.sortie === 'ocean-strike' ? 'ocean' : 'canyon',
+        seed: this.seed,
+        sampleFloor: (x, z) => this.sampleObstacleFloor(x, z),
+        getCarrierPos: () => {
+          const c = this.groundTargets.find((g) => g.kind === 'carrier' && !g.sunkRemoved);
+          return c ? [c.position[0], c.position[1], c.position[2]] : null;
+        },
+      });
+    }
+    return this.homeShowcase;
+  }
+
+  public resetHomeShowcase(): void {
+    this.showcaseTimeSec = 0;
+    this.lastShowcaseCamera = null;
+    if (this.homeShowcase) {
+      this.homeShowcase.reset((x, z) => this.sampleObstacleFloor(x, z));
+    } else if (this.showcaseMode) {
+      const ctrl = this.ensureHomeShowcase();
+      const sc = ctrl.step(0, (x, z) => this.sampleObstacleFloor(x, z), this.showcaseReducedMotion);
+      this.player.position.x = sc.position.x;
+      this.player.position.y = sc.position.y;
+      this.player.position.z = sc.position.z;
+      this.player.velocity.x = sc.velocity.x;
+      this.player.velocity.y = sc.velocity.y;
+      this.player.velocity.z = sc.velocity.z;
+      this.player.orientation.x = sc.orientation.x;
+      this.player.orientation.y = sc.orientation.y;
+      this.player.orientation.z = sc.orientation.z;
+      this.player.orientation.w = sc.orientation.w;
+      this.lastShowcaseCamera = sc.camera;
+    }
+  }
+
+  public getHomeShowcaseCamera(): ShowcaseCameraDirective | null {
+    return this.showcaseMode ? this.lastShowcaseCamera : null;
+  }
+
+  public getHomeShowcaseDebugState(): HomeShowcaseDebugState | null {
+    return this.homeShowcase ? this.homeShowcase.getDebugState() : null;
   }
 
   /** Highest solid ground, water surface, naval vessel, or airbase structure at (x, z). */
@@ -1026,6 +1079,10 @@ export class SimulationWorld {
     this.activeWarnings = [];
     this.missionComplete = false;
     this.showcaseTimeSec = 0;
+    this.lastShowcaseCamera = null;
+    if (this.homeShowcase) {
+      this.homeShowcase.reset((x, z) => this.sampleObstacleFloor(x, z));
+    }
     this.missionStars = 0;
     this.crashReason = null;
     this.crashTimerSec = 0;
@@ -1238,70 +1295,40 @@ export class SimulationWorld {
     this.screenShake = Math.max(0, this.screenShake - clampedDt * 2.4);
 
     if (this.showcaseMode) {
-      // Pure safe closed elliptical scenic loop above terrain/fleet: zero damage, stall, fuel drain, or crash.
+      // Dedicated Home-screen cinematic route controller: never alters player physics, damage, fuel, or score.
       this.showcaseTimeSec += clampedDt;
-      const w = 0.24;
-      const u = this.showcaseTimeSec * w;
-      const rx = 310;
-      const rz = 420;
-      const cx = 310;
-      const cz = this.sortie === 'ocean-strike' ? 540 : 620;
-      const nx = cx - Math.cos(u) * rx;
-      const nz = cz - Math.sin(u) * rz;
-      const dx = Math.sin(u) * rx * w;
-      const dz = -Math.cos(u) * rz * w;
-      const floorHere = this.sampleObstacleFloor(nx, nz);
-      const aheadFloor = this.sampleObstacleFloor(nx + dx * 1.4, nz + dz * 1.4);
-      const baseAlt = (this.sortie === 'ocean-strike' ? 272 : 312) + Math.sin(this.showcaseTimeSec * 0.42) * 14;
-      const ny = Math.max(baseAlt, Math.max(floorHere, aheadFloor) + 125);
-      const dy = (ny - this.player.position.y) * Math.min(1, clampedDt * 2.5);
-      const invSpeed = 1 / Math.max(Math.hypot(dx, dy / Math.max(clampedDt, 1e-4), dz), 1e-4);
-      const cruiseSpeed = 185;
-      const vx = dx * invSpeed * cruiseSpeed;
-      const vy = (dy / Math.max(clampedDt, 1e-4)) * invSpeed * cruiseSpeed;
-      const vz = dz * invSpeed * cruiseSpeed;
-      this.player.position.x = nx;
-      this.player.position.y = ny;
-      this.player.position.z = nz;
-      this.player.velocity.x = vx;
-      this.player.velocity.y = vy;
-      this.player.velocity.z = vz;
-      const yaw = Math.atan2(-vx, -vz);
-      const pitch = clamp(Math.atan2(vy, Math.max(1, Math.hypot(vx, vz))), -0.22, 0.22);
-      // Gentle right bank matching the clockwise ellipse (negative roll in RH Y-up drops right wing).
-      const bank = -0.18 - 0.08 * Math.sin(u * 2.0);
-      const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
-      const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
-      const cr = Math.cos(bank * 0.5); const sr = Math.sin(bank * 0.5);
-      // RH Y-up unit quaternion: q = qYaw * qPitch * qRoll
-      const qx = cy * sp * cr + sy * cp * sr;
-      const qy = sy * cp * cr - cy * sp * sr;
-      const qz = cy * cp * sr - sy * sp * cr;
-      const qw = cy * cp * cr + sy * sp * sr;
-      const qLen = Math.hypot(qx, qy, qz, qw) || 1;
-      this.player.orientation.x = qx / qLen;
-      this.player.orientation.y = qy / qLen;
-      this.player.orientation.z = qz / qLen;
-      this.player.orientation.w = qw / qLen;
+      const ctrl = this.ensureHomeShowcase();
+      const sc = ctrl.step(clampedDt, (x, z) => this.sampleObstacleFloor(x, z), this.showcaseReducedMotion);
+      this.player.position.x = sc.position.x;
+      this.player.position.y = sc.position.y;
+      this.player.position.z = sc.position.z;
+      this.player.velocity.x = sc.velocity.x;
+      this.player.velocity.y = sc.velocity.y;
+      this.player.velocity.z = sc.velocity.z;
+      this.player.orientation.x = sc.orientation.x;
+      this.player.orientation.y = sc.orientation.y;
+      this.player.orientation.z = sc.orientation.z;
+      this.player.orientation.w = sc.orientation.w;
       this.player.angularVelocity.x = 0;
       this.player.angularVelocity.y = 0;
       this.player.angularVelocity.z = 0;
-      this.player.throttle = 0.72;
+      this.player.throttle = sc.camera.reducedMotion ? 0.45 : 0.72;
       this.player.health = 100;
       this.player.alive = true;
       this.player.fuel = 100;
-      this.player.gLoad = 1.0 + Math.abs(bank) * 0.6;
+      this.player.gLoad = 1.0 + Math.abs(sc.bankRad) * 0.55;
       this.player.stallActive = false;
       this.player.overGActive = false;
       this.player.overspeedActive = false;
       this.player.blackoutFactor = 0;
       this.player.redoutFactor = 0;
-      this.player.aglMeters = Math.max(0, ny - floorHere);
-      this.player.vfx.mach = cruiseSpeed / 340.29;
-      this.player.vfx.afterburner = true;
-      this.player.vfx.shockDiamondIntensity = 0.68;
-      this.player.vfx.wingtipVortexIntensity = 0.52;
+      this.player.aglMeters = Math.max(0, sc.position.y - sc.floorHere);
+      this.player.vfx.mach = sc.speedMps / 340.29;
+      this.player.vfx.afterburner = sc.afterburner;
+      this.player.vfx.shockDiamondIntensity = sc.shockIntensity;
+      this.player.vfx.wingtipVortexIntensity = sc.vortexIntensity;
       this.player.vfx.vaporConeIntensity = 0;
+      this.lastShowcaseCamera = sc.camera;
       this.activeWarnings = [];
       this.incomingWarning = false;
       this.pullUpWarning = false;
@@ -1310,49 +1337,51 @@ export class SimulationWorld {
       this.crashTimerSec = 0;
       this.crashPos = null;
       // Gentle ambient ship wakes kept strictly inside open water without flak firing or damage.
-      const seaLevel = this.waterLevelMeters ?? 90;
-      for (const gt of this.groundTargets) {
-        if (gt.alive && gt.speedMps > 0 && (gt.kind === 'carrier' || gt.kind === 'destroyer')) {
-          const fwdX = -Math.sin(gt.headingRad);
-          const fwdZ = -Math.cos(gt.headingRad);
-          const snx = gt.position[0] + fwdX * gt.speedMps * 0.35 * clampedDt;
-          const snz = gt.position[2] + fwdZ * gt.speedMps * 0.35 * clampedDt;
-          const outOfBox = Math.abs(snx) > 1100 || snz < -1300 || snz > 400;
-          const hitsLand = this.terrainHeightAt(snx + fwdX * 85, snz + fwdZ * 85) > seaLevel - 2;
-          if (outOfBox || hitsLand) {
-            const tx = -gt.position[0];
-            const tz = -350 - gt.position[2];
-            gt.headingRad = Math.atan2(-tx, -tz);
-            gt.position[0] = clamp(gt.position[0], -1095, 1095);
-            gt.position[2] = clamp(gt.position[2], -1295, 395);
-          } else {
-            gt.position[0] = snx;
-            gt.position[2] = snz;
+      if (!this.showcaseReducedMotion) {
+        const seaLevel = this.waterLevelMeters ?? 90;
+        for (const gt of this.groundTargets) {
+          if (gt.alive && gt.speedMps > 0 && (gt.kind === 'carrier' || gt.kind === 'destroyer')) {
+            const fwdX = -Math.sin(gt.headingRad);
+            const fwdZ = -Math.cos(gt.headingRad);
+            const snx = gt.position[0] + fwdX * gt.speedMps * 0.35 * clampedDt;
+            const snz = gt.position[2] + fwdZ * gt.speedMps * 0.35 * clampedDt;
+            const outOfBox = Math.abs(snx) > 1100 || snz < -1300 || snz > 400;
+            const hitsLand = this.terrainHeightAt(snx + fwdX * 85, snz + fwdZ * 85) > seaLevel - 2;
+            if (outOfBox || hitsLand) {
+              const tx = -gt.position[0];
+              const tz = -350 - gt.position[2];
+              gt.headingRad = Math.atan2(-tx, -tz);
+              gt.position[0] = clamp(gt.position[0], -1095, 1095);
+              gt.position[2] = clamp(gt.position[2], -1295, 395);
+            } else {
+              gt.position[0] = snx;
+              gt.position[2] = snz;
+            }
           }
         }
-      }
-      // Keep distant ambient jets safely cruising above terrain with zero enemy fire.
-      for (let i = 0; i < this.aiAgents.length; i++) {
-        const a = this.aiAgents[i];
-        if (!a || !a.entity.alive) continue;
-        const ang = (i / Math.max(1, this.aiAgents.length)) * Math.PI * 2 + this.showcaseTimeSec * 0.16;
-        const ax = Math.cos(ang) * (a.orbitRadius + 160);
-        const az = a.orbitCenterZ + Math.sin(ang) * (a.orbitRadius + 160);
-        const ay = Math.max(a.targetAlt, this.sampleObstacleFloor(ax, az) + 145);
-        const adx = -Math.sin(ang);
-        const adz = Math.cos(ang);
-        const ayaw = Math.atan2(-adx, -adz);
-        a.entity.position.x = ax;
-        a.entity.position.y = ay;
-        a.entity.position.z = az;
-        a.entity.velocity.x = adx * 165;
-        a.entity.velocity.y = 0;
-        a.entity.velocity.z = adz * 165;
-        a.entity.orientation.x = 0;
-        a.entity.orientation.y = Math.sin(ayaw * 0.5);
-        a.entity.orientation.z = 0;
-        a.entity.orientation.w = Math.cos(ayaw * 0.5);
-        a.entity.vfx.afterburner = true;
+        // Keep distant ambient jets safely cruising above terrain with zero enemy fire.
+        for (let i = 0; i < this.aiAgents.length; i++) {
+          const a = this.aiAgents[i];
+          if (!a || !a.entity.alive) continue;
+          const ang = (i / Math.max(1, this.aiAgents.length)) * Math.PI * 2 + this.showcaseTimeSec * 0.16;
+          const ax = Math.cos(ang) * (a.orbitRadius + 160);
+          const az = a.orbitCenterZ + Math.sin(ang) * (a.orbitRadius + 160);
+          const ay = Math.max(a.targetAlt, this.sampleObstacleFloor(ax, az) + 145);
+          const adx = -Math.sin(ang);
+          const adz = Math.cos(ang);
+          const ayaw = Math.atan2(-adx, -adz);
+          a.entity.position.x = ax;
+          a.entity.position.y = ay;
+          a.entity.position.z = az;
+          a.entity.velocity.x = adx * 165;
+          a.entity.velocity.y = 0;
+          a.entity.velocity.z = adz * 165;
+          a.entity.orientation.x = 0;
+          a.entity.orientation.y = Math.sin(ayaw * 0.5);
+          a.entity.orientation.z = 0;
+          a.entity.orientation.w = Math.cos(ayaw * 0.5);
+          a.entity.vfx.afterburner = true;
+        }
       }
       this.missiles.length = 0;
       this.tracers.length = 0;

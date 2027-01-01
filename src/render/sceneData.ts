@@ -129,6 +129,13 @@ export class SharedCameraRig {
   private smoothDistBack = 21.5;
   private smoothFovDeg = 60;
   private initialized = false;
+  private showcasePrimed = false;
+  private showcaseLastShotSeq = -1;
+  private readonly showcaseCamPos: MutableVec3 = { x: 0, y: 315, z: 650 };
+  private readonly showcaseLookAt: MutableVec3 = { x: 0, y: 270, z: 0 };
+  private readonly showcaseQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly showcaseTargetPos: MutableVec3 = { x: 0, y: 315, z: 650 };
+  private readonly showcaseFwd: MutableVec3 = { x: 0, y: 0, z: -1 };
 
   public update(
     player: EntityState,
@@ -154,27 +161,155 @@ export class SharedCameraRig {
       desiredFovDeg = 58;
       this.initialized = false;
     } else if (cameraMode === 'orbit') {
-      // Frame the jet's sleek rear-quarter silhouette continuously as it loops safely in Home showcase mode.
-      const pq: [number, number, number, number] = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
-      quatRotateVec3Into(pq, -8.5, 2.4, 25, this.tmpBack);
-      camWorldPos = [
-        player.positionMeters[0] + this.tmpBack.x,
-        player.positionMeters[1] + this.tmpBack.y,
-        player.positionMeters[2] + this.tmpBack.z,
-      ];
-      const yaw = Math.atan2(-8.5, 25) * 0.5;
-      const pitch = -0.10;
-      const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
-      const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
-      this.camTargetQuat.x = cy * sp;
-      this.camTargetQuat.y = sy * cp;
-      this.camTargetQuat.z = -sy * sp;
-      this.camTargetQuat.w = cy * cp;
-      this.camQuat.x = pq[0]; this.camQuat.y = pq[1]; this.camQuat.z = pq[2]; this.camQuat.w = pq[3];
-      quatMultiplyInto(this.camQuat, this.camTargetQuat, this.camRenderQuat);
-      renderQT = [this.camRenderQuat.x, this.camRenderQuat.y, this.camRenderQuat.z, this.camRenderQuat.w];
-      desiredFovDeg = 60;
-      this.initialized = false;
+      const sc = extra.showcaseCamera;
+      if (sc) {
+        const px = player.positionMeters[0];
+        const py = player.positionMeters[1];
+        const pz = player.positionMeters[2];
+        const floorFn = extra.sampleObstacleFloor;
+
+        // Horizontal flight heading basis (zero camera roll — horizon stays calm and level).
+        quatRotateVec3Into(player.orientationQuat, 0, 0, -1, this.showcaseFwd);
+        const hLen = Math.hypot(this.showcaseFwd.x, this.showcaseFwd.z) || 1;
+        const fx = this.showcaseFwd.x / hLen;
+        const fz = this.showcaseFwd.z / hLen;
+        const rx = -fz;
+        const rz = fx;
+
+        let desiredX: number;
+        let desiredY: number;
+        let desiredZ: number;
+        if (sc.shot === 'flyby' && sc.anchorWorldPos) {
+          desiredX = sc.anchorWorldPos[0];
+          desiredY = sc.anchorWorldPos[1];
+          desiredZ = sc.anchorWorldPos[2];
+        } else {
+          const ox = sc.localOffset[0];
+          const oy = sc.localOffset[1];
+          const oz = sc.localOffset[2];
+          desiredX = px + rx * ox - fx * oz;
+          desiredY = py + oy;
+          desiredZ = pz + rz * ox - fz * oz;
+        }
+
+        // Validate camera position against terrain, water, ships, and structures (4-point radius + midpoint LoS).
+        if (floorFn) {
+          const r = 12;
+          let camFloor = floorFn(desiredX, desiredZ);
+          camFloor = Math.max(
+            camFloor,
+            floorFn(desiredX + r, desiredZ),
+            floorFn(desiredX - r, desiredZ),
+            floorFn(desiredX, desiredZ + r),
+            floorFn(desiredX, desiredZ - r),
+          );
+          if (desiredY < camFloor + 30) desiredY = camFloor + 30;
+          const midX = (desiredX + px) * 0.5;
+          const midZ = (desiredZ + pz) * 0.5;
+          const midFloor = floorFn(midX, midZ);
+          const midY = (desiredY + py) * 0.5;
+          if (midY < midFloor + 20) {
+            desiredY += (midFloor + 20 - midY) * 2.0;
+          }
+        }
+
+        // Blend look target smoothly: keep jet firmly framed while gently revealing landmarks on wide/distant shots.
+        let lookX = px + fx * sc.lookAheadMeters * 0.55;
+        let lookY = py - (sc.shot === 'distant-scenic' ? 14.5 : sc.shot === 'wide-scenic' ? 10.5 : 7.8);
+        let lookZ = pz + fz * sc.lookAheadMeters * 0.55;
+        if (sc.focusWorldPos && (sc.shot === 'wide-scenic' || sc.shot === 'distant-scenic')) {
+          const w = sc.shot === 'distant-scenic' ? 0.12 : 0.08;
+          lookX = lookX * (1 - w) + sc.focusWorldPos[0] * w;
+          lookY = lookY * (1 - w) + (sc.focusWorldPos[1] - 40) * w;
+          lookZ = lookZ * (1 - w) + sc.focusWorldPos[2] * w;
+        }
+        if (sc.shot === 'flyby') {
+          lookX = px;
+          lookY = py - 2.5;
+          lookZ = pz;
+        }
+
+        // Check whether blending from previous camera would dip through terrain — cut cleanly instead.
+        let mustCut = !this.showcasePrimed || sc.cutBlend || sc.reducedMotion;
+        if (!mustCut && sc.shotSeq !== this.showcaseLastShotSeq && floorFn) {
+          const bx = (this.showcaseCamPos.x + desiredX) * 0.5;
+          const bz = (this.showcaseCamPos.z + desiredZ) * 0.5;
+          const by = (this.showcaseCamPos.y + desiredY) * 0.5;
+          if (by < floorFn(bx, bz) + 22) mustCut = true;
+        }
+
+        this.showcaseTargetPos.x = desiredX;
+        this.showcaseTargetPos.y = desiredY;
+        this.showcaseTargetPos.z = desiredZ;
+        writeLookAtQuat([desiredX, desiredY, desiredZ], [lookX, lookY, lookZ], [0, 1, 0], this.camTargetQuat);
+
+        if (mustCut) {
+          this.showcaseCamPos.x = desiredX;
+          this.showcaseCamPos.y = desiredY;
+          this.showcaseCamPos.z = desiredZ;
+          this.showcaseLookAt.x = lookX;
+          this.showcaseLookAt.y = lookY;
+          this.showcaseLookAt.z = lookZ;
+          this.showcaseQuat.x = this.camTargetQuat.x;
+          this.showcaseQuat.y = this.camTargetQuat.y;
+          this.showcaseQuat.z = this.camTargetQuat.z;
+          this.showcaseQuat.w = this.camTargetQuat.w;
+          this.smoothFovDeg = sc.fovDeg;
+          this.showcasePrimed = true;
+        } else {
+          const posAlpha = sc.shot === 'flyby' ? 0.35 : 0.16;
+          const rotAlpha = sc.shot === 'flyby' ? 0.25 : 0.18;
+          this.showcaseCamPos.x += (desiredX - this.showcaseCamPos.x) * posAlpha;
+          this.showcaseCamPos.y += (desiredY - this.showcaseCamPos.y) * posAlpha;
+          this.showcaseCamPos.z += (desiredZ - this.showcaseCamPos.z) * posAlpha;
+          if (floorFn) {
+            const sf = floorFn(this.showcaseCamPos.x, this.showcaseCamPos.z);
+            if (this.showcaseCamPos.y < sf + 26) this.showcaseCamPos.y = sf + 26;
+          }
+          this.showcaseLookAt.x += (lookX - this.showcaseLookAt.x) * rotAlpha;
+          this.showcaseLookAt.y += (lookY - this.showcaseLookAt.y) * rotAlpha;
+          this.showcaseLookAt.z += (lookZ - this.showcaseLookAt.z) * rotAlpha;
+          writeLookAtQuat(
+            [this.showcaseCamPos.x, this.showcaseCamPos.y, this.showcaseCamPos.z],
+            [this.showcaseLookAt.x, this.showcaseLookAt.y, this.showcaseLookAt.z],
+            [0, 1, 0],
+            this.camTargetQuat,
+          );
+          quatSlerpInto(
+            [this.showcaseQuat.x, this.showcaseQuat.y, this.showcaseQuat.z, this.showcaseQuat.w],
+            [this.camTargetQuat.x, this.camTargetQuat.y, this.camTargetQuat.z, this.camTargetQuat.w],
+            sc.shot === 'flyby' ? 0.30 : 0.22,
+            this.showcaseQuat,
+          );
+        }
+        this.showcaseLastShotSeq = sc.shotSeq;
+        camWorldPos = [this.showcaseCamPos.x, this.showcaseCamPos.y, this.showcaseCamPos.z];
+        renderQT = [this.showcaseQuat.x, this.showcaseQuat.y, this.showcaseQuat.z, this.showcaseQuat.w];
+        desiredFovDeg = sc.fovDeg;
+        this.initialized = false;
+      } else {
+        // Legacy fallback when orbit mode is called directly without a Home showcase directive.
+        const pq: [number, number, number, number] = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
+        quatRotateVec3Into(pq, -8.5, 2.4, 25, this.tmpBack);
+        camWorldPos = [
+          player.positionMeters[0] + this.tmpBack.x,
+          player.positionMeters[1] + this.tmpBack.y,
+          player.positionMeters[2] + this.tmpBack.z,
+        ];
+        const yaw = Math.atan2(-8.5, 25) * 0.5;
+        const pitch = -0.10;
+        const cy = Math.cos(yaw * 0.5); const sy = Math.sin(yaw * 0.5);
+        const cp = Math.cos(pitch * 0.5); const sp = Math.sin(pitch * 0.5);
+        this.camTargetQuat.x = cy * sp;
+        this.camTargetQuat.y = sy * cp;
+        this.camTargetQuat.z = -sy * sp;
+        this.camTargetQuat.w = cy * cp;
+        this.camQuat.x = pq[0]; this.camQuat.y = pq[1]; this.camQuat.z = pq[2]; this.camQuat.w = pq[3];
+        quatMultiplyInto(this.camQuat, this.camTargetQuat, this.camRenderQuat);
+        renderQT = [this.camRenderQuat.x, this.camRenderQuat.y, this.camRenderQuat.z, this.camRenderQuat.w];
+        desiredFovDeg = 60;
+        this.initialized = false;
+      }
     } else if (cameraMode === 'cockpit') {
       // Exact pilot-head attachment to aircraft unit quaternion: zero lag, 360° roll/inverted with no flips.
       renderQT = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
