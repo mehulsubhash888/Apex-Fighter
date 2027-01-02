@@ -50,8 +50,8 @@ export const DEFAULT_SHOWCASE_CONFIG: ShowcaseClearanceConfig = {
   wingProbeHalfSpanMeters: 24,
   maxBankRad: 0.56, // ~32 deg graceful airshow bank
   maxPitchRad: 0.34, // ~19.5 deg calm climb/descent
-  minShotDurationSec: 7.0,
-  maxShotDurationSec: 11.5,
+  minShotDurationSec: 5.5,
+  maxShotDurationSec: 7.8,
 };
 
 interface CachedRouteSample {
@@ -489,19 +489,25 @@ function compileRoute(
   return { id: def.id, entryHub: def.entryHub, exitHub: def.exitHub, samples: raw, totalLength: total };
 }
 
-function getShotOffset(shot: ShowcaseCameraShotKind, sideSign: 1 | -1): Vec3Tuple {
-  // Subtle lateral + elevation framing keeps the jet crisp and clear above Home title text & cards.
+function getShotOffset(shot: ShowcaseCameraShotKind, sideSign: 1 | -1, shotProgress: number): Vec3Tuple {
+  // Subtle time-varying glide prevents the jet from sitting welded like a statue on screen
+  // while keeping the aircraft comfortably framed in the upper band clear of Home title & cards.
+  const u = clamp(shotProgress, 0, 1);
+  const s = u * u * (3 - 2 * u); // smoothstep [0 -> 1]
   switch (shot) {
     case 'side-tracking':
-      return [sideSign * 24, 3.8, 6.0];
+      // Camera sweeps smoothly fore-to-aft so the jet visibly flies forward past the lens.
+      return [sideSign * (21 + Math.sin(u * Math.PI) * 5.0), 3.6 + (1 - s) * 1.4, -9.5 + s * 28.0];
     case 'wide-scenic':
-      return [sideSign * 30, 11.5, 36];
+      // Diagonal three-quarter sweep revealing islands/fleet while jet glides across upper frame.
+      return [sideSign * (22 + s * 10.0), 8.2 + Math.sin(u * Math.PI) * 2.8, 22 + s * 12.0];
     case 'distant-scenic':
-      return [sideSign * 44, 19, 54];
+      // Pulls smoothly outward from mid-range so the jet stays clear of title text and visibly crosses sky/ocean.
+      return [sideSign * (24 + s * 12.0), 10.0 + s * 4.5, 25 + s * 15.0];
     case 'flyby':
-      return [sideSign * 26, 5.2, 14];
-    default: // rear-tracking (hero angle framing jet clearly in upper sky band clear of title)
-      return [sideSign * -10.5, 4.2, 23.5];
+      return [sideSign * 20, 3.8, 12];
+    default: // rear-tracking: calm gentle arc across the jet's wake so rear shot never looks locked to one pixel.
+      return [sideSign * (-12.5 + s * 25.0), 3.4 + Math.sin(u * Math.PI) * 2.2, 19.5 + Math.sin(u * Math.PI) * 6.5];
   }
 }
 
@@ -638,7 +644,7 @@ export class HomeShowcaseController {
     this.distAlong = Math.min(startRoute.totalLength * 0.24, 520);
     this.segIdx = this.findSegmentIndex(startRoute, this.distAlong);
     this.activeShot = 'rear-tracking';
-    this.shotTargetDurationSec = 8.5;
+    this.shotTargetDurationSec = 7.2;
     if (sampleFloor) {
       this.step(0, sampleFloor, false);
     }
@@ -760,13 +766,14 @@ export class HomeShowcaseController {
     // Right perpendicular in RH Y-up: (fx, 0, fz) × (0, 1, 0) = (-fz, 0, fx)
     const rx = -fz;
     const rz = fx;
-    const leadDist = clamp(speed * 1.45, 135, 195);
-    const sideDist = 48 * this.shotSideSign;
+    const leadDist = clamp(speed * 0.92, 96, 132);
+    const sideDist = 30 * this.shotSideSign;
     const ax = px + fx * leadDist + rx * sideDist;
     const az = pz + fz * leadDist + rz * sideDist;
     const floorAtAnchor = sampleFootprintFloor(ax, az, sampleFloor, 18);
-    const ay = Math.max(py + 12, floorAtAnchor + this.cfg.cameraClearanceMeters + 24);
-    if (ay - py > 220) return null; // Too steep/blocked for a clean flyby — fall back cleanly.
+    // Slightly lower heroic lens keeps islands/ocean behind the jet instead of empty white sky glare.
+    const ay = Math.max(py + 3.5, floorAtAnchor + this.cfg.cameraClearanceMeters + 24);
+    if (ay - py > 180) return null; // Too steep/blocked for a clean flyby — fall back cleanly.
     return [ax, ay, az];
   }
 
@@ -813,14 +820,14 @@ export class HomeShowcaseController {
       this.shotElapsedSec = 0;
       const span = this.cfg.maxShotDurationSec - this.cfg.minShotDurationSec;
       this.shotTargetDurationSec = nextIsFlyby
-        ? 5.5 + this.rng.next() * 1.4
+        ? 3.4 + this.rng.next() * 0.9
         : this.cfg.minShotDurationSec + this.rng.next() * Math.max(0.5, span);
     } else if (this.activeShot === 'flyby' && this.flybyAnchor) {
-      // Abort flyby early if jet flew well past the planted lens.
+      // Abort flyby early once jet has swept cleanly past the planted lens (avoids lingering on empty sky).
       const dx = px - this.flybyAnchor[0];
       const dz = pz - this.flybyAnchor[2];
       const along = dx * tx + dz * tz;
-      if (along > 320) {
+      if (along > 165) {
         this.shotElapsedSec = this.shotTargetDurationSec;
       }
     }
@@ -982,6 +989,7 @@ export class HomeShowcaseController {
     this.pendingCutBlend = false;
 
     const bankRatio = Math.abs(this.smoothBankRad) / Math.max(0.01, this.cfg.maxBankRad);
+    const shotProgress = clamp(this.shotElapsedSec / Math.max(1.0, this.shotTargetDurationSec), 0, 1);
     return {
       position: this.outPos,
       velocity: this.outVel,
@@ -1000,7 +1008,7 @@ export class HomeShowcaseController {
         shotSeq: this.shotSeq,
         cutBlend: cutNow,
         routeId: this.currentRoute.id,
-        localOffset: getShotOffset(this.activeShot, this.shotSideSign),
+        localOffset: getShotOffset(this.activeShot, this.shotSideSign, shotProgress),
         anchorWorldPos: this.activeShot === 'flyby' ? this.flybyAnchor : null,
         focusWorldPos: this.getLandmarkFocus(this.currentRoute.id),
         lookAheadMeters: this.activeShot === 'rear-tracking' ? 28 : this.activeShot === 'distant-scenic' ? 14 : 18,

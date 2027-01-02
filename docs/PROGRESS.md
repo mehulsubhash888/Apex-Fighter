@@ -529,3 +529,26 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Recorded and visually inspected `home_off_live.mp4` (`18 s`, encoded via local `ffmpeg.exe`) showing continuous banking, wide/distant sweeps, and side-tracking island passes.
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware and live audio remain untested.
+
+---
+
+## Home Screen Cinematic Camera Polish (Screen-Space Motion & Instant Return Cut)
+- **Production & deployment check (pre-fix):**
+  - Confirmed live Vercel production deployment `dpl_FhrtW4RHQhL4GcdeWJ8YncafT8yb` (`https://my-apex-fighter.vercel.app`, `state: READY`, `target: production`) matched GitHub `origin/main` commit `7b73082` (`build-vercel.mjs` succeeded in `3 s` with Web Analytics cleanly gated).
+- **Root causes identified in 34-second baseline production recording (`dist/`, `home_prod_before_34s.mp4`):**
+  1. Even with Reduced Motion OFF, `SharedCameraRig` used rigid frame-rate-dependent per-frame damping (`posAlpha = 0.16`, `rotAlpha = 0.18` at 144 Hz → ~93% locked within `0.10 s`) paired with static shot offsets in `HomeShowcaseController`, welding the jet to one pixel spot during `rear-tracking` (`00:00–00:06`) and `side-tracking` (`00:16–00:26`).
+  2. `flyby` planted far ahead (`135–195 m`) in bright sky glare, leaving ~6 s of empty sky (`00:08–00:14`); `distant-scenic` tucked the jet behind `"Apex-Fighter"` (`00:28–00:32`).
+  3. Leaving gameplay back to Home did not reset `SharedCameraRig.showcasePrimed` / `lastShowcaseSimTimeSec`, causing a brief empty-ocean camera blend on `goHome()`.
+  4. On Windows PCs with `MinAnimate = 0`, unset `prefers-reduced-motion: reduce` still legitimately holds the Reduced Motion hero pose (now clearly explained on Home via `#home-reduced-motion-note`).
+- **Fixes (zero changes to gameplay cameras, flight physics, controls, routes, clearance safety, or Reduced Motion behavior):**
+  - `src/sim/homeShowcase.ts`: Added smooth shot-progress camera sweeps across `rear-tracking`, `side-tracking` (fore-to-aft overtake), `wide-scenic`, and `distant-scenic`; shortened shot durations (`5.5–7.8 s`, `flyby` `3.4–4.3 s`), tightened `flyby` framing (`96–132 m` lead, `30 m` side, lower lens, abort after `165 m`) so islands/ocean stay behind the pass instead of empty sky glare.
+  - `src/render/sceneData.ts`: Switched showcase chase damping to frame-rate-independent exponential smoothing (`1 - Math.exp(-rate * dt)` across 30/60/144 Hz), lifted `wide-scenic`/`distant-scenic` look heights above `"Apex-Fighter"`, and reset `showcasePrimed = false` & `lastShowcaseSimTimeSec = -1` whenever `cameraMode !== 'orbit'`.
+- **Verification (real production bundle `dist/`, no test-unlock):**
+  - `npx tsc --noEmit`: `0` errors; `npx vitest run`: **`30/30` files, `137/137` tests passed** (`7.89 s`).
+  - `npm run package:portals`: `standalone` **`619.2 KiB`**, `poki` **`619.3 KiB`**, `crazygames` **`619.3 KiB`** (`86` modules, `+0.2 KiB` delta); `npm run build:vercel`: `dist-vercel/` PASS.
+  - Recorded and visually inspected `home_prod_after_34s.mp4` (`34.2 s`, `157` frames, `0` errors): confirmed natural screen-space motion across `rear-tracking`, crisp diagonal sweeping `side-tracking` (`00:18–00:26`, jet crossing cleanly into upper-right frame), brief `flyby`, clear title readability, mobile WebGL2 `800×450` movement, fresh OS `reduce` notice (`"(system setting)"`), saved `1`/`0` persistence, and instant return-Home cut (`prod_return_fixed_t0.png` at `80 ms`).
+  - Steady-state Home FPS (`home_perf_bench.mjs home_cam_fix`, muted Edge, RTX 3050, `865` frames each):
+    - Desktop WebGPU `1280×720` `cinema`: **`144.1 FPS`** (`avg 6.94 ms`, `p95 7.1 ms`, `max 7.4 ms`, `0` >33/50 ms) — matched baseline steady-state (`144.1 FPS`, `p95 7.0 ms`).
+    - Mobile WebGL2 `800×450` `portal-fast`: **`144.2 FPS`** (`avg 6.94 ms`, `p95 7.1 ms`, `max 7.7 ms`, `0` >33/50 ms) — matched baseline steady-state (`144.1 FPS`, `p95 7.1 ms`).
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware and live audio remain untested.

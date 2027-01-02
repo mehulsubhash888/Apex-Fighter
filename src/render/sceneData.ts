@@ -131,6 +131,7 @@ export class SharedCameraRig {
   private initialized = false;
   private showcasePrimed = false;
   private showcaseLastShotSeq = -1;
+  private lastShowcaseSimTimeSec = -1;
   private readonly showcaseCamPos: MutableVec3 = { x: 0, y: 315, z: 650 };
   private readonly showcaseLookAt: MutableVec3 = { x: 0, y: 270, z: 0 };
   private readonly showcaseQuat: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
@@ -147,6 +148,10 @@ export class SharedCameraRig {
     let renderQT: [number, number, number, number];
     const speedMps = Math.hypot(player.velocityMps[0], player.velocityMps[1], player.velocityMps[2]);
     let desiredFovDeg = 60;
+    if (cameraMode !== 'orbit') {
+      this.showcasePrimed = false;
+      this.lastShowcaseSimTimeSec = -1;
+    }
 
     if (cameraMode === 'crash' && extra.crashPos) {
       const ang = extra.crashTimerSec * 0.42 + 0.5;
@@ -213,19 +218,19 @@ export class SharedCameraRig {
           }
         }
 
-        // Blend look target smoothly: keep jet firmly framed while gently revealing landmarks on wide/distant shots.
+        // Blend look target smoothly: keep jet firmly framed in upper sky band clear of title text.
         let lookX = px + fx * sc.lookAheadMeters * 0.55;
-        let lookY = py - (sc.shot === 'distant-scenic' ? 14.5 : sc.shot === 'wide-scenic' ? 10.5 : 7.8);
+        let lookY = py - (sc.shot === 'distant-scenic' ? 8.8 : sc.shot === 'wide-scenic' ? 8.4 : 7.4);
         let lookZ = pz + fz * sc.lookAheadMeters * 0.55;
         if (sc.focusWorldPos && (sc.shot === 'wide-scenic' || sc.shot === 'distant-scenic')) {
-          const w = sc.shot === 'distant-scenic' ? 0.12 : 0.08;
+          const w = sc.shot === 'distant-scenic' ? 0.08 : 0.06;
           lookX = lookX * (1 - w) + sc.focusWorldPos[0] * w;
-          lookY = lookY * (1 - w) + (sc.focusWorldPos[1] - 40) * w;
+          lookY = lookY * (1 - w) + (sc.focusWorldPos[1] - 28) * w;
           lookZ = lookZ * (1 - w) + sc.focusWorldPos[2] * w;
         }
         if (sc.shot === 'flyby') {
           lookX = px;
-          lookY = py - 2.5;
+          lookY = py - 2.2;
           lookZ = pz;
         }
 
@@ -256,9 +261,19 @@ export class SharedCameraRig {
           this.showcaseQuat.w = this.camTargetQuat.w;
           this.smoothFovDeg = sc.fovDeg;
           this.showcasePrimed = true;
+          this.lastShowcaseSimTimeSec = snapshot.simTimeSec;
         } else {
-          const posAlpha = sc.shot === 'flyby' ? 0.35 : 0.16;
-          const rotAlpha = sc.shot === 'flyby' ? 0.25 : 0.18;
+          // Frame-rate-independent damping gives natural chase inertia across 30/60/144 Hz displays
+          // so the jet visibly banks, climbs, and drifts across the frame instead of looking welded to one pixel.
+          const rawDt = this.lastShowcaseSimTimeSec < 0 ? 1 / 60 : snapshot.simTimeSec - this.lastShowcaseSimTimeSec;
+          const dt = rawDt > 0 ? Math.min(0.05, Math.max(0.004, rawDt)) : 1 / 60;
+          this.lastShowcaseSimTimeSec = snapshot.simTimeSec;
+          const posRate = sc.shot === 'flyby' ? 8.0 : sc.shot === 'side-tracking' ? 2.4 : 2.6;
+          const lookRate = sc.shot === 'flyby' ? 9.5 : 3.2;
+          const rotRate = sc.shot === 'flyby' ? 10.0 : 4.2;
+          const posAlpha = 1 - Math.exp(-posRate * dt);
+          const rotAlpha = 1 - Math.exp(-lookRate * dt);
+          const slerpAlpha = 1 - Math.exp(-rotRate * dt);
           this.showcaseCamPos.x += (desiredX - this.showcaseCamPos.x) * posAlpha;
           this.showcaseCamPos.y += (desiredY - this.showcaseCamPos.y) * posAlpha;
           this.showcaseCamPos.z += (desiredZ - this.showcaseCamPos.z) * posAlpha;
@@ -278,7 +293,7 @@ export class SharedCameraRig {
           quatSlerpInto(
             [this.showcaseQuat.x, this.showcaseQuat.y, this.showcaseQuat.z, this.showcaseQuat.w],
             [this.camTargetQuat.x, this.camTargetQuat.y, this.camTargetQuat.z, this.camTargetQuat.w],
-            sc.shot === 'flyby' ? 0.30 : 0.22,
+            slerpAlpha,
             this.showcaseQuat,
           );
         }
@@ -288,6 +303,8 @@ export class SharedCameraRig {
         desiredFovDeg = sc.fovDeg;
         this.initialized = false;
       } else {
+        this.lastShowcaseSimTimeSec = -1;
+        this.showcasePrimed = false;
         // Legacy fallback when orbit mode is called directly without a Home showcase directive.
         const pq: [number, number, number, number] = [player.orientationQuat[0], player.orientationQuat[1], player.orientationQuat[2], player.orientationQuat[3]];
         quatRotateVec3Into(pq, -8.5, 2.4, 25, this.tmpBack);
