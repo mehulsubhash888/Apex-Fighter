@@ -15,8 +15,10 @@ import { SKILL_CHALLENGES } from './meta/challenges';
 import {
   clampSensitivity,
   clampVolume,
+  detectPrefersReducedMotion,
   loadGameSettings,
   saveGameSetting,
+  SETTINGS_KEYS,
   type TouchLayoutOffset,
   type UiTextSize,
 } from './meta/settings';
@@ -377,6 +379,7 @@ async function boot(): Promise<void> {
   const setSensInput = document.getElementById('set-sens') as HTMLInputElement | null;
   const setSensVal = document.getElementById('set-sens-val');
   const reducedMotionBtn = document.getElementById('reduced-motion-btn');
+  const homeRmNote = document.getElementById('home-reduced-motion-note');
   const autoQualityBtn = document.getElementById('auto-quality-btn');
   const autoQualityStatus = document.getElementById('auto-quality-status');
   const textSizeBtn = document.getElementById('text-size-btn');
@@ -563,7 +566,7 @@ async function boot(): Promise<void> {
   const seedVisuals = (s: LoadedSortie) => {
     for (const vp of vortexPools) vp.clear();
     particles.clear();
-    if (!s.world.careerLevel) {
+    if (!s.world.careerLevel && !(s.world.showcaseMode && s.world.showcaseReducedMotion)) {
       for (let pre = 0; pre < 18; pre++) {
         s.world.stepFixed({ seq: pre, pitch: 0.015, roll: 0, yaw: 0, throttle: 0.85, afterburner: true }, FIXED_DT_SEC);
         const snap = s.world.createSnapshot();
@@ -583,6 +586,10 @@ async function boot(): Promise<void> {
       }
     }
   };
+  // Initialize safe Home showcase pose BEFORE seeding vortex trails so boot frame 0 never smears from mission spawn.
+  active.world.showcaseMode = true;
+  active.world.showcaseReducedMotion = initialSettings.reducedMotion;
+  active.world.resetHomeShowcase();
   seedVisuals(active);
   setBootProgress(100, 'Ready for launch');
   platform.loadingFinished();
@@ -606,6 +613,16 @@ async function boot(): Promise<void> {
   let sensitivity = initialSettings.sensitivity;
   let reducedMotion = initialSettings.reducedMotion;
   let inputMode: InputMode = initialSettings.inputMode;
+  const syncHomeReducedMotionNote = () => {
+    if (!homeRmNote) return;
+    homeRmNote.classList.toggle('hidden', !reducedMotion);
+    if (reducedMotion) {
+      const fromOs = platform.storage.getItem(SETTINGS_KEYS.reducedMotion) === null && detectPrefersReducedMotion();
+      homeRmNote.textContent = fromOs
+        ? 'Reduced Motion is ON (system setting) — home jet is stationary. Change in Settings.'
+        : 'Reduced Motion is ON — home jet is stationary. Change in Settings.';
+    }
+  };
   active.world.controlScheme = controlScheme;
   active.world.flightAssist = flightAssist;
   let cameraMode: CameraViewMode = 'orbit';
@@ -872,8 +889,10 @@ async function boot(): Promise<void> {
       setReducedMotion: (val: boolean) => {
         reducedMotion = val;
         active.world.showcaseReducedMotion = val;
+        if (!isPlaying) for (const vp of vortexPools) vp.clear();
         document.body.classList.toggle('reduced-motion', reducedMotion);
         if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
+        syncHomeReducedMotionNote();
       },
       advanceShowcaseSec: (sec: number) => {
         if (!active.world.showcaseMode) return null;
@@ -1122,6 +1141,7 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('reduced-motion', reducedMotion);
     if (reducedMotionBtn) reducedMotionBtn.textContent = `REDUCED MOTION: ${reducedMotion ? 'ON' : 'OFF'}`;
     setToggleVisual(reducedMotionBtn, reducedMotion);
+    syncHomeReducedMotionNote();
     document.body.classList.toggle('ui-large-text', uiTextSize === 'large');
     if (textSizeBtn) textSizeBtn.textContent = `TEXT SIZE: ${uiTextSize.toUpperCase()}`;
     setChoiceVisual(textSizeBtn);
@@ -1238,6 +1258,9 @@ async function boot(): Promise<void> {
   const toggleReducedMotion = () => {
     reducedMotion = !reducedMotion;
     active.world.showcaseReducedMotion = reducedMotion;
+    if (!isPlaying) {
+      for (const vp of vortexPools) vp.clear();
+    }
     saveGameSetting(platform.storage, 'reducedMotion', reducedMotion);
     audio.playUiClick();
     updateSortieUi();
@@ -3134,10 +3157,6 @@ async function boot(): Promise<void> {
     });
     requestAnimationFrame(frame);
   };
-  // Keep the Home background jet flying safely along scenic routes until the player launches a mission.
-  active.world.showcaseMode = true;
-  active.world.showcaseReducedMotion = reducedMotion;
-  active.world.resetHomeShowcase();
   requestAnimationFrame(frame);
 }
 

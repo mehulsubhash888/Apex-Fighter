@@ -404,10 +404,9 @@ export class SimulationWorld {
   public resetHomeShowcase(): void {
     this.showcaseTimeSec = 0;
     this.lastShowcaseCamera = null;
-    if (this.homeShowcase) {
-      this.homeShowcase.reset((x, z) => this.sampleObstacleFloor(x, z));
-    } else if (this.showcaseMode) {
+    if (this.showcaseMode) {
       const ctrl = this.ensureHomeShowcase();
+      ctrl.reset((x, z) => this.sampleObstacleFloor(x, z));
       const sc = ctrl.step(0, (x, z) => this.sampleObstacleFloor(x, z), this.showcaseReducedMotion);
       this.player.position.x = sc.position.x;
       this.player.position.y = sc.position.y;
@@ -419,7 +418,10 @@ export class SimulationWorld {
       this.player.orientation.y = sc.orientation.y;
       this.player.orientation.z = sc.orientation.z;
       this.player.orientation.w = sc.orientation.w;
+      this.capturePrevRenderState();
       this.lastShowcaseCamera = sc.camera;
+    } else if (this.homeShowcase) {
+      this.homeShowcase.reset((x, z) => this.sampleObstacleFloor(x, z));
     }
   }
 

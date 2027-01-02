@@ -499,3 +499,33 @@ Recorded continuous `.mp4` videos in muted headless Microsoft Edge (using existi
     - Mobile WebGL2 `800×450` `portal-fast`: `144.2 → 144.1 FPS` (`avg 6.93 → 6.94 ms`, `p95 7.1 → 7.1 ms`, `max 9.1 → 7.7 ms`, `0` >33/50 ms).
   - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
   - Physical phone/tablet hardware and live audio remain untested.
+
+---
+
+## Frozen Home Jet Investigation & Fix (Reduced Motion Notice & Boot Sync)
+- **Root causes identified & reproduced:**
+  1. **OS `prefers-reduced-motion: reduce` silently froze the Home jet:** This Windows machine has `HKCU:\Control Panel\Desktop\WindowMetrics\MinAnimate = 0`, so real Edge/Chrome reports `prefers-reduced-motion: reduce` (headless Playwright defaults to `no-preference`). `loadGameSettings()` in `src/meta/settings.ts` correctly honors it when `apex_reduced_motion_v1` is unset, holding the jet on a stationary hero pose while wakes/smoke keep animating — with zero on-screen explanation.
+  2. **Boot vortex smear & non-synchronous showcase reset:** `boot()` in `src/main.ts` ran `seedVisuals()` before enabling `showcaseMode`, leaving straight-line mission spawn vortex ribbons stretched to the showcase pose on frame 0 (`repro_default_os_t0.png`). `SimulationWorld.resetHomeShowcase()` also skipped copying `position`/`velocity`/`orientation`/`prev*`/`lastShowcaseCamera` when `homeShowcase` already existed (`goHome()`).
+  3. **Reduced Motion toggle hygiene & diagnostic bug:** `HomeShowcaseController.step()` left `posePrimed = true` and didn't set `pendingCutBlend = true` when holding the hero pose, `toggleReducedMotion()` didn't clear `vortexPools`, and `getDebugState().reducedMotion` returned hardcoded `false`.
+- **Fixes (preserving `src/meta/settings.ts`, OS/saved preferences, gameplay, controls, and cinematic routes):**
+  - Added `#home-reduced-motion-note` (`role="status"`, `aria-live="polite"`) in `index.html` and `syncHomeReducedMotionNote()` in `src/main.ts`, shown only when Reduced Motion is ON (and explicitly noting `(system setting)` when active via unset OS preference).
+  - Initialized `showcaseMode`/`showcaseReducedMotion`/`resetHomeShowcase()` before `seedVisuals(active)` in `boot()`, skipped vortex prewarm when `showcaseReducedMotion` is ON, removed the redundant late reset, and cleared `vortexPools` on Home Reduced Motion toggles.
+  - Updated `SimulationWorld.resetHomeShowcase()` to copy pose + `capturePrevRenderState()` + `lastShowcaseCamera` synchronously whenever `showcaseMode` is active.
+  - Updated `HomeShowcaseController` to track `lastReducedMotion` in `getDebugState()` and set `pendingCutBlend = true; posePrimed = false;` inside the `reducedMotion` branch.
+  - Added regression test in `tests/home-showcase.test.ts` verifying `getDebugState().reducedMotion`, `ON -> OFF` `cutBlend` resume, and synchronous `resetHomeShowcase()` `prevPos` sync.
+- **Verification:**
+  - `npx tsc --noEmit`: `0` errors; `npx vitest run`: **`30/30` files, `137/137` tests passed** (`8.14 s`).
+  - `npm run package:portals`: `standalone` **`619.0 KiB`**, `poki` **`619.1 KiB`**, `crazygames` **`619.1 KiB`** (`86` modules, `+0.3 KiB` delta); `npm run package:test-unlock`: **`620.3 KiB`**.
+  - `verify_home_frozen_fix.mjs` (muted Edge vs `dist-test-unlock/`, `0` errors):
+    - Fresh OS `reduce`: notice visible (`"(system setting)"`), `body.reduced-motion: true`, `debugRm: true`, `movedMeters: 0`.
+    - Saved preference after toggle OFF + reload (under OS `reduce`): `apex_reduced_motion_v1 = "0"`, notice hidden, `movedAfterReloadMeters: 117.3 m`.
+    - Fresh `no-preference`: notice hidden, `movedMetersIn2s: 183.1 m`, frame-0 `home_boot_t0.png` spotless (zero smear).
+    - Repeated `ON -> OFF -> ON -> OFF` toggles: `0 m` ON (notice visible) → `100.1 m` / `98.8 m` OFF (notice hidden).
+    - Modals (Settings & Hangar): no crash/victory popups.
+    - Play & return Home: `showcaseActive: true`, `movedAfterReturnMeters: 161 m`, spotless return frame.
+    - Hidden-tab suspend/resume: `0 m` while hidden, `72.4 m` after resume.
+    - **2-minute (`123 s`) Reduced Motion OFF soak:** `9,304 m` flown, alt `265–691 m`, max 2 s step `164 m`, 3 routes (`ocean-carrier`, `mountain-pass`, `islands-clouds`), all 5 shots (`wide-scenic`, `rear-tracking`, `side-tracking`, `flyby`, `distant-scenic`), `popupSeen: false`, **`144.2 FPS`** (`avg 6.93 ms`, `p95 7.1 ms`, `max 7.5 ms`, `0` >33ms).
+    - Mobile WebGL2 `800×450` `portal-fast`: notice visible cleanly at `y <= 438 / 450`, toggling OFF resumed flight (`119.8 m`).
+    - Recorded and visually inspected `home_off_live.mp4` (`18 s`, encoded via local `ffmpeg.exe`) showing continuous banking, wide/distant sweeps, and side-tracking island passes.
+  - All 4 `tests/e2e/smoke.mjs` modes (`webgpu`, `--webgl2`, `--mock-poki`, `--mock-crazygames`): exit `0`, **`0` GL warnings, `0` console errors, `0` page errors**.
+  - Physical phone/tablet hardware and live audio remain untested.

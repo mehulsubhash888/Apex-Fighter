@@ -273,4 +273,59 @@ describe('HomeShowcaseController & cinematic home screen', () => {
     expect(world.player.orientation.z).not.toBe(0);
     expect(world.getHomeShowcaseCamera()).toBeNull();
   });
+
+  it('reports real reducedMotion debug state, resets pose synchronously, and resumes cleanly after ON -> OFF toggle', () => {
+    const world = new SimulationWorld({
+      id: 'rm-toggle-test',
+      seed: 20261235,
+      sortie: 'ocean-strike',
+      missionId: 'm1-ocean-strike',
+      mode: 'solo-offline',
+      shardId: null,
+      terrainRevision: 1,
+      wfcRevision: 1,
+      timeOfDayHours: 16.45,
+      humidity: 0.6,
+      turbidity: 2.2,
+      terrainHeightAt: oceanTerrain,
+      spawnAiCount: 2,
+    });
+    world.showcaseMode = true;
+    world.showcaseReducedMotion = false;
+    world.resetHomeShowcase();
+    const initialPos = { ...world.player.position };
+    expect(world.getHomeShowcaseDebugState()?.reducedMotion).toBe(false);
+
+    // Fly forward on route.
+    for (let i = 0; i < 40; i++) {
+      world.stepFixed({ seq: i + 1, pitch: 0, roll: 0, yaw: 0, throttle: 0.72, afterburner: true }, FIXED_DT_SEC);
+    }
+    const flownPos = { ...world.player.position };
+    expect(Math.hypot(flownPos.x - initialPos.x, flownPos.z - initialPos.z)).toBeGreaterThan(30);
+
+    // Toggle Reduced Motion ON -> stationary hero pose & debug state true.
+    world.showcaseReducedMotion = true;
+    world.stepFixed({ seq: 50, pitch: 0, roll: 0, yaw: 0, throttle: 0, afterburner: false }, FIXED_DT_SEC);
+    expect(world.getHomeShowcaseDebugState()?.reducedMotion).toBe(true);
+    expect(world.getHomeShowcaseCamera()?.reducedMotion).toBe(true);
+
+    // Toggle Reduced Motion OFF -> clean cutBlend and continuous flight resumes immediately.
+    world.showcaseReducedMotion = false;
+    world.stepFixed({ seq: 51, pitch: 0, roll: 0, yaw: 0, throttle: 0.72, afterburner: true }, FIXED_DT_SEC);
+    expect(world.getHomeShowcaseCamera()?.cutBlend).toBe(true);
+    expect(world.getHomeShowcaseDebugState()?.reducedMotion).toBe(false);
+    const resumeStart = { ...world.player.position };
+    for (let i = 0; i < 40; i++) {
+      world.stepFixed({ seq: 52 + i, pitch: 0, roll: 0, yaw: 0, throttle: 0.72, afterburner: true }, FIXED_DT_SEC);
+    }
+    expect(Math.hypot(world.player.position.x - resumeStart.x, world.player.position.z - resumeStart.z)).toBeGreaterThan(30);
+
+    // Returning Home after moving player far away resets showcase pose & prevPos synchronously (zero smear).
+    world.player.position.x = 2400;
+    world.player.position.z = -1900;
+    world.resetHomeShowcase();
+    const snap = world.createRenderSnapshot(0);
+    const e0 = snap.entities[0]!;
+    expect(Math.hypot(e0.positionMeters[0] - world.player.position.x, e0.positionMeters[2] - world.player.position.z)).toBeLessThan(0.01);
+  });
 });

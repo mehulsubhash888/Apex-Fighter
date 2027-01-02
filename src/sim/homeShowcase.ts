@@ -537,6 +537,7 @@ export class HomeShowcaseController {
   private smoothPitchRad = 0;
   private clearanceLiftY = 0;
   private fallbackActive = false;
+  private lastReducedMotion = false;
 
   private activeShot: ShowcaseCameraShotKind = 'rear-tracking';
   private shotSeq = 1;
@@ -623,6 +624,7 @@ export class HomeShowcaseController {
     this.smoothPitchRad = 0;
     this.clearanceLiftY = 0;
     this.fallbackActive = false;
+    this.lastReducedMotion = false;
     this.posePrimed = false;
     this.shotElapsedSec = 0;
     this.shotSeq = 1;
@@ -830,8 +832,12 @@ export class HomeShowcaseController {
     reducedMotion: boolean,
   ): HomeShowcaseStepOutput {
     const dt = clamp(dtSec, 0, 0.1);
+    this.lastReducedMotion = reducedMotion;
     if (reducedMotion) {
       // Calm stationary scenic hero frame overlooking carrier/fleet or canyon valley (zero bobbing/cuts).
+      // Mark cutBlend & unprimed pose so toggling Reduced Motion OFF snaps cleanly back onto the active route.
+      this.pendingCutBlend = true;
+      this.posePrimed = false;
       const heroRoute = this.routeById.get('ocean-carrier') ?? this.routes[0]!;
       const heroDist = Math.min(heroRoute.totalLength * 0.24, 520);
       const savedRoute = this.currentRoute;
@@ -855,7 +861,6 @@ export class HomeShowcaseController {
       this.outQuat.w = Math.cos(halfY);
       quatNormalizeInPlace(this.outQuat);
       this.prevX = s.x; this.prevY = y; this.prevZ = s.z;
-      this.posePrimed = true;
       return {
         position: this.outPos,
         velocity: this.outVel,
@@ -1013,7 +1018,7 @@ export class HomeShowcaseController {
       routeLengthMeters: Math.round(this.currentRoute.totalLength * 10) / 10,
       shot: this.activeShot,
       shotSeq: this.shotSeq,
-      reducedMotion: false,
+      reducedMotion: this.lastReducedMotion,
       clearanceLiftMeters: Math.round(this.clearanceLiftY * 10) / 10,
       fallbackActive: this.fallbackActive,
       routeHistory: this.history.slice(),
